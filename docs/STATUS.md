@@ -1,0 +1,59 @@
+# Status: v0.2 in progress (2026-12-04)
+
+## Works (tested on the TCL G10)
+
+| Feature | How it works | Tested |
+|---|---|---|
+| App grid launcher | Lists every launchable app (TV + phone), 5 per row, D-pad focus, opens on OK | Opens, scrolls, launches apps |
+| CI build + release | Push to `main` → GitHub Actions builds a signed APK and publishes Release `build-N` (versionCode N) | Run #2 green, `build-2` published |
+| Update check | On launch/return to Home (at most every 3 h) reads the latest Release from the public GitHub API | Logs `current=1 remote=2` |
+| Signature safety | Downloads the APK and compares its signing cert with the installed app; refuses on mismatch | Refused `build-2` (throwaway key) |
+| Shizuku | Uses the Shizuku binder (Shizuku+ on this TV); permission granted | Logs `running=true permission=true` |
+| Silent install | Matching update → `pm install -r -S <size>` via Shizuku, no prompt; falls back to the system installer prompt if Shizuku is missing | Code path ready; first real test needs `build-3` signed with the release key |
+| Force a check | `adb shell am start -n online.ghostnode.tvlauncher/.MainActivity --ez force_update true` | Used in testing |
+
+## Not working yet / not built
+
+- **Auto-update install**: blocked until the two signing secrets are in GitHub
+  (see README "Signing"). CI refuses to publish without them, on purpose.
+- **Home button**: Home still goes to Google TV. The Home-key service exists
+  and now swallows both key-down and key-up, but it's **not enabled**:
+  you wanted to try the app before making it permanent.
+- **Google TV look (Compose UI), Jellyfin, smart home, screensaver, privacy
+  toggles**: not started. See ROADMAP.md.
+
+## Google TV launcher analysis (launcherx 1.0.1022477184)
+
+Pulled from the TV and read its manifest (`aapt2 dump xmltree`). Screens the
+launcher can open (tested from the shell UID, which is what Shizuku gives us):
+
+| Screen | How to open | Result |
+|---|---|---|
+| Quick settings side panel (Dashboard) | action `android.app.action.OPEN_NOTIFICATION_HANDLER_PANEL` (needs STATUS_BAR_SERVICE → go through Shizuku `am start`) | ✅ opens |
+| All apps (Google's) | action `android.intent.action.ALL_APPS`, pkg launcherx | ✅ opens `FullscreenAppsActivity` |
+| Profile chooser | `launcherx/.profile.chooser.ProfileChooserActivity` | ✅ |
+| System settings | `android.settings.SETTINGS` | ✅ |
+| Gemini chat | action `android.apps.tv.launcherx.GEMINI_CHAT` | ⚠️ intent accepted, no visible window; needs more work |
+| Inputs | `com.android.tv.action.VIEW_INPUTS` | ❌ not handled; use `input keyevent KEYCODE_TV_INPUT` or the Dashboard panel |
+| Entity/show pages | `https://tv.google.com/entity/…` VIEW | needs a real entity id; bare URL went to TCL browser |
+| "Apps only" home | `.home.VanillaModeHomeActivity` | ❌ not present in this build |
+
+Other components of interest: `.dashboard.DashboardHandler`, `LauncherDeepLink`
+(also handles `com.google.android.tv.ads.intent.action.LAUNCH_ATC_MENU`, the
+ad menu), `AiCreationDeepLink`, `PageDeepLink` (`tv.google.com/page/…`).
+Its content rows come from Google's servers. The local TvProvider
+(watch-next/preview channels) is empty on this TV.
+
+Next step: decompile the dex with jadx to see how it builds the Dashboard, its
+inputs row, and the Gemini call.
+
+## TCL "Message Box" (`com.tcl.messagebox` 4.13.05)
+
+TCL's push-notification inbox. It runs as the **system UID**
+(`android.uid.system`), starts at boot and on wake, and keeps an **XMPP
+connection** (Smack library) to TCL servers. It can draw over other apps
+(SYSTEM_ALERT_WINDOW / INTERNAL_SYSTEM_WINDOW), reads app usage stats
+(PACKAGE_USAGE_STATS), and holds TCL "BI" (analytics) and device-ID
+permissions. It also shows full-screen images (`ImagePlayerActivity`). It's
+the channel TCL uses for promos/announcements. Nothing needs it; it can be
+disabled per-user like the others.

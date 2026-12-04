@@ -13,8 +13,10 @@ class HomeKeyService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (event == null) return false
-        if (event.action == KeyEvent.ACTION_UP && event.keyCode == KeyEvent.KEYCODE_HOME) {
-            openHome()
+        if (event.keyCode == KeyEvent.KEYCODE_HOME) {
+            // Swallow DOWN too, otherwise the system may still act on it
+            // (long-press Home opens the stock dashboard).
+            if (event.action == KeyEvent.ACTION_UP) openHome()
             return true
         }
         return false

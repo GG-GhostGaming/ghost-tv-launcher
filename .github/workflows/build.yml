@@ -37,20 +37,20 @@ jobs:
         env:
           KS_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
         run: |
-          if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > release.jks
-            echo "have_ks=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "have_ks=false" >> "$GITHUB_OUTPUT"
+          # Updates only install over each other when every build uses the
+          # same key, so never publish a build signed with a throwaway key.
+          if [ -z "$KS_B64" ]; then
+            echo "::error::SIGNING_KEYSTORE_B64 secret is missing; refusing to publish an unsigned-for-update build"
+            exit 1
           fi
+          echo "$KS_B64" | base64 -d > release.jks
+          echo "have_ks=true" >> "$GITHUB_OUTPUT"
 
       - name: Build release APK
         env:
           VERSION_CODE: ${{ github.run_number }}
           HAVE_KS: ${{ steps.ks.outputs.have_ks }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           export PATH="$PWD/gradle-8.9/bin:$PATH"
           gradle :app:assembleRelease --no-daemon --stacktrace

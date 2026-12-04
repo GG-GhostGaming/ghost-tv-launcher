@@ -1,6 +1,7 @@
 package online.ghostnode.tvlauncher
 
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -26,12 +27,42 @@ class MainActivity : AppCompatActivity() {
             try { startActivity(entry.launch) } catch (_: Exception) {}
         }
 
-        Updater.checkInBackground(this)
+        rikka.shizuku.Shizuku.addBinderReceivedListenerSticky(shizukuReady)
+        handleIntent(intent)
+    }
+
+    // Ask for Shizuku access once its binder arrives (the server may start after us).
+    private val shizukuReady = rikka.shizuku.Shizuku.OnBinderReceivedListener {
+        runOnUiThread { ShizukuShell.requestPermissionIfNeeded() }
+    }
+
+    override fun onDestroy() {
+        rikka.shizuku.Shizuku.removeBinderReceivedListener(shizukuReady)
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        // Callback from the PackageInstaller fallback: show the system confirm screen.
+        if (intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, -999) == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            @Suppress("DEPRECATION")
+            (intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))?.let {
+                try { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+            }
+        }
+        // `am start -n online.ghostnode.tvlauncher/.MainActivity --ez force_update true`
+        if (intent?.getBooleanExtra("force_update", false) == true) Updater.maybeCheck(this, force = true)
     }
 
     override fun onResume() {
         super.onResume()
         (findViewById<RecyclerView>(R.id.grid).adapter as? AppsAdapter)?.update(loadApps())
+        Updater.maybeCheck(this)
     }
 
     private fun loadApps(): List<AppEntry> {

@@ -2,7 +2,7 @@
 
 No-root Android TV / Google TV launcher + control suite. Target: TCL G10 (Realtek RTD6748, Android 14), but works on any Android TV / Google TV over ADB.
 
-## Status: v0.1 (plumbing)
+## Status: v0.2 in progress (see docs/STATUS.md and docs/ROADMAP.md)
 
 Proves the full loop: builds an APK on every push, publishes a Release, installs over ADB, and can self-update. Fluid Compose UI and the full feature set land in later versions.
 
@@ -37,7 +37,10 @@ dpm set-device-owner online.ghostnode.tvlauncher/.DeviceAdmin
 ## Self-update notes
 
 - The updater reads this repo's latest Release. For token-free auto-update the repo must be **public**, or an access token must be supplied in-app.
-- For updates to install over each other, every build must be signed with the **same key**. Add repo secrets `SIGNING_KEYSTORE_B64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`. Without them, builds are debug-signed (installable, but not update-consistent across machines).
+- For updates to install over each other, every build must be signed with the **same key**. CI needs two repo secrets: `SIGNING_KEYSTORE_B64` (base64 of the keystore) and `SIGNING_STORE_PASSWORD` (key alias `ghosttv`, key password = store password). **CI refuses to publish without them.**
+- With Shizuku running and the launcher allowed in it, updates install silently (`pm install` as shell). Otherwise the system install prompt appears.
+- The updater checks at most every 3 h when Home is shown, and only installs an APK whose signing cert matches the installed app.
+- Force a check: `adb shell am start -n online.ghostnode.tvlauncher/.MainActivity --ez force_update true`
 
 ## Brick-safety
 
