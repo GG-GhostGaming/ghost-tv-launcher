@@ -20,6 +20,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -90,8 +94,10 @@ fun Modifier.focusGlow(shape: Shape, scale: Float = 1.08f, onFocus: (Boolean) ->
     val s by animateFloatAsState(if (focused) 1f + (scale - 1f) * z else 1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow), label = "zoom")
     this
         .onFocusChanged { focused = it.isFocused || it.hasFocus; onFocus(focused) }
-        .graphicsLayer { scaleX = s; scaleY = s; this.shape = shape; clip = true }
+        .graphicsLayer { scaleX = s; scaleY = s }
+        // The ring sits outside the item (a small gap, then the line), never over its picture.
         .then(if (focused) Modifier.focusRing(shape) else Modifier)
+        .clip(shape)
 }
 
 /** Google TV's focus ring: white, slowly breathing from faint to full and back. */
@@ -100,7 +106,11 @@ private fun Modifier.focusRing(shape: Shape): Modifier = composed {
     val a by t.animateFloat(1f, 0.2f, androidx.compose.animation.core.infiniteRepeatable(
         androidx.compose.animation.core.tween(2000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         androidx.compose.animation.core.RepeatMode.Reverse), label = "ringA")
-    this.border(BorderStroke(3.dp, Color.White.copy(alpha = a)), shape)
+    this.drawBehind {
+        val sw = 3.dp.toPx(); val out = 3.dp.toPx() + sw / 2
+        val o = shape.createOutline(androidx.compose.ui.geometry.Size(size.width + 2 * out, size.height + 2 * out), layoutDirection, this)
+        translate(-out, -out) { drawOutline(o, Color.White.copy(alpha = a), style = androidx.compose.ui.graphics.drawscope.Stroke(sw)) }
+    }
 }
 
 
