@@ -56,6 +56,22 @@ class CastDecoy(private val listener: Listener) {
     )
 
     companion object {
+        /** A player is open (its session is live, not left over). */
+        @Volatile var active = 0
+
+        /**
+         * Ghost TV was closed without ending its Cast session (an update, a crash): stop
+         * a Default Media Receiver session that plays one of our loopback streams.
+         * Someone else's cast is left alone.
+         */
+        fun sweep() = thread(isDaemon = true, name = "decoy-sweep") {
+            if (active > 0) return@thread
+            val d = CastDecoy(object : Listener {
+                override fun decoyReady() {}; override fun remotePlay() {}; override fun remotePause() {}
+                override fun remoteSeek(ms: Long) {}; override fun remoteStop() {}
+            })
+            try { d.sweepOrphan() } catch (t: Throwable) { Log.i(TAG, "sweep: ${t.message}") } finally { d.closed = true; runCatching { d.sock?.close() } }
+        }
         private const val TAG = "GhostDecoy"
         private const val APP = "CC1AD845" // Default Media Receiver
         private const val NS_CONN = "urn:x-cast:com.google.cast.tp.connection"
@@ -67,8 +83,8 @@ class CastDecoy(private val listener: Listener) {
     }
 
     private val io = Executors.newSingleThreadExecutor { Thread(it, "decoy-send").apply { isDaemon = true } }
-    @Volatile private var sock: SSLSocket? = null
-    @Volatile private var closed = false
+    @Volatile var sock: SSLSocket? = null
+    @Volatile var closed = false
     private var server: ServerSocket? = null
     @Volatile private var durationMs = 0L
     private var loadSeq = 0
@@ -196,6 +212,41 @@ class CastDecoy(private val listener: Listener) {
     }
 
     // ---- Cast messages -----------------------------------------------------------
+
+    private fun sweepOrphan() {
+        val ctx = SSLContext.getInstance("TLS")
+        ctx.init(null, arrayOf<TrustManager>(TrustAll), null)
+        val s = ctx.socketFactory.createSocket("127.0.0.1", 8009) as SSLSocket
+        s.soTimeout = 4000; s.startHandshake(); sock = s
+        write("receiver-0", NS_CONN, JSONObject().put("type", "CONNECT"))
+        write("receiver-0", NS_RCV, JSONObject().put("type", "GET_STATUS").put("requestId", 1))
+        val din = DataInputStream(s.inputStream)
+        var sid: String? = null
+        val until = SystemClock.elapsedRealtime() + 4000
+        while (SystemClock.elapsedRealtime() < until) {
+            val len = din.readInt(); if (len <= 0 || len > 1_000_000) return
+            val b = ByteArray(len); din.readFully(b)
+            val f = parse(b)
+            val ns = (f[4] as? ByteArray)?.toString(Charsets.UTF_8) ?: continue
+            val j = runCatching { JSONObject((f[6] as? ByteArray)?.toString(Charsets.UTF_8) ?: "") }.getOrNull() ?: continue
+            if (ns == NS_RCV) {
+                val apps = j.optJSONObject("status")?.optJSONArray("applications") ?: return
+                val app = (0 until apps.length()).mapNotNull { apps.optJSONObject(it) }.firstOrNull { it.optString("appId") == APP } ?: return
+                sid = app.optString("sessionId"); val tid = app.optString("transportId")
+                write(tid, NS_CONN, JSONObject().put("type", "CONNECT"))
+                write(tid, NS_MEDIA, JSONObject().put("type", "GET_STATUS").put("requestId", 2))
+            } else if (ns == NS_MEDIA && j.optString("type") == "MEDIA_STATUS") {
+                val st = j.optJSONArray("status")?.optJSONObject(0)
+                val id = st?.optJSONObject("media")?.optString("contentId") ?: ""
+                if (sid != null && id.startsWith("http://127.0.0.1:") && id.contains("/ghost/") && active == 0) {
+                    Log.i(TAG, "stopping a left-over Ghost TV cast session")
+                    write("receiver-0", NS_RCV, JSONObject().put("type", "STOP").put("sessionId", sid).put("requestId", 3))
+                    Thread.sleep(300)
+                }
+                return
+            }
+        }
+    }
 
     private fun read(input: InputStream) {
         val din = DataInputStream(input)

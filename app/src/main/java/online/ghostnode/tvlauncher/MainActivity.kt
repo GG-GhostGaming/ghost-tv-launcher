@@ -50,6 +50,8 @@ class MainActivity : ComponentActivity() {
         prefs.keepGoogleTv = !SystemActions.isGoogleHomeDisabled(this) && SystemActions.isHomeKeyServiceOn(this)
         Shizuku.addBinderReceivedListenerSticky(shizukuReady)
         ShizukuKeeper.watch(this)
+        // A Google Home now-playing session left over from before an update/crash.
+        CastDecoy.sweep()
         // Start on the first item of the first row.
         tabRequest = "Home!" to System.nanoTime()
         if (savedInstanceState == null) handleIntent(intent)

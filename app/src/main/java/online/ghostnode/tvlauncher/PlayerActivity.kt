@@ -257,6 +257,7 @@ class PlayerActivity : ComponentActivity() {
     // ---- Google Home now playing (see CastDecoy) ----------------------------------
     private var decoy: CastDecoy? = null
     private var decoyStarting = false
+    private var startedDecoy = false
     private var decoyLoadedId: String? = null
     private var prepareAfter = 0L
     private var prepared = false
@@ -275,6 +276,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun startDecoy() {
+        CastDecoy.active++; startedDecoy = true
         decoyStarting = true
         DecoyCover.show()
         // However it goes, the video starts within 10 s.
@@ -345,6 +347,7 @@ class PlayerActivity : ComponentActivity() {
         window.decorView.removeCallbacks(decoyTick)
         decoy?.stop(); decoy = null
         DecoyCover.hide()
+        if (startedDecoy) CastDecoy.active--
         mediaSession?.release(); mediaSession = null
         player.release()
         Log.i(TAG, "released")
