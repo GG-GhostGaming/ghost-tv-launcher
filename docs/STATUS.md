@@ -141,3 +141,10 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - The adb test hook `play_id` no longer replays when Home is recreated.
 - Build 32: Settings › "Google Home integration". On: Google TV's app stays enabled behind Ghost TV, so its core services answer the Google Home app's now playing / remote again; Ghost TV stays Home (key service takes the Home button and bounces Google TV's home screen, also after boot). Off: Google TV disabled as before. Self-repair of the key service also runs in this mode.
 - Build 33: Cast Connect receiver (play-services-cast-tv) on the player's media session, the way TV apps appear in the Google Home app (now playing + controls). Active only while the player is open.
+
+## Build 35: Google Home now playing, without Google TV or registration
+- Google Home only lists cast sessions and apps on Google's per-app allowlist. So while the player is open, Ghost TV casts to its own TV: the free Default Media Receiver plays a silent stream (4 kHz 8-bit, 4 KB/s, generated in memory and served on 127.0.0.1 only, with seeking) exactly as long as the video, with its title, show and artwork (`CastDecoy.kt`).
+- Synced both ways: Ghost's play/pause/seek go to the Cast session (plus a drift check every 10 s); play/pause/seek from Google Home (or Home Assistant's cast integration) drive the player; "Stop casting" pauses it. Next episode re-loads the session.
+- The Cast player comes to the front while it starts: a black overlay covers it and the player comes back with no "user leaving" hint (so the Cast player keeps running in the background). The decoder starts after that.
+- Settings › "Show what's playing in Google Home" (on by default). Replaces build 32's Google TV switch. Cast Connect (build 33) removed.
+- Quick panel ignores the Cast player's own session when the real player is there.

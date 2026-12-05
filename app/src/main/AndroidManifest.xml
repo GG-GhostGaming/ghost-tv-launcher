@@ -23,11 +23,6 @@
         android:theme="@style/Theme.GhostTV"
         android:usesCleartextTraffic="true">
 
-        <!-- Cast Connect receiver (Google Home now playing). -->
-        <meta-data
-            android:name="com.google.android.gms.cast.tv.RECEIVER_OPTIONS_PROVIDER_CLASS_NAME"
-            android:value="online.ghostnode.tvlauncher.CastConnect$Options" />
-
         <activity
             android:name=".MainActivity"
             android:exported="true"

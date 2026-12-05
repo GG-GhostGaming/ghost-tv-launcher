@@ -81,6 +81,10 @@ class Prefs(ctx: Context) {
     var keepGoogleTv: Boolean
         get() = p.getBoolean("keep_google_tv", false)
         set(v) = p.edit().putBoolean("keep_google_tv", v).apply()
+    /** Player shows in Google Home's now playing (a silent Cast session on this TV mirrors it). */
+    var googleHomeNowPlaying: Boolean
+        get() = p.getBoolean("gh_now_playing", true)
+        set(v) = p.edit().putBoolean("gh_now_playing", v).apply()
     /** Pop-ups for new notifications (Google TV's Home app drew these). */
     var notifPopups: Boolean
         get() = p.getBoolean("notif_popups", true)

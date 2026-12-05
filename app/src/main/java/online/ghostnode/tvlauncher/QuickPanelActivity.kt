@@ -616,7 +616,9 @@ private fun currentMedia(ctx: Context): Playing? {
             android.media.session.PlaybackState.STATE_BUFFERING, android.media.session.PlaybackState.STATE_FAST_FORWARDING,
             android.media.session.PlaybackState.STATE_REWINDING)
     }
-    val c = live.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING } ?: live.firstOrNull() ?: return null
+    // Ghost TV's own Cast session (Google Home now playing) mirrors the player: skip it when the real one is there.
+    val real = live.filter { it.packageName != "com.google.android.apps.mediashell" }.ifEmpty { live }
+    val c = real.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING } ?: real.firstOrNull() ?: return null
     val m = c.metadata!!; val st = c.playbackState!!
     fun t(k: String) = m.getString(k)?.takeIf { it.isNotBlank() }
     val title = t(android.media.MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: t(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: return null

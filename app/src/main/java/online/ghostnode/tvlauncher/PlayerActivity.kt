@@ -177,7 +177,10 @@ class PlayerActivity : ComponentActivity() {
         // starting the real decoder (see PreviewGate / watchdog,V1DSP).
         val wait = (2000 - (android.os.SystemClock.elapsedRealtime() - online.ghostnode.tvlauncher.ui.PreviewGate.releasedAt)).coerceIn(0, 2000)
         Log.i(TAG, "decoder start delay ${wait}ms")
-        window.decorView.postDelayed({ if (!isFinishing) player.prepare() }, wait)
+        prepareAfter = android.os.SystemClock.elapsedRealtime() + wait
+        if (prefs.googleHomeNowPlaying) startDecoy()
+        // With the Cast session starting, the decoder starts once our player is back on top.
+        else window.decorView.postDelayed({ prepareOnce() }, wait)
         thread { jf.reportStart(itemId, startMs * 10_000, method, session) }
 
         // Media session: remote "next/previous" mean the next/previous episode.
@@ -199,7 +202,13 @@ class PlayerActivity : ComponentActivity() {
                     android.app.PendingIntent.FLAG_IMMUTABLE))
                 .build()
         }.onFailure { Log.w(TAG, "media session", it) }.getOrNull()
-        mediaSession?.let { CastConnect.attach(this, it) }
+        // Ours -> Google Home: play/pause and seeks go to the Cast session.
+        player.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { decoy?.sync(playWhenReady, player.currentPosition, seeked = false) }
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) decoy?.sync(player.playWhenReady, new.positionMs, seeked = true)
+            }
+        })
 
         accent = Color(prefs.playerAccent)
         setContent { GhostTheme(accent, prefs.uiScale / 100f) { PlayerScreen() } }
@@ -239,13 +248,82 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // Pause once hidden, not when the (translucent) quick panel opens over the video.
-    override fun onStop() { super.onStop(); if (!isChangingConfigurations) player.pause() }
+    // (Not while the Cast player is briefly in front of us, starting Google Home's now playing.)
+    override fun onStop() { super.onStop(); if (!isChangingConfigurations && !decoyStarting) player.pause() }
+
+    // ---- Google Home now playing (see CastDecoy) ----------------------------------
+    private var decoy: CastDecoy? = null
+    private var decoyStarting = false
+    private var decoyLoadedId: String? = null
+    private var prepareAfter = 0L
+    private var prepared = false
+    private val decoyTick = object : Runnable {
+        override fun run() {
+            decoy?.drift(player.currentPosition, player.isPlaying)
+            window.decorView.postDelayed(this, 10_000)
+        }
+    }
+
+    private fun prepareOnce() {
+        if (prepared || isFinishing) return
+        val left = prepareAfter - android.os.SystemClock.elapsedRealtime()
+        if (left > 0) { window.decorView.postDelayed({ prepareOnce() }, left); return }
+        prepared = true; player.prepare()
+    }
+
+    private fun startDecoy() {
+        decoyStarting = true
+        DecoyCover.show()
+        // However it goes, the video starts within 6 s.
+        window.decorView.postDelayed({ decoyDone() }, 6000)
+        decoy = CastDecoy(object : CastDecoy.Listener {
+            override fun decoyReady() = runOnUiThread {
+                if (!decoyStarting) return@runOnUiThread
+                Log.i(TAG, "cast session up, player back to front")
+                // No "user leaving" hint, so the Cast player keeps playing in the background.
+                startActivity(Intent(this@PlayerActivity, PlayerActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_USER_ACTION))
+                window.decorView.postDelayed({ decoyDone() }, 700)
+            }
+            override fun remotePlay() = runOnUiThread { Log.i(TAG, "google home: play"); player.play() }
+            override fun remotePause() = runOnUiThread { Log.i(TAG, "google home: pause"); player.pause(); osd = true }
+            override fun remoteSeek(ms: Long) = runOnUiThread {
+                if (kotlin.math.abs(player.currentPosition - ms) < 1500) return@runOnUiThread
+                Log.i(TAG, "google home: seek to $ms"); player.seekTo(ms); osd = true
+            }
+            override fun remoteStop() = runOnUiThread { Log.i(TAG, "google home: stop casting"); player.pause(); osd = true; decoy?.stop(); decoy = null }
+        }).also { it.start() }
+        window.decorView.postDelayed(decoyTick, 10_000)
+    }
+
+    private fun decoyDone() {
+        if (!decoyStarting) return
+        decoyStarting = false
+        DecoyCover.hide()
+        prepareOnce()
+    }
+
+    private fun decoyLoad(i: Jellyfin.Item, posMs: Long) {
+        val d = decoy ?: return
+        if (decoyLoadedId == i.id) return
+        decoyLoadedId = i.id
+        val ep = i.type == "Episode"
+        val dur = (i.runTimeTicks / 10_000).takeIf { it > 0 } ?: player.duration.takeIf { it > 0 } ?: 3 * 3600_000L
+        d.load(CastDecoy.Meta(
+            title = if (ep) i.name else i.title,
+            subtitle = if (ep) i.subtitle.substringBefore(" · ").let { "${i.seriesName ?: ""} · $it".trim(' ', '·') } else listOfNotNull(i.year?.toString(), "Ghost TV").joinToString(" · "),
+            series = i.seriesName, season = i.season, episode = i.episode,
+            image = jf.cardUrl(i, 640) ?: jf.backdropUrl(i, 640), durationMs = dur, episodeType = ep,
+        ), posMs, player.playWhenReady)
+    }
 
     override fun onDestroy() {
         val pos = player.currentPosition * 10_000
         thread { jf.reportStopped(itemId, pos, session) }
         Log.i(TAG, "release at ${player.currentPosition}ms")
-        CastConnect.detach()
+        window.decorView.removeCallbacks(decoyTick)
+        decoy?.stop(); decoy = null
+        DecoyCover.hide()
         mediaSession?.release(); mediaSession = null
         player.release()
         Log.i(TAG, "released")
@@ -282,6 +360,7 @@ class PlayerActivity : ComponentActivity() {
             .setArtworkUri((jf.cardUrl(i, 640) ?: jf.backdropUrl(i, 640))?.let(Uri::parse))
             .setMediaType(if (i.type == "Episode") MediaMetadata.MEDIA_TYPE_TV_SHOW else MediaMetadata.MEDIA_TYPE_MOVIE)
             .build()
+        decoyLoad(i, player.currentPosition)
         val cur = player.currentMediaItem ?: return
         if (cur.mediaId == i.id && cur.mediaMetadata != meta)
             player.replaceMediaItem(player.currentMediaItemIndex, cur.buildUpon().setMediaMetadata(meta).build())
@@ -317,8 +396,9 @@ class PlayerActivity : ComponentActivity() {
         if (sleepAtMs == -1L) sleepAtMs = 0L
         itemId = next.id
         prevEpisode = null
-        publishMeta(next)
         val startMs = if (next.played) 0L else next.positionTicks / 10_000
+        decoyLoad(next, startMs)
+        publishMeta(next)
         Log.i(TAG, "next item=${next.id} at ${startMs}ms")
         player.setMediaItem(mediaItem((startUrl(next.id))), startMs)
         player.prepare(); player.play()
