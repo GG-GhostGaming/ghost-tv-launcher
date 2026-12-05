@@ -148,6 +148,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
     fun save() { prefs.qsTiles = tiles.toList() }
     var editing by remember { mutableStateOf(false) }
     var lifted by remember { mutableStateOf<String?>(null) }
+    var detail by remember { mutableStateOf<StatusBarNotification?>(null) }
     val reqs = remember { HashMap<String, FocusRequester>() }
     fun req(id: String) = reqs.getOrPut(id) { FocusRequester() }
     var focusTarget by remember { mutableStateOf<Pair<String, Long>?>(null) }
@@ -189,6 +190,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
 
     BackHandler {
         when {
+            detail != null -> detail = null
             lifted != null -> lifted = null
             editing -> editing = false
             else -> onClose()
@@ -229,6 +231,11 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
                 else -> TileInfo(d.label, d.icon, null, null, null)
             }
         }
+    }
+
+    detail?.let { n ->
+        NotificationDetail(ctx, n, onClose = { detail = null }, onLaunched = onLaunched)
+        return
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
@@ -286,7 +293,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
             tiles.add(id); save()
         }
 
-        if (prefs.qsNotifications && !editing) Notifications(onLaunched)
+        if (prefs.qsNotifications && !editing) Notifications(onDetail = { detail = it })
 
         // ---- Footer: wordmark left, edit / options right (Google TV: logo + help) ----
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -456,7 +463,7 @@ private fun AddTiles(tiles: List<String>, cols: Int, apps: Map<String, AppEntry>
 }
 
 @Composable
-private fun Notifications(onLaunched: () -> Unit) {
+private fun Notifications(onDetail: (StatusBarNotification) -> Unit) {
     val ctx = LocalContext.current
     val list by GhostNotifications.list.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -466,50 +473,124 @@ private fun Notifications(onLaunched: () -> Unit) {
         }
         if (GhostNotifications.instance == null) Text("Turning on notification access… (needs Shizuku)", style = Type.small)
         else if (list.isEmpty()) Text("You're all caught up", style = Type.body)
-        list.take(12).forEach { n -> key(n.key) { NotificationRow(ctx, n, onLaunched) } }
+        list.take(12).forEach { n -> key(n.key) { NotificationRow(ctx, n, onDetail) } }
     }
 }
 
+private fun appIcon(ctx: Context, pkg: String) =
+    try { ctx.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() } catch (_: Exception) { null }
+private fun appName(ctx: Context, pkg: String) =
+    try { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() } catch (_: Exception) { pkg }
+
+/** Sends a notification's PendingIntent the way SystemUI does (allowed to start an activity). */
+private fun sendPending(ctx: Context, pi: android.app.PendingIntent?, fill: Intent? = null): Boolean {
+    if (pi == null) return false
+    return try {
+        val opts = ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= 34) opts.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+        pi.send(ctx, 0, fill, null, null, null, opts.toBundle()); true
+    } catch (_: Exception) { false }
+}
+
+/** Panel row. OK opens the notification's detail page, like Google TV; hold OK dismisses it. */
 @Composable
-private fun NotificationRow(ctx: Context, n: StatusBarNotification, onLaunched: () -> Unit) {
+private fun NotificationRow(ctx: Context, n: StatusBarNotification, onDetail: (StatusBarNotification) -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val icon = remember(n.packageName) {
-        try { ctx.packageManager.getApplicationIcon(n.packageName).toBitmap(64, 64).asImageBitmap() } catch (_: Exception) { null }
-    }
-    val appName = remember(n.packageName) {
-        try { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(n.packageName, 0)).toString() } catch (_: Exception) { n.packageName }
-    }
+    val icon = remember(n.packageName) { appIcon(ctx, n.packageName) }
+    val app = remember(n.packageName) { appName(ctx, n.packageName) }
     val ex = n.notification.extras
-    val title = ex.getCharSequence("android.title")?.toString() ?: appName
-    val text = (ex.getCharSequence("android.bigText") ?: ex.getCharSequence("android.text"))?.toString()
+    val title = ex.getCharSequence("android.title")?.toString() ?: app
+    val text = (ex.getCharSequence("android.text") ?: ex.getCharSequence("android.bigText"))?.toString()
     val shape = RoundedCornerShape(24.dp)
     Row(Modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.background(if (focused) Color(0xFFE3F1FF) else TileBg)
         .onHoldOk { GhostNotifications.dismiss(n.key) }
         .combinedClickable(interactionSource = null, indication = null,
-            onLongClick = { GhostNotifications.dismiss(n.key) },
-            onClick = {
-                val pi = n.notification.contentIntent
-                if (pi != null) {
-                    try {
-                        val opts = ActivityOptions.makeBasic()
-                        if (Build.VERSION.SDK_INT >= 34) opts.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                        pi.send(ctx, 0, null, null, null, null, opts.toBundle())
-                        if (n.notification.flags and android.app.Notification.FLAG_AUTO_CANCEL != 0) GhostNotifications.dismiss(n.key)
-                        onLaunched()
-                    } catch (_: Exception) {}
-                }
-            })
+            onLongClick = { GhostNotifications.dismiss(n.key) }, onClick = { onDetail(n) })
         .padding(horizontal = 22.dp, vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) {
         val fg = if (focused) Color(0xFF0B1A2A) else TextHi
         if (icon != null) Image(icon, null, Modifier.size(64.dp).clip(CircleShape))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text("$appName · ${ago(n.postTime)}", style = Type.small.copy(color = if (focused) Color(0x99000000) else TextLo))
+            Text("$app · ${ago(n.postTime)}", style = Type.small.copy(color = if (focused) Color(0x99000000) else TextLo))
             Text(title, style = Type.label.copy(color = fg), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!text.isNullOrBlank()) Text(text, style = Type.small.copy(color = if (focused) Color(0xCC000000) else TextMid),
-                maxLines = if (focused) 4 else 2, overflow = TextOverflow.Ellipsis)
-            if (focused) Text("OK to open · hold OK to dismiss", style = Type.small.copy(color = Color(0x80000000), fontSize = 12.sp))
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (focused) Text("OK for details · hold OK to dismiss", style = Type.small.copy(color = Color(0x80000000), fontSize = 12.sp))
         }
+    }
+}
+
+/**
+ * Notification detail page (Google TV's NotificationDetailActivity): app, time,
+ * title, the full text, a picture if the notification has one, then the
+ * notification's own action buttons, Open and Dismiss.
+ */
+@Composable
+private fun NotificationDetail(ctx: Context, n: StatusBarNotification, onClose: () -> Unit, onLaunched: () -> Unit) {
+    val ex = n.notification.extras
+    val app = remember(n.packageName) { appName(ctx, n.packageName) }
+    val icon = remember(n.packageName) { appIcon(ctx, n.packageName) }
+    val title = ex.getCharSequence("android.title")?.toString() ?: app
+    val body = (ex.getCharSequence("android.bigText") ?: ex.getCharSequence("android.text"))?.toString()
+    val lines = ex.getCharSequenceArray("android.textLines")?.joinToString("\n")
+    val picture = remember(n.key) {
+        runCatching {
+            @Suppress("DEPRECATION") (ex.getParcelable("android.picture") as? android.graphics.Bitmap)?.asImageBitmap()
+        }.getOrNull()
+    }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(n.key) { delay(60); runCatching { first.requestFocus() } }
+    // Close if the app removes it while we're looking at it.
+    val list by GhostNotifications.list.collectAsState()
+    LaunchedEffect(list) { if (GhostNotifications.instance != null && list.none { it.key == n.key }) onClose() }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) Image(icon, null, Modifier.size(56.dp).clip(CircleShape))
+            Spacer(Modifier.width(16.dp))
+            Column {
+                Text(app, style = Type.label.copy(fontSize = 24.sp))
+                Text(SimpleDateFormat("EEE, MMM d · h:mm a", Locale.getDefault()).format(Date(n.postTime)), style = Type.small.copy(fontSize = 18.sp))
+            }
+        }
+        Text(title, style = Type.heroTitle.copy(fontSize = 40.sp, lineHeight = 48.sp))
+        if (!body.isNullOrBlank()) Text(body, style = Type.body.copy(fontSize = 24.sp, lineHeight = 34.sp, color = TextHi))
+        if (!lines.isNullOrBlank() && lines != body) Text(lines, style = Type.body.copy(fontSize = 22.sp, lineHeight = 32.sp))
+        if (picture != null) Image(picture, null, Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)), contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
+        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (n.notification.contentIntent != null) Box(Modifier.focusRequester(first)) {
+                DetailButton(Icons.Rounded.OpenInNew, "Open") {
+                    if (sendPending(ctx, n.notification.contentIntent)) {
+                        if (n.notification.flags and android.app.Notification.FLAG_AUTO_CANCEL != 0) GhostNotifications.dismiss(n.key)
+                        onLaunched()
+                    }
+                }
+            }
+            n.notification.actions.orEmpty().filter { it.remoteInputs.isNullOrEmpty() }.forEach { a ->
+                DetailButton(Icons.Rounded.TouchApp, a.title?.toString() ?: "Action") {
+                    sendPending(ctx, a.actionIntent); onClose()
+                }
+            }
+            Box(if (n.notification.contentIntent == null) Modifier.focusRequester(first) else Modifier) {
+                DetailButton(Icons.Rounded.Close, "Dismiss") { GhostNotifications.dismiss(n.key); onClose() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().height(80.dp).focusGlow(RoundedCornerShape(50), 1.02f) { focused = it }
+        .background(if (focused) Color(0xFFE3F1FF) else TileBg)
+        .clickable(interactionSource = null, indication = null, onClick = onClick).padding(horizontal = 28.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        val fg = if (focused) Color.Black else TextHi
+        Icon(icon, null, tint = fg, modifier = Modifier.size(32.dp))
+        Spacer(Modifier.width(18.dp))
+        Text(label, style = Type.label.copy(color = fg, fontSize = 26.sp))
     }
 }
 

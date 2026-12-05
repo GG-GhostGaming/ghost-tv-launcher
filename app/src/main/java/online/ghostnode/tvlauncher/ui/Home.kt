@@ -162,10 +162,11 @@ private fun DefaultBackdrop() {
 fun Avatar(prefs: Prefs, jf: Jellyfin, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val accent = LocalAccent.current
-    val file = remember { ctx.getExternalFilesDir(null)?.let { java.io.File(it, "avatar.png") } }
     val src = prefs.avatarSource
+    val dir = remember { ctx.getExternalFilesDir(null) }
+    val file = remember(src, UiState.version) { dir?.let { java.io.File(it, if (src == 3) "avatar_custom.png" else "avatar.png") } }
     val model: Any? = when {
-        src == 0 && file?.exists() == true -> file
+        (src == 0 || src == 3) && file?.exists() == true -> file
         src <= 1 && jf.signedIn -> jf.userImageUrl()
         else -> null
     }
@@ -173,7 +174,8 @@ fun Avatar(prefs: Prefs, jf: Jellyfin, size: androidx.compose.ui.unit.Dp, modifi
     Box(modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
         val initial = prefs.jfUserName.firstOrNull()?.uppercase() ?: "G"
         Text(initial, style = Type.tab.copy(color = Color.Black, fontSize = (size.value * 0.42f).sp))
-        if (model != null && !failed) AsyncImage(model = ImageRequest.Builder(ctx).data(model).size(256).build(), contentDescription = null,
+        if (model != null && !failed) AsyncImage(model = ImageRequest.Builder(ctx).data(model).size(256)
+            .memoryCacheKey("$model#${(model as? java.io.File)?.lastModified()}").build(), contentDescription = null,
             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { failed = true })
     }
 }

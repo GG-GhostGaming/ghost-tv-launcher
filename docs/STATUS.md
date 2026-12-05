@@ -84,3 +84,9 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Gemini tab: search box sends `GLOBAL_SEARCH` with `SearchManager.QUERY`; suggestion cards are written from Jellyfin items.
 - Quick panel "From your apps" tiles: `QS_TILE` services, pressed with `cmd statusbar add-tile/click-tile` via Shizuku. Not yet tested on the TV.
 - Player: Jellyfin web layout (title line, red seek bar with chapter marks and trickplay thumbnail, remaining time, prev/next episode and chapter, rating, sleep timer, favourite, subtitles, audio, speed).
+
+## Build 19
+
+- Player: settings cog matches the web player (Aspect Ratio, Playback Speed 0.5–4x, Quality Auto/8 Mbps…420 kbps via HLS transcode, Repeat Mode, Playback Info). Stronger top/bottom scrims, text shadows; sleep-timer minutes turn white on the focused button.
+- Notifications: Google TV's launcher registers for `OPEN_NOTIFICATION_HANDLER_PANEL`, but this TV's SystemUI sends it only to `config_notificationHandlerPackage` = launcherx (set by the gtvsconfigx overlay), so Ghost TV can't receive it without changing a system overlay. The panel copies Google's NotificationDetailActivity instead: OK on a notification opens a detail page with the full text, picture, the app's action buttons, Open and Dismiss.
+- Google account photo: the Play Store's TvAccountContentProvider has the avatar URL but only answers Google-signed callers; GMS people providers aren't exported. So the photo stays the one captured from Google TV, plus a "Choose your own picture" picker (MediaStore, internal + USB).

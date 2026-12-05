@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 
-private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, Buttons, QuickPanel, HomeScreen }
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, Buttons, QuickPanel, HomeScreen, Picture }
 
 @Composable
 fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAccent: (Long) -> Unit, onClose: () -> Unit) {
@@ -52,6 +52,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Screensaver -> "Put videos in /sdcard/Movies/GhostSaver or a GhostSaver folder on a USB drive, or use random Jellyfin videos."
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
                     Page.Appearance -> "Size, colours, focus zoom, profile picture, player colour and clock. Changes show right away."
+                    Page.Picture -> "Pick any picture on the TV or a USB drive. It's copied into Ghost TV, so you can remove the original."
                     Page.HomeScreen -> "Turn Home rows and top-bar buttons on or off and move them up or down. The welcome text shows when nothing is selected."
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
                     Page.QuickPanel -> "The panel that opens from the gear on Home, by holding Home, or with the remote's Settings button. In the panel, hold OK on any tile (or pick Edit tiles) to add, remove and reorder tiles."
@@ -66,11 +67,12 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.HomeAssistant -> HaPage(prefs) { page = Page.Main }
                     Page.Screensaver -> SaverPage(prefs)
                     Page.Privacy -> PrivacyPage()
-                    Page.Appearance -> AppearancePage(prefs, onAccent)
+                    Page.Appearance -> AppearancePage(prefs, onAccent) { page = Page.Picture }
                     Page.HiddenApps -> HiddenAppsPage(prefs)
                     Page.Buttons -> ButtonsPage()
                     Page.QuickPanel -> QuickPanelPage(prefs)
                     Page.HomeScreen -> HomeScreenPage(prefs)
+                    Page.Picture -> PicturePage(prefs) { page = Page.Appearance }
                 }
             }
         }
@@ -296,7 +298,7 @@ private fun ShizukuStatusRow() {
 }
 
 @Composable
-private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit) {
+private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit, onPickPicture: () -> Unit) {
     val colors = listOf(0xFF8AB4F8, 0xFFA142F4, 0xFFF28B82, 0xFFFDD663, 0xFF81C995, 0xFF78D9EC, 0xFFFF8BCB, 0xFFFFFFFF)
     val playerColors = listOf(0xFFFF0000, 0xFF00A4DC, 0xFFAA5CC3, 0xFF81C995, 0xFFFDD663, 0xFFFFFFFF)
     var clock by remember { mutableStateOf(prefs.clock24h) }
@@ -340,11 +342,11 @@ private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit) {
         }
         item {
             SettingRow(Icons.Rounded.AccountCircle, "Profile picture", listOf(
-                "Google account photo (Android/data/online.ghostnode.tvlauncher/files/avatar.png)",
-                "Jellyfin user picture", "First letter of your name")[avatar]) {
-                avatar = (avatar + 1) % 3; prefs.avatarSource = avatar; UiState.bump()
+                "Google account photo", "Jellyfin user picture", "First letter of your name", "Your own picture")[avatar.coerceIn(0, 3)] + " · select to change") {
+                avatar = (avatar + 1) % 4; prefs.avatarSource = avatar; UiState.bump()
             }
         }
+        item { SettingRow(Icons.Rounded.AddPhotoAlternate, "Choose your own picture", "From the TV's storage or a USB drive") { onPickPicture() } }
         item { Text("Player colour", style = Type.rowTitle) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(8.dp)) {
@@ -358,6 +360,69 @@ private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit) {
         item {
             SettingRow(Icons.Rounded.Schedule, "24-hour clock", if (clock) "On" else "Off", trailing = { Switch(clock, null) }) {
                 clock = !clock; prefs.clock24h = clock; UiState.bump()
+            }
+        }
+    }
+}
+
+/** Grid of pictures on the TV (MediaStore: internal storage and USB drives). */
+@Composable
+private fun PicturePage(prefs: Prefs, done: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pics by remember { mutableStateOf<List<android.net.Uri>?>(null) }
+    var msg by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        pics = withContext(Dispatchers.IO) {
+            val perm = if (android.os.Build.VERSION.SDK_INT >= 33) "android.permission.READ_MEDIA_IMAGES" else "android.permission.READ_EXTERNAL_STORAGE"
+            if (ctx.checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED && ShizukuShell.hasPermission())
+                runCatching { ShizukuShell.exec("pm grant ${ctx.packageName} $perm") }
+            val out = ArrayList<android.net.Uri>()
+            runCatching {
+                val vols = if (android.os.Build.VERSION.SDK_INT >= 29) android.provider.MediaStore.getExternalVolumeNames(ctx) else setOf("external")
+                for (v in vols) {
+                    val base = android.provider.MediaStore.Images.Media.getContentUri(v)
+                    ctx.contentResolver.query(base, arrayOf(android.provider.MediaStore.Images.Media._ID), null, null,
+                        android.provider.MediaStore.Images.Media.DATE_MODIFIED + " DESC")?.use { c ->
+                        while (c.moveToNext() && out.size < 300) out.add(android.content.ContentUris.withAppendedId(base, c.getLong(0)))
+                    }
+                }
+            }
+            out
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (msg.isNotBlank()) Text(msg, style = Type.body.copy(color = LocalAccent.current))
+        val list = pics
+        when {
+            list == null -> Text("Looking for pictures…", style = Type.body)
+            list.isEmpty() -> Text("No pictures found. Copy a JPG or PNG to the TV (for example into Pictures or Download) or plug in a USB drive, then open this again." +
+                if (!ShizukuShell.hasPermission()) " Shizuku needs to be running so Ghost TV can be allowed to see pictures." else "", style = Type.body)
+            else -> androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(5),
+                horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(8.dp)) {
+                items(list.size) { i ->
+                    val uri = list[i]
+                    Box(Modifier.aspectRatio(1f).focusGlow(RoundedCornerShape(16.dp), 1.06f).background(Surface2).clickable {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val src = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return@runCatching false
+                                    // Centre square crop, 512 px, saved as PNG.
+                                    val side = minOf(src.width, src.height)
+                                    val sq = android.graphics.Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+                                    val out = android.graphics.Bitmap.createScaledBitmap(sq, 512, 512, true)
+                                    java.io.File(ctx.getExternalFilesDir(null), "avatar_custom.png").outputStream().use { out.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                                    true
+                                }.getOrDefault(false)
+                            }
+                            if (ok) { prefs.avatarSource = 3; UiState.bump(); done() } else msg = "Couldn't read that picture"
+                        }
+                    }) {
+                        coil.compose.AsyncImage(coil.request.ImageRequest.Builder(ctx).data(uri).size(256).build(), null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                }
             }
         }
     }

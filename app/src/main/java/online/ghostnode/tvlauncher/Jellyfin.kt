@@ -250,9 +250,10 @@ class Jellyfin(private val prefs: Prefs) {
 
     fun directStreamUrl(id: String) = "$server/Videos/$id/stream?static=true&api_key=${prefs.jfToken}&DeviceId=${prefs.deviceId}"
 
-    fun hlsUrl(id: String, session: String) =
+    fun hlsUrl(id: String, session: String, maxBitrate: Int = 60_000_000) =
         "$server/Videos/$id/master.m3u8?api_key=${prefs.jfToken}&DeviceId=${prefs.deviceId}&MediaSourceId=$id&PlaySessionId=$session" +
-        "&VideoCodec=h264,hevc&AudioCodec=aac,ac3,eac3&TranscodingMaxAudioChannels=6&SegmentContainer=ts&MaxStreamingBitrate=60000000"
+        "&VideoCodec=h264,hevc&AudioCodec=aac,ac3,eac3&TranscodingMaxAudioChannels=6&SegmentContainer=ts&MaxStreamingBitrate=$maxBitrate" +
+        (if (maxBitrate < 60_000_000) "&VideoBitrate=${maxBitrate - 192_000}&AudioBitrate=192000" else "")
 
     fun reportStart(id: String, posTicks: Long, method: String, session: String) {
         call("POST", "/Sessions/Playing", JSONObject().put("ItemId", id).put("PositionTicks", posTicks)

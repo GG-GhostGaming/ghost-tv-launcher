@@ -116,7 +116,7 @@ class Prefs(ctx: Context) {
     var bgStyle: Int
         get() = p.getInt("bg_style", 0)
         set(v) = p.edit().putInt("bg_style", v).apply()
-    /** Avatar: 0 Google photo (captured), 1 Jellyfin user picture, 2 initial letter. */
+    /** Avatar: 0 Google account photo, 1 Jellyfin user picture, 2 initial letter, 3 a picture you chose. */
     var avatarSource: Int
         get() = p.getInt("avatar_src", 0)
         set(v) = p.edit().putInt("avatar_src", v).apply()

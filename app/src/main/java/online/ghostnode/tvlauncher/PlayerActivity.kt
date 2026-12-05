@@ -116,7 +116,11 @@ class PlayerActivity : ComponentActivity() {
                     player.prepare(); player.play()
                 }
             }
-            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) finish() }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state != Player.STATE_ENDED) return
+                val next = nextEpisode
+                if (repeat == 2 && next != null) playOther(next) else finish()
+            }
         })
         player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.directStreamUrl(itemId))), startMs)
         player.prepare()
@@ -171,6 +175,20 @@ class PlayerActivity : ComponentActivity() {
     // ---- UI: laid out like the Jellyfin web player ---------------------------------
 
     private var accent = JF_BLUE
+    // Web player settings menu (Aspect Ratio, Playback Speed, Quality, Repeat Mode, Playback Info)
+    private var aspect by mutableIntStateOf(0)          // 0 Auto, 1 Zoom, 2 Stretch
+    private var quality by mutableIntStateOf(0)         // bitrate in bps, 0 = Auto (direct play)
+    private var repeat by mutableIntStateOf(0)          // 0 None, 1 Repeat one, 2 Repeat all
+    private var showInfo by mutableStateOf(false)
+    private var nextEpisode: Jellyfin.Item? = null
+
+    private fun changeQuality(bps: Int) {
+        quality = bps
+        val pos = player.currentPosition
+        if (bps == 0) { method = "DirectPlay"; triedHls = false; player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.directStreamUrl(itemId))), pos) }
+        else { method = "Transcode"; triedHls = true; player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.hlsUrl(itemId, session, bps))), pos) }
+        player.prepare(); player.play()
+    }
     private var sleepAtMs by mutableLongStateOf(0L)   // wall clock; 0 = off; -1 = end of this video
 
     private fun playOther(i: Jellyfin.Item) {
@@ -198,6 +216,7 @@ class PlayerActivity : ComponentActivity() {
             val i = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { jf.item(itemId) }
             item = i; fav = i?.favorite == true
             if (i?.type == "Episode") adj = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { jf.adjacent(i) }.getOrDefault(null to null) }
+            nextEpisode = adj.second
         }
         // Progress ticker + report to Jellyfin every 10 s; sleep timer.
         LaunchedEffect(Unit) {
@@ -230,9 +249,11 @@ class PlayerActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(factory = { c -> PlayerView(c).apply {
                 useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 player = this@PlayerActivity.player
-            } }, modifier = Modifier.fillMaxSize())
+            } }, update = { v ->
+                v.resizeMode = when (aspect) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
+            }, modifier = Modifier.fillMaxSize())
+            if (showInfo) PlaybackInfo(item, Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 150.dp))
 
             seekFlash?.let { s ->
                 Text(s, style = TextStyle(color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Medium),
@@ -242,19 +263,20 @@ class PlayerActivity : ComponentActivity() {
             AnimatedVisibility(osd, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                     // Header: back arrow + "Series - S1:E1 - Name (year)", like .videoOsdHeader
-                    Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent)))
-                        .padding(start = 40.dp, end = 40.dp, top = 28.dp, bottom = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Solid-to-clear scrim so white text stays readable over bright video.
+                    Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color(0xE6000000), 0.55f to Color(0x99000000), 1f to Color.Transparent))
+                        .padding(start = 40.dp, end = 40.dp, top = 28.dp, bottom = 90.dp), verticalAlignment = Alignment.CenterVertically) {
                         OsdButton(Icons.Rounded.ArrowBack, "Back") { finish() }
                         Spacer(Modifier.width(16.dp))
-                        Text(item?.let { titleLine(it) } ?: "", style = TextStyle(color = Color.White, fontSize = 34.sp), maxLines = 1,
+                        Text(item?.let { titleLine(it) } ?: "", style = osdText.copy(fontSize = 34.sp), maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
                         Text(clock, style = osdText.copy(color = Color(0xCCFFFFFF)))
                     }
                     // Bottom: gradient from rgba(0,0,0,.8) to clear at 50%, like .videoOsdBottom
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.5f to Color(0x99000000), 1f to Color(0xCC000000)))
-                        .padding(start = 40.dp, end = 40.dp, top = 120.dp, bottom = 28.dp)) {
+                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color(0xA6000000), 1f to Color(0xE6000000)))
+                        .padding(start = 40.dp, end = 40.dp, top = 140.dp, bottom = 28.dp)) {
                         // Trickplay thumbnail over the seek position while the bar is focused
                         val it0 = item
                         if (seekFocused && thumbs && it0?.trickplay != null && dur > 0) {
@@ -306,8 +328,7 @@ class PlayerActivity : ComponentActivity() {
                             Spacer(Modifier.weight(1f))
                             val sa = sleepAtMs
                             val sleepLabel = when { sa == -1L -> "End"; sa > 0 -> "${((sa - System.currentTimeMillis()) / 60_000 + 1).coerceAtLeast(1)}m"; else -> null }
-                            Box(contentAlignment = Alignment.BottomCenter) {
-                                OsdButton(if (sa != 0L) Icons.Rounded.Bedtime else Icons.Rounded.BedtimeOff, "Sleep timer") {
+                            OsdButton(if (sa != 0L) Icons.Rounded.Bedtime else Icons.Rounded.BedtimeOff, "Sleep timer", badge = sleepLabel) {
                                     // Off → 15 → 30 → 60 → 90 min → end of this video → off
                                     val steps = listOf(15, 30, 60, 90)
                                     val left = if (sa > 0) ((sa - System.currentTimeMillis()) / 60_000).toInt() else -1
@@ -316,8 +337,6 @@ class PlayerActivity : ComponentActivity() {
                                         sa == 0L -> System.currentTimeMillis() + 15 * 60_000L
                                         else -> steps.firstOrNull { it > left + 1 }?.let { System.currentTimeMillis() + it * 60_000L } ?: -1L
                                     }
-                                }
-                                if (sleepLabel != null) Text(sleepLabel, style = osdText.copy(fontSize = 15.sp, color = accent))
                             }
                             OsdButton(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Add to favorites", tint = if (fav) accent else Color.White) {
                                 val f = !fav; fav = f; thread { jf.setFavorite(itemId, f) }
@@ -332,7 +351,7 @@ class PlayerActivity : ComponentActivity() {
             }
 
             trackDialog?.let { type ->
-                if (type == -1) SpeedPicker(speed) { sp -> if (sp != null) { speed = sp; player.setPlaybackSpeed(sp) }; trackDialog = null }
+                if (type == -1) SettingsMenu(speed, onSpeed = { sp -> speed = sp; player.setPlaybackSpeed(sp) }) { trackDialog = null }
                 else TrackPicker(type) { trackDialog = null }
             }
         }
@@ -344,7 +363,8 @@ class PlayerActivity : ComponentActivity() {
         else -> i.name + (i.year?.let { " ($it)" } ?: "")
     }
 
-    private val osdText = TextStyle(color = Color.White, fontSize = 26.sp)
+    private val osdText = TextStyle(color = Color.White, fontSize = 26.sp,
+        shadow = androidx.compose.ui.graphics.Shadow(Color(0xCC000000), androidx.compose.ui.geometry.Offset(0f, 2f), 6f))
 
     private fun fmt(ms: Long): String {
         val s = ms / 1000; val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
@@ -352,7 +372,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun OsdButton(icon: ImageVector, desc: String, big: Boolean = false, tint: Color = Color.White, onClick: () -> Unit) {
+    private fun OsdButton(icon: ImageVector, desc: String, big: Boolean = false, tint: Color = Color.White, badge: String? = null, onClick: () -> Unit) {
         var focused by remember { mutableStateOf(false) }
         val size = if (big) 84.dp else 68.dp
         Box(Modifier.padding(horizontal = 4.dp).size(size).clip(CircleShape)
@@ -360,7 +380,11 @@ class PlayerActivity : ComponentActivity() {
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = null, indication = null) { lastInput = System.currentTimeMillis(); onClick() },
             contentAlignment = Alignment.Center) {
-            Icon(icon, desc, tint = if (focused) Color.White else tint, modifier = Modifier.size(if (big) 56.dp else 38.dp))
+            Icon(icon, desc, tint = if (focused) Color.White else tint, modifier = Modifier.size(if (big) 56.dp else 38.dp)
+                .then(if (badge != null) Modifier.offset(y = (-6).dp) else Modifier))
+            // Small label under the icon (sleep timer minutes): accent normally, white on the accent highlight.
+            if (badge != null) Text(badge, style = TextStyle(color = if (focused) Color.White else accent, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp))
         }
     }
 
@@ -420,22 +444,93 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Same menu as the Jellyfin web player's settings cog. */
     @Composable
-    private fun SpeedPicker(current: Float, onDone: (Float?) -> Unit) {
+    private fun SettingsMenu(speed: Float, onSpeed: (Float) -> Unit, onDone: () -> Unit) {
+        var sub by remember { mutableStateOf<String?>(null) }
         val first = remember { FocusRequester() }
-        LaunchedEffect(Unit) { delay(50); runCatching { first.requestFocus() } }
+        LaunchedEffect(sub) { delay(50); runCatching { first.requestFocus() } }
+        BackHandler(enabled = sub != null) { sub = null }
+        val qualities = listOf(0 to "Auto", 8_000_000 to "8 Mbps", 6_000_000 to "6 Mbps", 4_000_000 to "4 Mbps", 3_000_000 to "3 Mbps",
+            1_500_000 to "1.5 Mbps", 720_000 to "720 kbps", 420_000 to "420 kbps")
+        val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 3.5f, 4f)
+        val aspects = listOf("Auto", "Zoom", "Stretch")
+        val repeats = listOf("None", "Repeat one", "Repeat all")
+        fun spd(f: Float) = if (f == f.toInt().toFloat()) "${f.toInt()}x" else "${f}x"
+        val qLabel = if (quality == 0) "Auto - ${if (method == "DirectPlay") "Direct" else "Transcode"}" else qualities.first { it.first == quality }.second
         Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
-            LazyColumn(Modifier.width(520.dp).fillMaxHeight().background(Color(0xF0101010)).padding(28.dp),
+            LazyColumn(Modifier.width(560.dp).fillMaxHeight().background(Color(0xF0101010)).padding(28.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Text("Playback speed", style = osdText.copy(fontSize = 30.sp)) }
-                items(listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)) { sp ->
-                    Box(if (sp == current) Modifier.focusRequester(first) else Modifier) {
-                        TrackRow(if (sp == 1f) "Normal" else "${sp}x", sp == current) { onDone(sp) }
+                item { Text(sub ?: "Settings", style = osdText.copy(fontSize = 30.sp)) }
+                when (sub) {
+                    null -> {
+                        val rows = listOf("Aspect Ratio" to aspects[aspect], "Playback Speed" to spd(speed), "Quality" to qLabel,
+                            "Repeat Mode" to repeats[repeat], "Playback Info" to (if (showInfo) "On" else ""))
+                        rows.forEachIndexed { i, (k, v) ->
+                            item {
+                                Box(if (i == 0) Modifier.focusRequester(first) else Modifier) {
+                                    MenuRow(k, v) { if (k == "Playback Info") { showInfo = !showInfo; onDone() } else sub = k }
+                                }
+                            }
+                        }
                     }
+                    "Aspect Ratio" -> aspects.forEachIndexed { i, a -> item { Box(if (i == aspect) Modifier.focusRequester(first) else Modifier) {
+                        TrackRow(a, i == aspect) { aspect = i; onDone() } } } }
+                    "Playback Speed" -> speeds.forEach { f -> item { Box(if (f == speed) Modifier.focusRequester(first) else Modifier) {
+                        TrackRow(spd(f), f == speed) { onSpeed(f); onDone() } } } }
+                    "Quality" -> qualities.forEach { (bps, label) -> item { Box(if (bps == quality) Modifier.focusRequester(first) else Modifier) {
+                        TrackRow(label, bps == quality) { if (bps != quality) changeQuality(bps); onDone() } } } }
+                    "Repeat Mode" -> repeats.forEachIndexed { i, r -> item { Box(if (i == repeat) Modifier.focusRequester(first) else Modifier) {
+                        TrackRow(r, i == repeat) { repeat = i; player.repeatMode = if (i == 1) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; onDone() } } } }
                 }
             }
         }
     }
+
+    @Composable
+    private fun MenuRow(label: String, value: String, onClick: () -> Unit) {
+        var focused by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (focused) accent else Color.Transparent)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = null, indication = null, onClick = onClick).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = osdText)
+                if (value.isNotBlank()) Text(value, style = osdText.copy(fontSize = 20.sp, color = Color(0xB3FFFFFF)))
+            }
+            Icon(Icons.Rounded.ChevronRight, null, tint = Color.White, modifier = Modifier.size(30.dp))
+        }
+    }
+
+    /** "Playback Info" overlay, the same groups the web player shows. */
+    @Composable
+    private fun PlaybackInfo(item: Jellyfin.Item?, modifier: Modifier) {
+        var tick by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
+        val v = player.videoFormat; val a = player.audioFormat
+        val dropped = remember(tick) { runCatching { player.videoDecoderCounters?.droppedBufferCount ?: 0 }.getOrDefault(0) }
+        val rows = buildList {
+            add("Player" to "ExoPlayer (${if (method == "DirectPlay") "Direct playing" else "Transcoding"})")
+            add("Stream type" to (if (method == "DirectPlay") "Video (https)" else "HLS (https)"))
+            add("Video size" to (v?.let { "${it.width}x${it.height}" } ?: "-"))
+            add("Frames dropped" to "$dropped")
+            add("Video codec" to (v?.let { listOfNotNull(it.sampleMimeType?.substringAfter('/')?.uppercase(), it.codecs).joinToString(" · ") } ?: "-"))
+            add("Video attributes" to (v?.let { listOfNotNull(if (it.bitrate > 0) "%.1f Mbps".format(it.bitrate / 1e6) else null,
+                if (it.frameRate > 0) "%.3f fps".format(it.frameRate) else null).joinToString(", ") } ?: "-"))
+            add("Audio codec" to (a?.let { it.sampleMimeType?.substringAfter('/')?.uppercase() ?: "-" } ?: "-"))
+            add("Audio attributes" to (a?.let { "${it.channelCount} Ch, ${it.sampleRate} Hz" + if (it.bitrate > 0) ", ${it.bitrate / 1000} kbps" else "" } ?: "-"))
+            if (speedNow() != 1f) add("Speed" to "${speedNow()}x")
+        }
+        Column(modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(22.dp).width(560.dp)) {
+            Text("Playback Info", style = osdText.copy(fontSize = 26.sp, fontWeight = FontWeight.Medium))
+            Spacer(Modifier.height(10.dp))
+            rows.forEach { (k, value) ->
+                Row { Text(k, style = osdText.copy(fontSize = 18.sp, color = Color(0xB3FFFFFF)), modifier = Modifier.width(220.dp)); Text(value, style = osdText.copy(fontSize = 18.sp)) }
+            }
+        }
+    }
+
+    private fun speedNow() = player.playbackParameters.speed
 
     @Composable
     private fun TrackPicker(type: Int, onDone: () -> Unit) {
