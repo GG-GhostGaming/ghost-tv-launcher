@@ -342,6 +342,7 @@ private fun Tile(info: TileInfo, lifted: Boolean, editing: Boolean, modifier: Mo
     val fg = if (focused || lifted) Color(0xFF0B1A2A) else TextHi
     Row(modifier.height(108.dp).focusGlow(shape, if (lifted) 1.08f else 1.04f) { focused = it }.background(bg)
         .then(if (editing && !focused) Modifier.border(1.dp, Color(0x40FFFFFF), shape) else Modifier)
+        .onHoldOk(onLong)
         .combinedClickable(interactionSource = null, indication = null, onLongClick = onLong, onClick = onClick)
         .padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         when {
@@ -467,6 +468,7 @@ private fun NotificationRow(ctx: Context, n: StatusBarNotification, onLaunched: 
     val text = (ex.getCharSequence("android.bigText") ?: ex.getCharSequence("android.text"))?.toString()
     val shape = RoundedCornerShape(24.dp)
     Row(Modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.background(if (focused) Color(0xFFE3F1FF) else TileBg)
+        .onHoldOk { GhostNotifications.dismiss(n.key) }
         .combinedClickable(interactionSource = null, indication = null,
             onLongClick = { GhostNotifications.dismiss(n.key) },
             onClick = {

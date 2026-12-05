@@ -16,6 +16,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -76,3 +79,27 @@ fun Modifier.focusGlow(shape: Shape, scale: Float = 1.08f, onFocus: (Boolean) ->
         .border(if (focused) BorderStroke(3.dp, Color.White) else BorderStroke(0.dp, Color.Transparent), shape)
 }
 
+
+/**
+ * Hold OK on the remote. Compose's combinedClickable doesn't see a remote key
+ * held down as a long press on this TV, so watch the key repeats ourselves:
+ * the first repeat of OK fires [onHold] once, and the matching key-up is eaten
+ * so the normal click doesn't also run. Put it before clickable in the chain.
+ */
+fun Modifier.onHoldOk(onHold: () -> Unit): Modifier = composed {
+    var held by remember { mutableStateOf(false) }
+    this.onPreviewKeyEvent { e ->
+        val k = e.key
+        if (k != androidx.compose.ui.input.key.Key.DirectionCenter && k != androidx.compose.ui.input.key.Key.Enter &&
+            k != androidx.compose.ui.input.key.Key.NumPadEnter) return@onPreviewKeyEvent false
+        val n = e.nativeKeyEvent
+        when (e.type) {
+            androidx.compose.ui.input.key.KeyEventType.KeyDown -> {
+                if (n.repeatCount == 0) { held = false; false }
+                else { if (!held) { held = true; onHold() }; true }
+            }
+            androidx.compose.ui.input.key.KeyEventType.KeyUp -> if (held) { held = false; true } else false
+            else -> false
+        }
+    }
+}

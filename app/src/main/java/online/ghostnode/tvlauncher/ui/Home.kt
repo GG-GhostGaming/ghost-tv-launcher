@@ -435,6 +435,7 @@ private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, onFocusApp: (AppEntry) -
                         Box(Modifier.size(G.appSize).focusRequester(req(a.pkg)).focusGlow(CircleShape, 1.1f) { if (it) onFocusApp(a) }
                             .background(Surface1)
                             .then(if (isMoving) Modifier.border(4.dp, Color.White, CircleShape) else Modifier)
+                            .onHoldOk { if (moving == null) menuFor = a }
                             .combinedClickable(interactionSource = null, indication = null,
                                 onLongClick = { if (moving == null) menuFor = a },
                                 onClick = { if (moving == null) ctx.startActivity(a.launch) }),
@@ -473,6 +474,7 @@ private fun AppsTab(prefs: Prefs, apps: List<AppEntry>, onAppsChanged: () -> Uni
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusGlow(shape)
                     .background(Surface1)
+                    .onHoldOk { menuFor = a }
                     .combinedClickable(interactionSource = null, indication = null, onLongClick = { menuFor = a }, onClick = { ctx.startActivity(a.launch) }),
                     contentAlignment = Alignment.Center) {
                     if (a.banner != null) Image(a.banner, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
