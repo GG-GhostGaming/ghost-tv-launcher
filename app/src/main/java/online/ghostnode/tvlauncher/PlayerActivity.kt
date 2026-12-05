@@ -323,7 +323,7 @@ class PlayerActivity : ComponentActivity() {
         return CastDecoy.Meta(
             id = i.id,
             title = if (ep) i.name else i.title,
-            subtitle = if (ep) i.subtitle.substringBefore(" · ").let { "${i.seriesName ?: ""} · $it".trim(' ', '·') } else listOfNotNull(i.year?.toString(), "Ghost TV").joinToString(" · "),
+            subtitle = if (ep) i.subtitle.substringBefore(" · ").let { "${i.seriesName ?: ""} · $it · Ghost TV".trim(' ', '·') } else listOfNotNull(i.year?.toString(), "Ghost TV").joinToString(" · "),
             series = i.seriesName, season = i.season, episode = i.episode,
             image = jf.cardUrl(i, 640) ?: jf.backdropUrl(i, 640), durationMs = dur, episodeType = ep,
         )
