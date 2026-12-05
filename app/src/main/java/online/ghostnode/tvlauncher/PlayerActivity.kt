@@ -289,6 +289,11 @@ class PlayerActivity : ComponentActivity() {
                 if (kotlin.math.abs(player.currentPosition - ms) < 1500) return@runOnUiThread
                 Log.i(TAG, "google home: seek to $ms"); player.seekTo(ms); osd = true
             }
+            override fun remoteSkip(id: String) = runOnUiThread {
+                if (id == itemId) return@runOnUiThread
+                val to = listOfNotNull(nextEpisode, prevEpisode).firstOrNull { it.id == id } ?: return@runOnUiThread
+                Log.i(TAG, "google home: skip to ${to.id}"); switchTo(to)
+            }
             override fun remoteStop() = runOnUiThread { Log.i(TAG, "google home: stop casting"); player.pause(); osd = true; decoy?.stop(); decoy = null }
         }).also { it.start() }
         window.decorView.postDelayed(decoyTick, 10_000)
@@ -309,18 +314,25 @@ class PlayerActivity : ComponentActivity() {
         prepareOnce()
     }
 
-    private fun decoyLoad(i: Jellyfin.Item, posMs: Long) {
-        val d = decoy ?: return
-        if (decoyLoadedId == i.id) return
-        decoyLoadedId = i.id
+    private fun decoyMeta(i: Jellyfin.Item): CastDecoy.Meta {
         val ep = i.type == "Episode"
-        val dur = (i.runTimeTicks / 10_000).takeIf { it > 0 } ?: player.duration.takeIf { it > 0 } ?: 3 * 3600_000L
-        d.load(CastDecoy.Meta(
+        val dur = (i.runTimeTicks / 10_000).takeIf { it > 0 } ?: player.duration.takeIf { it > 0 && i.id == itemId } ?: 3 * 3600_000L
+        return CastDecoy.Meta(
+            id = i.id,
             title = if (ep) i.name else i.title,
             subtitle = if (ep) i.subtitle.substringBefore(" · ").let { "${i.seriesName ?: ""} · $it".trim(' ', '·') } else listOfNotNull(i.year?.toString(), "Ghost TV").joinToString(" · "),
             series = i.seriesName, season = i.season, episode = i.episode,
             image = jf.cardUrl(i, 640) ?: jf.backdropUrl(i, 640), durationMs = dur, episodeType = ep,
-        ), posMs, player.playWhenReady)
+        )
+    }
+
+    /** Google Home's now playing: [i] at [posMs], with its neighbouring episodes queued for next/previous. */
+    private fun decoyLoad(i: Jellyfin.Item, posMs: Long, prev: Jellyfin.Item? = null, next: Jellyfin.Item? = null) {
+        val d = decoy ?: return
+        val key = "${i.id}|${prev?.id}|${next?.id}"
+        if (decoyLoadedId == key) return
+        decoyLoadedId = key
+        d.load(decoyMeta(i), prev?.let(::decoyMeta), next?.let(::decoyMeta), posMs, player.playWhenReady)
     }
 
     override fun onDestroy() {
@@ -450,6 +462,8 @@ class PlayerActivity : ComponentActivity() {
             segments = kotlinx.coroutines.withContext(io) { jf.segments(id) }
             if (i?.type == "Episode") adj = kotlinx.coroutines.withContext(io) { runCatching { jf.adjacent(i) }.getOrDefault(null to null) }
             nextEpisode = adj.second; prevEpisode = adj.first
+            // Neighbours known: Google Home's next/previous buttons light up.
+            if (i != null && i.id == itemId && (adj.first != null || adj.second != null)) decoyLoad(i, player.currentPosition, adj.first, adj.second)
             if (i != null) details = kotlinx.coroutines.withContext(io) { runCatching { jf.details(i) }.getOrNull() }
         }
         val outroMs = segments.firstOrNull { it.type == "Outro" }?.startMs

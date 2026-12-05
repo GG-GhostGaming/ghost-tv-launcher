@@ -44,12 +44,14 @@ class CastDecoy(private val listener: Listener) {
         fun remoteSeek(ms: Long)
         /** "Stop casting" in Google Home. */
         fun remoteStop()
+        /** Google Home's next/previous: play Jellyfin item [id]. */
+        fun remoteSkip(id: String) {}
         /** Couldn't reach the TV's Cast service (or it dropped us). */
         fun failed() {}
     }
 
     data class Meta(
-        val title: String, val subtitle: String?, val series: String?,
+        val id: String, val title: String, val subtitle: String?, val series: String?,
         val season: Int?, val episode: Int?, val image: String?, val durationMs: Long, val episodeType: Boolean,
     )
 
@@ -107,9 +109,28 @@ class CastDecoy(private val listener: Listener) {
         } catch (t: Throwable) { if (!closed) { Log.w(TAG, "cast connection ended", t); listener.failed() } }
     }
 
-    /** Title, artwork and length of what's playing; (re)loads the silent stream at [posMs]. */
-    fun load(m: Meta, posMs: Long, playing: Boolean) {
+    /**
+     * Title, artwork and length of what's playing; (re)loads the silent stream at [posMs].
+     * [prev] / [next] (the neighbouring episodes) go in the Cast queue, so Google Home's
+     * previous/next buttons work: a skip there comes back as [Listener.remoteSkip].
+     */
+    fun load(m: Meta, prev: Meta?, next: Meta?, posMs: Long, playing: Boolean) {
         durationMs = m.durationMs.coerceAtLeast(1000)
+        val seq = ++loadSeq
+        val items = JSONArray()
+        listOfNotNull(prev, m, next).forEach { items.put(JSONObject().put("media", media(it, seq)).put("autoplay", true)) }
+        val req = JSONObject().put("type", "LOAD").put("media", media(m, seq))
+            .put("autoplay", playing).put("currentTime", posMs / 1000.0)
+        if (prev != null || next != null)
+            req.put("queueData", JSONObject().put("items", items).put("startIndex", if (prev != null) 1 else 0).put("repeatMode", "REPEAT_OFF"))
+        currentId = m.id; queueIds.clear()
+        ignoreUntil = SystemClock.elapsedRealtime() + 4000
+        val tid = transportId
+        Log.i(TAG, "load ${m.title} ${durationMs}ms at ${posMs}ms prev=${prev?.id} next=${next?.id}")
+        if (tid == null) pendingLoad = req else send(tid, NS_MEDIA, req.put("requestId", ++requestId))
+    }
+
+    private fun media(m: Meta, seq: Int): JSONObject {
         val md = JSONObject()
         if (m.episodeType) {
             md.put("metadataType", 2).put("title", m.title)
@@ -121,18 +142,19 @@ class CastDecoy(private val listener: Listener) {
             md.put("metadataType", 1).put("title", m.title).put("subtitle", m.subtitle ?: "Ghost TV")
         }
         m.image?.let { md.put("images", JSONArray().put(JSONObject().put("url", it))) }
-        val port = server?.localPort ?: 0
-        val media = JSONObject()
-            .put("contentId", "http://127.0.0.1:$port/ghost/${++loadSeq}/${durationMs}.wav")
+        val ms = m.durationMs.coerceAtLeast(1000)
+        return JSONObject()
+            .put("contentId", "http://127.0.0.1:${server?.localPort ?: 0}/ghost/$seq/${m.id}/$ms.wav")
             .put("contentType", "audio/wav").put("streamType", "BUFFERED")
-            .put("duration", durationMs / 1000.0).put("metadata", md)
-        val req = JSONObject().put("type", "LOAD").put("media", media)
-            .put("autoplay", playing).put("currentTime", posMs / 1000.0)
-        ignoreUntil = SystemClock.elapsedRealtime() + 4000
-        val tid = transportId
-        Log.i(TAG, "load ${m.title} ${durationMs}ms at ${posMs}ms")
-        if (tid == null) pendingLoad = req else send(tid, NS_MEDIA, req.put("requestId", ++requestId))
+            .put("duration", ms / 1000.0).put("metadata", md)
     }
+
+    /** The Jellyfin item a queue entry plays (from its stream address). */
+    private fun ghostId(media: JSONObject?): String? =
+        media?.optString("contentId")?.let { Regex("/ghost/[0-9]+/([^/]+)/").find(it)?.groupValues?.get(1) }
+
+    @Volatile private var currentId: String? = null
+    private val queueIds = HashMap<Int, String>()
 
     /** Our player changed: tell the Cast session (unless it's already there). */
     fun sync(playing: Boolean, posMs: Long, seeked: Boolean) {
@@ -225,6 +247,16 @@ class CastDecoy(private val listener: Listener) {
         val t = s.optDouble("currentTime", lastTimeS)
         val now = SystemClock.elapsedRealtime()
         if (!readySent && (state == "PLAYING" || state == "PAUSED")) { readySent = true; Log.i(TAG, "silent stream $state"); listener.decoyReady() }
+        // Which queue entry is playing: next/previous pressed in Google Home?
+        s.optJSONArray("items")?.let { a -> for (k in 0 until a.length()) a.optJSONObject(k)?.let { e -> ghostId(e.optJSONObject("media"))?.let { queueIds[e.optInt("itemId")] = it } } }
+        val playingId = ghostId(s.optJSONObject("media")) ?: if (s.has("currentItemId")) queueIds[s.optInt("currentItemId")] else null
+        if (playingId != null && currentId != null && playingId != currentId) {
+            Log.i(TAG, "queue moved to $playingId")
+            currentId = playingId
+            ignoreUntil = now + 4000; lastState = null
+            listener.remoteSkip(playingId)
+            return
+        }
         val prev = lastState
         val predicted = estimateS()
         if (now >= ignoreUntil && prev != null && state != "IDLE") {

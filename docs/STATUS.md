@@ -150,3 +150,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Quick panel ignores the Cast player's own session when the real player is there.
 - Build 36: if the Cast session is slow or fails, the player still comes back on top and starts (10 s at most); timing logs (tag GhostDecoy).
 - Measured on the TV (build 35, Pirates playing): Ghost TV's server and Cast threads use no measurable CPU (<0.1 %). The cost is Google's Cast receiver (Chromium) running while the player is open: 3 extra processes, about 150 MB PSS, about 3-5 % of one core. They exit as soon as the player closes. Start-up: about 5-6 s from Play to video (the receiver has to start first).
+- Build 37: Google Home's previous/next buttons: the neighbouring episodes are queued in the Cast session; a skip there switches the player to that episode (and re-queues its neighbours).
