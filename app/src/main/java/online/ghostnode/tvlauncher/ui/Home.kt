@@ -497,8 +497,11 @@ private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: ()
     val ctx = LocalContext.current
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
+    // A dialog is its own window and gets the TV's density back: re-apply the 1920 grid.
+    val grid = androidx.compose.ui.platform.LocalDensity.current
     androidx.compose.ui.window.Dialog(onDismissRequest = onDone,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+      CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides grid) {
         Box(Modifier.fillMaxSize().background(Color(0xFF0E0E0E))) {
             Column(Modifier.padding(start = 252.dp, top = 248.dp).width(392.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(392.dp, 220.dp).clip(RoundedCornerShape(20.dp)).background(Surface1), contentAlignment = Alignment.Center) {
@@ -532,7 +535,7 @@ private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: ()
                         android.net.Uri.parse("package:${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
             }
-        }
+        }      }
     }
 }
 
