@@ -180,7 +180,7 @@ private class JellyfinPopupWindow(ctx: android.content.Context, private val rout
     private fun zoom(v: WebView) {
         val z = prefs.webZoom.coerceIn(50, 100) / 100f
         v.evaluateJavascript("(function(){var s=document.getElementById('ghost-zoom')||document.createElement('style');" +
-            "s.id='ghost-zoom';s.textContent='html{zoom:$z}';(document.head||document.documentElement).appendChild(s);})()", null)
+            "s.id='ghost-zoom';s.textContent='html{zoom:$z;background:#000 !important;min-height:100%}';(document.head||document.documentElement).appendChild(s);})()", null)
     }
 
     private fun boot(v: WebView) = kotlin.concurrent.thread {
