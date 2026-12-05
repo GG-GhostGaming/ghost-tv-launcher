@@ -47,7 +47,8 @@ class Jellyfin(private val prefs: Prefs) {
     val server get() = prefs.jfServer
     val signedIn get() = prefs.jfServer.isNotBlank() && prefs.jfToken.isNotBlank() && prefs.jfUserId.isNotBlank()
 
-    private fun authHeader(): String {
+    /** "MediaBrowser ..., Token=" header. This server rejects ?api_key= on most endpoints (HLS included). */
+    fun authHeader(): String {
         val base = "MediaBrowser Client=\"Ghost TV\", Device=\"TCL G10\", DeviceId=\"${prefs.deviceId}\", Version=\"0.3\""
         return if (prefs.jfToken.isNotBlank()) "$base, Token=\"${prefs.jfToken}\"" else base
     }
@@ -251,7 +252,7 @@ class Jellyfin(private val prefs: Prefs) {
     fun directStreamUrl(id: String) = "$server/Videos/$id/stream?static=true&api_key=${prefs.jfToken}&DeviceId=${prefs.deviceId}"
 
     fun hlsUrl(id: String, session: String, maxBitrate: Int = 60_000_000) =
-        "$server/Videos/$id/master.m3u8?api_key=${prefs.jfToken}&DeviceId=${prefs.deviceId}&MediaSourceId=$id&PlaySessionId=$session" +
+        "$server/Videos/$id/master.m3u8?DeviceId=${prefs.deviceId}&MediaSourceId=$id&PlaySessionId=$session" +
         "&VideoCodec=h264,hevc&AudioCodec=aac,ac3,eac3&TranscodingMaxAudioChannels=6&SegmentContainer=ts&MaxStreamingBitrate=$maxBitrate" +
         (if (maxBitrate < 60_000_000) "&VideoBitrate=${maxBitrate - 192_000}&AudioBitrate=192000" else "")
 
@@ -274,14 +275,38 @@ class Jellyfin(private val prefs: Prefs) {
      * has one, otherwise the video itself, muted, from the resume point or ~10% in.
      * Returns (url, startMs).
      */
-    fun previewSource(i: Item): Pair<String, Long> {
+    /**
+     * Light preview stream: the server converts to 720p H.264 (about 2.5 Mbps), so
+     * previews never use the TV's HEVC/10-bit decoder path. Uses its own device id
+     * and play session, and is never reported to /Sessions, so it can't touch
+     * watch progress. [startMs] is applied by the server (the stream starts there).
+     */
+    // Auth goes in the Authorization header (see authHeader); StartTimeTicks and
+    // BreakOnNonKeyFrames made segment requests fail with 400, so the player seeks instead.
+    fun previewLightUrl(id: String, playSession: String) =
+        "$server/Videos/$id/master.m3u8?DeviceId=${prefs.deviceId}" +
+        "&MediaSourceId=$id&PlaySessionId=$playSession&VideoCodec=h264&AudioCodec=aac&MaxAudioChannels=2" +
+        "&MaxWidth=1280&MaxHeight=720&VideoBitrate=2500000&AudioBitrate=64000&MaxStreamingBitrate=2600000&SegmentContainer=ts"
+
+    /** Stops the server-side conversion for a preview. */
+    fun stopPreview(playSession: String) {
+        call("DELETE", "/Videos/ActiveEncodings?DeviceId=${prefs.deviceId}&PlaySessionId=$playSession")
+    }
+
+    /** (url, start position in the stream ms, play session or null for direct). */
+    data class Preview(val url: String, val startMs: Long, val session: String?)
+
+    fun previewSource(i: Item): Preview {
         val owner = if (i.type == "Episode") i.seriesId else i.id
+        var id = i.id
+        var start = if (i.positionTicks > 0) i.positionTicks / 10_000 else i.runTimeTicks / 10_000 / 10
         if (owner != null) {
             val trailers = items(call("GET", "/Users/${prefs.jfUserId}/Items/$owner/LocalTrailers"))
-            trailers.firstOrNull()?.let { return previewStreamUrl(it.id) to 0L }
+            trailers.firstOrNull()?.let { id = it.id; start = 0L }
         }
-        val start = if (i.positionTicks > 0) i.positionTicks / 10_000 else i.runTimeTicks / 10_000 / 10
-        return previewStreamUrl(i.id) to start
+        if (!prefs.previewLight) return Preview(previewStreamUrl(id), start, null)
+        val session = "preview" + java.util.UUID.randomUUID().toString().replace("-", "").take(20)
+        return Preview(previewLightUrl(id, session), start, session)
     }
 
     fun item(id: String): Item? = call("GET", "/Users/${prefs.jfUserId}/Items/$id?Fields=$fields,Chapters")?.let { parse(JSONObject(it)) }

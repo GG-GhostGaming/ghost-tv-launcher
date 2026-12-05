@@ -96,3 +96,9 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - 2026-12-04 22:58 the TV rebooted with `ro.boot.bootreason=watchdog,V1DSP` (hardware watchdog on the video DSP) a few minutes after closing the player.
 - `GhostLog` (shell user via Shizuku): `logcat -b main,system,crash,events -f /sdcard/GhostTV/logs/logcat.txt -r 10240 -n 46` (~470 MB), a once-a-minute `GhostHeartbeat` line (uptime, load, MemAvailable, thermal) followed by `sync`, and `boots.txt` with the boot reason per boot. Started by MainActivity and HomeKeyService once Shizuku is up. Settings › Diagnostics; "Report a problem" quick-panel tile writes `marks.txt`.
 - Player logs state changes, decoder names, dropped frames and stalls over 3 s (`GhostPlayer`); previews log under `GhostPreview`.
+
+## Build 22: video chip reset fix
+
+- Reproduced 2026-12-04 23:14: preview playing → open player → reset 1.2 s after the player's HEVC decoder started (log: preview decoder `[0000000b] release` followed by more flush-in/flush-out on it, then new decoder `[0000000c]`, then the log stops during the video-plane switch).
+- Previews now default to a server-converted 720p H.264 HLS stream (Settings › Home screen › Preview quality), one ExoPlayer per preview, released (blocking) on ON_PAUSE before the player activity exists; `PreviewGate` makes the player wait 2 s after a preview release.
+- This server rejects `?api_key=` on most endpoints including HLS (401); `/stream?static=true` still works. HLS now authenticates with the `Authorization: MediaBrowser … Token=` header (preview and the player's transcode fallback). `StartTimeTicks`/`BreakOnNonKeyFrames` on master.m3u8 made segment requests 400, so the player seeks instead.

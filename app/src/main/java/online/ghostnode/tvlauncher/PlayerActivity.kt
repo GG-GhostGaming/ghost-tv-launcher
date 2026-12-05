@@ -105,7 +105,12 @@ class PlayerActivity : ComponentActivity() {
 
         player = ExoPlayer.Builder(this, DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-            .setEnableDecoderFallback(true)).build()
+            .setEnableDecoderFallback(true))
+            // Auth header for HLS (this server rejects ?api_key= there).
+            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                androidx.media3.datasource.DefaultDataSource.Factory(this, androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                    .setDefaultRequestProperties(mapOf("Authorization" to jf.authHeader())))))
+            .build()
         Log.i(TAG, "start item=$itemId at ${startMs}ms")
         // Diagnostics: what the decoder is doing, and any stall long enough to look like a freeze.
         var bufferingSince = 0L
@@ -150,8 +155,12 @@ class PlayerActivity : ComponentActivity() {
             }
         })
         player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.directStreamUrl(itemId))), startMs)
-        player.prepare()
         player.playWhenReady = true
+        // If a Home preview just let go of the video chip, give it 2 s before
+        // starting the real decoder (see PreviewGate / watchdog,V1DSP).
+        val wait = (2000 - (android.os.SystemClock.elapsedRealtime() - online.ghostnode.tvlauncher.ui.PreviewGate.releasedAt)).coerceIn(0, 2000)
+        Log.i(TAG, "decoder start delay ${wait}ms")
+        window.decorView.postDelayed({ if (!isFinishing) player.prepare() }, wait)
         thread { jf.reportStart(itemId, startMs * 10_000, method, session) }
 
         accent = Color(prefs.playerAccent)

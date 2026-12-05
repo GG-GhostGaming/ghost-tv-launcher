@@ -134,6 +134,11 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("diag_logging", true)
         set(v) = p.edit().putBoolean("diag_logging", v).apply()
 
+    /** Previews as a server-converted 720p H.264 stream (lighter on the TV's video chip). */
+    var previewLight: Boolean
+        get() = p.getBoolean("preview_light", true)
+        set(v) = p.edit().putBoolean("preview_light", v).apply()
+
     /** Sleep timer: elapsedRealtime when the TV goes to standby, 0 = off. */
     var sleepAt: Long
         get() = p.getLong("sleep_at", 0L)

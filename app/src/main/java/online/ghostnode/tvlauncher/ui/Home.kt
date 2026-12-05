@@ -84,7 +84,7 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
     val jf = remember { Jellyfin(prefs) }
     var tab by remember { mutableStateOf(Tab.Home) }
     var backdrop by remember { mutableStateOf<String?>(null) }
-    var preview by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var preview by remember { mutableStateOf<Jellyfin.Preview?>(null) }
     var playing by remember { mutableStateOf(false) }
     var collapsed by remember { mutableStateOf(false) }
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
@@ -295,7 +295,7 @@ private fun loadRow(jf: Jellyfin, id: String): HomeRow? = runCatching {
 
 @Composable
 private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Long, previewPlaying: Boolean, collapsed: Boolean,
-                    onCollapsed: (Boolean) -> Unit, onBackdrop: (String?) -> Unit, onPreview: (Pair<String, Long>?) -> Unit,
+                    onCollapsed: (Boolean) -> Unit, onBackdrop: (String?) -> Unit, onPreview: (Jellyfin.Preview?) -> Unit,
                     onAppsChanged: () -> Unit, onOpenSettings: () -> Unit) {
     val ctx = LocalContext.current
     val order = remember(UiState.version) { prefs.homeRows }
@@ -674,38 +674,70 @@ private fun MenuPill(label: String, modifier: Modifier, onClick: () -> Unit) {
 
 /** Muted preview video behind the hero. One player, reused; stopped when we leave Home. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+/**
+ * Home preview video. One ExoPlayer per preview, released (blocking, decoder
+ * freed) whenever the preview ends or Home is left: the G10's video chip has
+ * reset itself (watchdog,V1DSP) when the player opened right after a preview.
+ */
 @Composable
-private fun HeroVideo(source: Pair<String, Long>?, onPlaying: (Boolean) -> Unit = {}) {
+private fun HeroVideo(source: Jellyfin.Preview?, onPlaying: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     var visible by remember { mutableStateOf(false) }
-    val player = remember {
-        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply {
+    var player by remember { mutableStateOf<androidx.media3.exoplayer.ExoPlayer?>(null) }
+    var active by remember { mutableStateOf<Jellyfin.Preview?>(null) }
+    val jf = remember { Jellyfin(Prefs(ctx)) }
+    fun releaseNow() {
+        val p = player ?: return
+        player = null; visible = false; onPlaying(false)
+        runCatching { p.pause(); p.clearVideoSurface(); p.stop(); p.release() }
+        PreviewGate.releasedAt = android.os.SystemClock.elapsedRealtime()
+        android.util.Log.i("GhostPreview", "released")
+        active?.session?.let { s -> Thread { runCatching { jf.stopPreview(s) } }.start() }
+        active = null
+    }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        // ON_PAUSE runs before the next activity (the player) is created, so the
+        // decoder is gone before the player asks for one.
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) releaseNow()
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs); releaseNow() }
+    }
+    LaunchedEffect(source) {
+        releaseNow()
+        if (source == null) return@LaunchedEffect
+        // Give the chip a moment between decoder sessions.
+        val since = android.os.SystemClock.elapsedRealtime() - PreviewGate.releasedAt
+        if (since < 1500) delay(1500 - since)
+        android.util.Log.i("GhostPreview", "start at ${source.startMs}ms light=${source.session != null}")
+        val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(mapOf("Authorization" to jf.authHeader()))
+        player = androidx.media3.exoplayer.ExoPlayer.Builder(ctx)
+            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(ctx, http)))
+            .build().apply {
             volume = 0f
             repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
             addListener(object : androidx.media3.common.Player.Listener {
                 override fun onRenderedFirstFrame() { visible = true; onPlaying(true); android.util.Log.i("GhostPreview", "first frame") }
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) { android.util.Log.w("GhostPreview", "error ${error.errorCodeName}", error) }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) { android.util.Log.w("GhostPreview", "error ${error.errorCodeName}") }
             })
+            setMediaItem(androidx.media3.common.MediaItem.fromUri(source.url), source.startMs)
+            prepare(); play()
         }
+        active = source
     }
-    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
-        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { player.stop(); visible = false; onPlaying(false) }
-        }
-        lifecycle.addObserver(obs)
-        onDispose { lifecycle.removeObserver(obs); player.release() }
+    val p = player
+    if (p != null) key(p) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { c -> (android.view.LayoutInflater.from(c).inflate(online.ghostnode.tvlauncher.R.layout.hero_player, null)
+                as androidx.media3.ui.PlayerView).apply { this.player = p } },
+            onRelease = { v -> v.player = null },
+            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (visible) 1f else 0f },
+        )
     }
-    LaunchedEffect(source) {
-        visible = false; onPlaying(false)
-        if (source == null) { player.stop(); player.clearMediaItems(); return@LaunchedEffect }
-        android.util.Log.i("GhostPreview", "start at ${source.second}ms")
-        player.setMediaItem(androidx.media3.common.MediaItem.fromUri(source.first), source.second)
-        player.prepare(); player.play()
-    }
-    if (source != null) androidx.compose.ui.viewinterop.AndroidView(
-        factory = { c -> (android.view.LayoutInflater.from(c).inflate(online.ghostnode.tvlauncher.R.layout.hero_player, null)
-            as androidx.media3.ui.PlayerView).apply { this.player = player } },
-        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (visible) 1f else 0f },
-    )
 }
+
+/** When the last Home preview released its decoder (elapsedRealtime). */
+object PreviewGate { @Volatile var releasedAt = 0L }

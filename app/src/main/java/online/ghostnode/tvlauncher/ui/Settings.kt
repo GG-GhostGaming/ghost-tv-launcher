@@ -525,6 +525,13 @@ private fun HomeScreenPage(prefs: Prefs) {
             SettingRow(Icons.Rounded.SmartDisplay, "Video previews", if (previews) "Plays the selected item behind the title after a few seconds. Muted, never reported to Jellyfin" else "Off: pictures only",
                 trailing = { Switch(previews, null) }) { previews = !previews; prefs.previews = previews; UiState.bump() }
         }
+        item {
+            var light by remember { mutableStateOf(prefs.previewLight) }
+            SettingRow(Icons.Rounded.Speed, "Preview quality", if (light) "Light: your server sends a small 720p version (easier on the TV's video chip, recommended)"
+                else "Original file (heavier; this TV's video chip has reset itself after previews)", trailing = { Switch(light, null) }) {
+                light = !light; prefs.previewLight = light
+            }
+        }
         item { Text("Welcome text", style = Type.rowTitle) }
         item { Field("Small line (also next to the clock)", brand) { brand = it; prefs.welcomeBrand = it; UiState.bump() } }
         item { Field("Title", title) { title = it; prefs.welcomeTitle = it; UiState.bump() } }
