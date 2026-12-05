@@ -103,7 +103,8 @@ private fun SettingRow(icon: ImageVector, title: String, sub: String? = null, tr
 private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var homeOn by remember { mutableStateOf(SystemActions.isGoogleHomeDisabled(ctx)) }
+    var homeOn by remember { mutableStateOf(SystemActions.isGhostHome(ctx)) }
+    var googleLink by remember { mutableStateOf(prefs.keepGoogleTv) }
     var status by remember { mutableStateOf("") }
     val shizuku = ShizukuShell.hasPermission()
     val version = remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }
@@ -116,9 +117,18 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
             Box(Modifier.focusRequester(focus)) {
                 SettingRow(Icons.Rounded.Home, if (homeOn) "Ghost TV is your Home screen" else "Make Ghost TV my Home screen",
                     if (!shizuku) "Needs Shizuku running" else if (homeOn) "Select to turn Google TV back on and give it Home" else "Disables Google TV + Google setup for your user (reversible). Google's quick panel, profiles and Gemini chat go away while off") {
-                    if (homeOn) SystemActions.releaseHome { scope.launch { homeOn = false; status = if (it) "Home returned to Google TV" else "Failed" } }
+                    if (homeOn) SystemActions.releaseHome { prefs.keepGoogleTv = false; scope.launch { homeOn = false; googleLink = false; status = if (it) "Home returned to Google TV" else "Failed" } }
                     else SystemActions.takeHome { scope.launch { homeOn = it; status = if (it) "Ghost TV is now Home" else "Failed (is Shizuku running?)" } }
                 }
+            }
+        }
+        if (homeOn) item {
+            SettingRow(Icons.Rounded.Cast, "Google Home integration", if (googleLink)
+                "On: Google TV runs in the background so the Google Home app (and Home Assistant) can see and control what's playing. Ghost TV stays Home"
+                else "Off: Google TV fully disabled. Turn on to get the TV's now playing and remote back in the Google Home app",
+                trailing = { Switch(googleLink, null) }) {
+                val on = !googleLink
+                SystemActions.setGoogleHomeLink(ctx, on) { ok -> scope.launch { if (ok) googleLink = on; status = if (!ok) "Failed (is Shizuku running?)" else if (on) "Google Home integration on" else "Google TV disabled again" } }
             }
         }
         item { SettingRow(Icons.Rounded.VideoLibrary, "Jellyfin", if (prefs.jfToken.isNotBlank()) "Signed in as ${prefs.jfUserName} · ${prefs.jfServer}" else "Not connected") { go(Page.Jellyfin) } }

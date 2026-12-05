@@ -59,7 +59,7 @@ class HomeKeyService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        if (event.packageName == SystemActions.GTV && event.className == GTV_HOME &&
+        if (event.packageName == SystemActions.GTV && (event.className == GTV_HOME || event.className == "$GTV_HOME".replace("HomeActivity", "VanillaModeHomeActivity")) &&
             SystemClock.uptimeMillis() > allowGoogleHomeUntil) {
             Log.i(TAG, "Google TV home came up; bouncing to Ghost TV")
             openHome()

@@ -77,6 +77,10 @@ class Prefs(ctx: Context) {
     var qsVolume: Boolean
         get() = p.getBoolean("qs_volume", true)
         set(v) = p.edit().putBoolean("qs_volume", v).apply()
+    /** Google TV's app kept enabled (behind Ghost TV) for Google Home / Cast now playing. */
+    var keepGoogleTv: Boolean
+        get() = p.getBoolean("keep_google_tv", false)
+        set(v) = p.edit().putBoolean("keep_google_tv", v).apply()
     /** Pop-ups for new notifications (Google TV's Home app drew these). */
     var notifPopups: Boolean
         get() = p.getBoolean("notif_popups", true)

@@ -98,6 +98,27 @@ object SystemActions {
         ctx.packageManager.getApplicationEnabledSetting(GTV) == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
     } catch (_: Exception) { false }
 
+    /** Ghost TV is Home: Google TV disabled, or kept running behind Ghost TV for Google Home. */
+    fun isGhostHome(ctx: Context): Boolean = isGoogleHomeDisabled(ctx) || Prefs(ctx).keepGoogleTv
+
+    /**
+     * Google Home integration: Google TV's app stays enabled (its core services answer
+     * Google Home's "what's playing" and remote requests), Ghost TV stays the Home app:
+     * the key service takes the Home button and sends you back whenever Google TV's
+     * home screen comes up (e.g. right after boot). Google's setup app stays disabled.
+     */
+    fun setGoogleHomeLink(ctx: Context, on: Boolean, done: (Boolean) -> Unit) {
+        Prefs(ctx).keepGoogleTv = on
+        shell(
+            (if (on) "pm enable $GTV; " else "pm disable-user --user 0 $GTV; ") +
+            "cmd package set-home-activity --user 0 $SELF/.MainActivity; " +
+            "cur=\$(settings get secure enabled_accessibility_services); " +
+            "case \"\$cur\" in *HomeKeyService*) ;; null|'') settings put secure enabled_accessibility_services $A11Y ;; " +
+            "*) settings put secure enabled_accessibility_services \"\$cur:$A11Y\" ;; esac; " +
+            "settings put secure accessibility_enabled 1"
+        ) { done(it?.code == 0) }
+    }
+
     fun isHomeKeyServiceOn(ctx: Context): Boolean {
         val s = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
         return s.split(':').any { it.equals(A11Y, true) || it.equals("$SELF/.HomeKeyService", true) }
@@ -124,7 +145,7 @@ object SystemActions {
         if (isHomeKeyServiceOn(ctx)) return
         val gtvOff = runCatching { ctx.packageManager.getApplicationEnabledSetting(GTV) }.getOrNull() in
             setOf(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
-        if (!gtvOff) return
+        if (!gtvOff && !Prefs(ctx).keepGoogleTv) return
         android.util.Log.w("GhostKeys", "key service missing from the accessibility list, adding it back")
         shell(
             "cur=\$(settings get secure enabled_accessibility_services); " +

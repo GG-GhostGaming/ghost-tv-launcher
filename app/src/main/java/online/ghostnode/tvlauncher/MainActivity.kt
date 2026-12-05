@@ -44,6 +44,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         accent = prefs.accent
+        // Google TV enabled while our key service holds Home = the Google Home integration mode
+        // (also when it was switched on over adb).
+        if (!prefs.keepGoogleTv && !SystemActions.isGoogleHomeDisabled(this) && SystemActions.isHomeKeyServiceOn(this)) prefs.keepGoogleTv = true
         Shizuku.addBinderReceivedListenerSticky(shizukuReady)
         ShizukuKeeper.watch(this)
         // Start on the first item of the first row.
