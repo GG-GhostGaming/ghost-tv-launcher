@@ -223,6 +223,9 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { player.pause(); osd = true; return true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(30_000); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-10_000); return true }
+            // Remote / Google Home remote next & previous: the next / previous episode.
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { nextEpisode?.let { switchTo(it) }; return true }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { val p = prevEpisode; if (p == null || player.currentPosition > 5000) player.seekTo(0) else switchTo(p); return true }
         }
         if ((upNextShown || skipShown) && !osd) return super.dispatchKeyEvent(event)
         if (!osd && event.action == KeyEvent.ACTION_DOWN) {
