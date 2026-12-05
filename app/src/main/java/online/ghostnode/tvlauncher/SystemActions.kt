@@ -82,6 +82,14 @@ object SystemActions {
         "settings put secure accessibility_enabled 1"
     ) { done(it?.code == 0) }
 
+    /** The service is enabled in settings but not bound (happens after some updates): toggle it. */
+    fun rebindKeyService() = shell(
+        "cur=\$(settings get secure enabled_accessibility_services); " +
+        "rest=\$(echo \"\$cur\" | tr ':' '\n' | grep -v HomeKeyService | paste -sd: -); " +
+        "settings put secure enabled_accessibility_services \"\${rest:-null}\"; sleep 1; " +
+        "settings put secure enabled_accessibility_services \"\${rest:+\$rest:}$A11Y\"; settings put secure accessibility_enabled 1"
+    )
+
     fun releaseHome(done: (Boolean) -> Unit) = shell(
         "cmd package set-home-activity --user 0 $GTV/.home.HomeActivity; " +
         "cur=\$(settings get secure enabled_accessibility_services); " +

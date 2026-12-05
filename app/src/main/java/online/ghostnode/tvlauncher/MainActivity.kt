@@ -86,6 +86,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshKey++ // pick up installed/removed apps and new Jellyfin items
+        // Self-heal: Home takeover enabled but the service isn't running.
+        ui.postDelayed({
+            if (SystemActions.isHomeKeyServiceOn(this) && !HomeKeyService.running) SystemActions.rebindKeyService()
+        }, 3000)
         ui.post(updateLoop)
     }
 
