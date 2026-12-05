@@ -443,15 +443,16 @@ private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, onFocusApp: (AppEntry) -
                             Image(a.icon, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         }
                         if (isMoving) {
-                            Icon(Icons.Rounded.ArrowLeft, null, tint = TextHi, modifier = Modifier.align(Alignment.CenterStart).offset(x = (-30).dp).size(30.dp))
-                            Icon(Icons.Rounded.ArrowRight, null, tint = TextHi, modifier = Modifier.align(Alignment.CenterEnd).offset(x = 30.dp).size(30.dp))
+                            Icon(Icons.Rounded.ArrowLeft, null, tint = TextHi, modifier = Modifier.align(Alignment.CenterStart).offset(x = (-34).dp).size(40.dp))
+                            Icon(Icons.Rounded.ArrowRight, null, tint = TextHi, modifier = Modifier.align(Alignment.CenterEnd).offset(x = 34.dp).size(40.dp))
                         }
                     }
                     if (moving != null) {
                         Spacer(Modifier.height(14.dp))
                         Text(a.label, style = Type.label.copy(fontSize = 22.sp, color = if (isMoving) TextHi else TextMid), maxLines = 2,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
-                        if (isMoving) Text("Press OK to place", style = Type.small.copy(fontSize = 20.sp), maxLines = 1)
+                        if (isMoving) Text("Press OK to place", style = Type.small.copy(fontSize = 20.sp), maxLines = 1, softWrap = false,
+                            modifier = Modifier.wrapContentWidth(unbounded = true))
                     }
                 }
             }
