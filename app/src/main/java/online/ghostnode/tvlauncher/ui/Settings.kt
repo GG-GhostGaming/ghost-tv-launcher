@@ -542,7 +542,7 @@ private fun HomeScreenPage(prefs: Prefs) {
         item { Text("Top bar buttons", style = Type.rowTitle) }
         item { OrderList(online.ghostnode.tvlauncher.HomeLayout.icons, icons) { icons = it; prefs.topIcons = it; UiState.bump() } }
         item {
-            SettingRow(Icons.Rounded.SmartDisplay, "Video previews", if (previews) "Plays the selected item behind the title after a few seconds. Muted, never reported to Jellyfin" else "Off: pictures only",
+            SettingRow(Icons.Rounded.SmartDisplay, "Video previews", if (previews) "Plays the selected item behind the title after a few seconds, and animates the selected card. Muted, never reported to Jellyfin" else "Off: pictures only, nothing ever plays",
                 trailing = { Switch(previews, null) }) { previews = !previews; prefs.previews = previews; UiState.bump() }
         }
         item {

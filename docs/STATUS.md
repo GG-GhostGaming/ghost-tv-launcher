@@ -123,3 +123,10 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 ## Build 26
 - Logos also for "Continue watching" (that request left out logo images).
 - Ghost TV puts its key service back in the accessibility list when another app (Shizuku+'s automation bridge) rewrites the list without it; that had silently turned off the Home-button takeover and the pop-ups.
+
+## Build 27: Continue watching + Next up, no pop-in, settings kept
+- Continue watching now includes Next up (the next episode of every show you're watching), newest first, like Jellyfin's Home; a show with a half-watched episode isn't listed twice. A separate Next up row only appears if Continue watching is taken off Home.
+- Home keeps its rows while another tab is open and refreshes them in place (no reload/pop-in when switching tabs or coming back).
+- Video previews off = nothing plays at all: no preview behind the title and no frame animation on the selected card; still pictures stay.
+- Card titles use the title's logo when the server has one.
+- Player cog settings (aspect ratio, quality, speed, repeat, playback info) are saved and used for every video, across updates.

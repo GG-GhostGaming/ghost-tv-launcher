@@ -79,11 +79,23 @@ private object G {
     val appSize = 152.dp; val appGap = 30.dp
 }
 
+/**
+ * Home tab state kept while another tab is open, so coming back doesn't reload
+ * every row from scratch (that was the pop-in after switching tabs).
+ */
+private class HomeCache {
+    var rows by mutableStateOf<List<HomeRow>?>(null)
+    var hero by mutableStateOf<Jellyfin.Item?>(null)
+    var focusedRow by mutableIntStateOf(0)
+    val list = androidx.compose.foundation.lazy.LazyListState()
+}
+
 /** Root of the launcher UI. */
 @Composable
 fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onOpenSettings: () -> Unit) {
     val ctx = LocalContext.current
     val jf = remember { Jellyfin(prefs) }
+    val homeCache = remember { HomeCache() }
     var tab by remember { mutableStateOf(Tab.Home) }
     var backdrop by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<Jellyfin.Preview?>(null) }
@@ -135,7 +147,7 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
             AnimatedContent(tab, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) }, label = "tab") { t ->
                 when (t) {
                     Tab.Gemini -> GeminiTab(prefs, jf)
-                    Tab.Home -> HomeTab(prefs, jf, apps, toTop, theater, collapsed,
+                    Tab.Home -> HomeTab(prefs, jf, homeCache, refreshKey, apps, toTop, theater, collapsed,
                         onCollapsed = { collapsed = it }, onBackdrop = { backdrop = it }, onPreview = { preview = it; if (it == null) playing = false },
                         onAppsChanged = { appsVersion++ }, onOpenSettings = onOpenSettings)
                     Tab.Apps -> AppsTab(prefs, apps, onAppsChanged = { appsVersion++ })
@@ -277,7 +289,7 @@ private sealed class HomeRow(val id: String, val title: String) {
     object AppsRow_ : HomeRow("apps", "Your apps")
 }
 
-private fun loadRow(jf: Jellyfin, id: String): HomeRow? = runCatching {
+private fun loadRow(jf: Jellyfin, id: String, order: List<String>): HomeRow? = runCatching {
     val title = HomeLayout.row(id)?.label ?: return null
     when (id) {
         "apps" -> HomeRow.AppsRow_
@@ -285,9 +297,11 @@ private fun loadRow(jf: Jellyfin, id: String): HomeRow? = runCatching {
         else -> {
             if (!jf.signedIn) return null
             val items = when (id) {
-                "resume" -> jf.resume()
+                // Continue watching includes Next up (as on Jellyfin's Home); a separate
+                // Next up row only shows when Continue watching isn't on Home.
+                "resume" -> jf.continueWatching()
                 "latest" -> jf.recentlyAdded()
-                "nextup" -> jf.nextUp()
+                "nextup" -> if ("resume" in order) emptyList() else jf.nextUp()
                 "favorites" -> jf.favorites()
                 "movies" -> jf.latestMovies()
                 "episodes" -> jf.latestShows()
@@ -299,16 +313,16 @@ private fun loadRow(jf: Jellyfin, id: String): HomeRow? = runCatching {
 }.getOrNull()
 
 @Composable
-private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Long, previewPlaying: Boolean, collapsed: Boolean,
+private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: Int, apps: List<AppEntry>, toTop: Long, previewPlaying: Boolean, collapsed: Boolean,
                     onCollapsed: (Boolean) -> Unit, onBackdrop: (String?) -> Unit, onPreview: (Jellyfin.Preview?) -> Unit,
                     onAppsChanged: () -> Unit, onOpenSettings: () -> Unit) {
     val ctx = LocalContext.current
     val order = remember(UiState.version) { prefs.homeRows }
-    // Until Jellyfin answers, show just the apps row (if it's in the layout).
-    var rows by remember { mutableStateOf<List<HomeRow>>(if ("apps" in order) listOf(HomeRow.AppsRow_) else emptyList()) }
-    var hero by remember { mutableStateOf<Jellyfin.Item?>(null) }
-    var focusedRow by remember { mutableIntStateOf(0) }
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Until Jellyfin answers the first time, show just the apps row (if it's in the layout).
+    val rows = cache.rows ?: if ("apps" in order) listOf(HomeRow.AppsRow_) else emptyList()
+    var hero by cache::hero
+    var focusedRow by cache::focusedRow
+    val list = cache.list
     // Home pressed / back from an app: every row back to its start, focus on the
     // first item of the first row. Rows may still be loading, so keep trying.
     val firstReq = remember { FocusRequester() }
@@ -328,12 +342,16 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Lon
         focusFirst()
     }
 
-    LaunchedEffect(jf.signedIn, order) {
-        rows = withContext(Dispatchers.IO) { order.mapNotNull { loadRow(jf, it) } }
-        val first = rows.firstNotNullOfOrNull { (it as? HomeRow.Media)?.items?.firstOrNull() }
+    // Load (first time) or refresh in place (back on Home, Home pressed): the old rows
+    // stay on screen until the new ones are ready, so nothing pops in.
+    LaunchedEffect(jf.signedIn, order, refreshKey) {
+        val firstLoad = cache.rows == null
+        val loaded = withContext(Dispatchers.IO) { order.mapNotNull { loadRow(jf, it, order) } }
+        cache.rows = loaded
+        val first = loaded.firstNotNullOfOrNull { (it as? HomeRow.Media)?.items?.firstOrNull() }
         if (hero == null && first != null) { hero = first; onBackdrop(jf.backdropUrl(first)) }
         // Rows arrive above "Your apps"; the list would stay anchored to the apps row.
-        list.scrollToItem(0)
+        if (firstLoad) list.scrollToItem(0)
         if (android.os.SystemClock.elapsedRealtime() < wantFirstUntil) { focusedRow = 0; focusFirst() }
     }
 
@@ -361,7 +379,8 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Lon
         delay(2750)
         onPreview(withContext(Dispatchers.IO) { runCatching { jf.previewSource(h) }.getOrNull() })
     }
-    DisposableEffect(Unit) { onDispose { onPreview(null) } }
+    // Leaving for another tab: come back with focus on the tab bar, so start from the top row.
+    DisposableEffect(Unit) { onDispose { onPreview(null); cache.focusedRow = 0 } }
 
     // Hero text fades back while the preview plays (Google TV keeps only the title).
     val textAlpha by androidx.compose.animation.core.animateFloatAsState(if (previewPlaying) 0.0f else 1f, tween(700), label = "heroText")
@@ -520,14 +539,19 @@ private fun MediaCard(item: Jellyfin.Item, jf: Jellyfin, modifier: Modifier, onF
         )
         // Preview: after a short dwell, cycle Jellyfin trickplay frames (pre-made
         // thumbnail sprite sheets, so no video decode is needed for the preview).
-        if (focused && item.trickplay != null) TrickplayPreview(item, jf)
+        // Off with "Video previews": the card stays a still picture.
+        val previews = remember(UiState.version) { Prefs(ctx).previews }
+        if (previews && focused && item.trickplay != null) TrickplayPreview(item, jf)
         if (item.progress > 0f) {
             Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 24.dp, vertical = 18.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x66FFFFFF))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(item.progress).background(Color(0xFFE53935)))
             }
         }
-        if (LocalUi.current.cardTitles) Text(item.title, style = Type.small.copy(color = TextHi), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.TopStart).background(Brush.verticalGradient(listOf(Color(0xAA000000), Color.Transparent))).fillMaxWidth().padding(10.dp))
+        // Card title: the title's logo when the server has one, else text.
+        if (LocalUi.current.cardTitles) Box(Modifier.align(Alignment.TopStart).fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color(0xAA000000), Color.Transparent))).padding(10.dp)) {
+            TitleLogo(jf.logoUrl(item, 300), item.title, Type.small.copy(color = TextHi), height = 44.dp, maxWidth = 190.dp, maxLines = 1)
+        }
     }
 }
 

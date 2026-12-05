@@ -158,7 +158,12 @@ class PlayerActivity : ComponentActivity() {
                 if (next != null && !upNextHidden && sleepAtMs != -1L) switchTo(next) else finish()
             }
         })
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.directStreamUrl(itemId))), startMs)
+        // Last used player settings (Settings cog), remembered across videos and updates.
+        settings = prefs
+        aspect = prefs.playerAspect; quality = prefs.playerQuality; repeat = prefs.playerRepeat; showInfo = prefs.playerInfo
+        if (repeat == 1) player.repeatMode = Player.REPEAT_MODE_ONE
+        player.setPlaybackSpeed(prefs.playerSpeed)
+        player.setMediaItem(MediaItem.fromUri(Uri.parse(startUrl(itemId))), startMs)
         player.playWhenReady = true
         // If a Home preview just let go of the video chip, give it 2 s before
         // starting the real decoder (see PreviewGate / watchdog,V1DSP).
@@ -227,8 +232,14 @@ class PlayerActivity : ComponentActivity() {
     private var showInfo by mutableStateOf(false)
     private var nextEpisode: Jellyfin.Item? = null
 
+    private lateinit var settings: Prefs
+    /** Direct play, or the server's HLS at the chosen quality. */
+    private fun startUrl(id: String): String =
+        if (quality == 0) { method = "DirectPlay"; triedHls = false; jf.directStreamUrl(id) }
+        else { method = "Transcode"; triedHls = true; jf.hlsUrl(id, session, quality) }
+
     private fun changeQuality(bps: Int) {
-        quality = bps
+        quality = bps; settings.playerQuality = bps
         val pos = player.currentPosition
         if (bps == 0) { method = "DirectPlay"; triedHls = false; player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.directStreamUrl(itemId))), pos) }
         else { method = "Transcode"; triedHls = true; player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.hlsUrl(itemId, session, bps))), pos) }
@@ -248,16 +259,16 @@ class PlayerActivity : ComponentActivity() {
         val oldId = itemId; val oldPos = player.currentPosition * 10_000; val oldSession = session
         thread { jf.reportStopped(oldId, oldPos, oldSession) }
         session = UUID.randomUUID().toString().replace("-", "")
-        method = "DirectPlay"; triedHls = false; quality = 0
+        method = "DirectPlay"; triedHls = false
         upNextHidden = false; upNextShown = false; nextEpisode = null
         if (sleepAtMs == -1L) sleepAtMs = 0L
         itemId = next.id
         val startMs = if (next.played) 0L else next.positionTicks / 10_000
         Log.i(TAG, "next item=${next.id} at ${startMs}ms")
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.directStreamUrl(next.id))), startMs)
+        player.setMediaItem(MediaItem.fromUri(Uri.parse(startUrl(next.id))), startMs)
         player.prepare(); player.play()
-        val s = session
-        thread { jf.reportStart(next.id, startMs * 10_000, "DirectPlay", s) }
+        val s = session; val m = method
+        thread { jf.reportStart(next.id, startMs * 10_000, m, s) }
         osd = true
     }
 
@@ -271,7 +282,7 @@ class PlayerActivity : ComponentActivity() {
         var dur by remember { mutableLongStateOf(0L) }
         var buf by remember { mutableLongStateOf(0L) }
         var playing by remember { mutableStateOf(true) }
-        var speed by remember { mutableFloatStateOf(1f) }
+        var speed by remember { mutableFloatStateOf(settings.playerSpeed) }
         var trackDialog by remember { mutableStateOf<Int?>(null) } // C.TRACK_TYPE_AUDIO / TEXT, or -1 = settings
         var seekFocused by remember { mutableStateOf(false) }
         var thumbs by remember { mutableStateOf(true) }
@@ -470,7 +481,7 @@ class PlayerActivity : ComponentActivity() {
                     onPlay = { switchTo(nextUp) }, onHide = { upNextHidden = true })
 
             trackDialog?.let { type ->
-                if (type == -1) SettingsMenu(speed, onSpeed = { sp -> speed = sp; player.setPlaybackSpeed(sp) }) { trackDialog = null }
+                if (type == -1) SettingsMenu(speed, onSpeed = { sp -> speed = sp; settings.playerSpeed = sp; player.setPlaybackSpeed(sp) }) { trackDialog = null }
                 else TrackPicker(type) { trackDialog = null }
             }
         }
@@ -648,19 +659,19 @@ class PlayerActivity : ComponentActivity() {
                         rows.forEachIndexed { i, (k, v) ->
                             item {
                                 Box(if (i == 0) Modifier.focusRequester(first) else Modifier) {
-                                    MenuRow(k, v) { if (k == "Playback Info") { showInfo = !showInfo; onDone() } else sub = k }
+                                    MenuRow(k, v) { if (k == "Playback Info") { showInfo = !showInfo; settings.playerInfo = showInfo; onDone() } else sub = k }
                                 }
                             }
                         }
                     }
                     "Aspect Ratio" -> aspects.forEachIndexed { i, a -> item { Box(if (i == aspect) Modifier.focusRequester(first) else Modifier) {
-                        TrackRow(a, i == aspect) { aspect = i; onDone() } } } }
+                        TrackRow(a, i == aspect) { aspect = i; settings.playerAspect = i; onDone() } } } }
                     "Playback Speed" -> speeds.forEach { f -> item { Box(if (f == speed) Modifier.focusRequester(first) else Modifier) {
                         TrackRow(spd(f), f == speed) { onSpeed(f); onDone() } } } }
                     "Quality" -> qualities.forEach { (bps, label) -> item { Box(if (bps == quality) Modifier.focusRequester(first) else Modifier) {
                         TrackRow(label, bps == quality) { if (bps != quality) changeQuality(bps); onDone() } } } }
                     "Repeat Mode" -> repeats.forEachIndexed { i, r -> item { Box(if (i == repeat) Modifier.focusRequester(first) else Modifier) {
-                        TrackRow(r, i == repeat) { repeat = i; player.repeatMode = if (i == 1) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; onDone() } } } }
+                        TrackRow(r, i == repeat) { repeat = i; settings.playerRepeat = i; player.repeatMode = if (i == 1) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; onDone() } } } }
                 }
             }
         }

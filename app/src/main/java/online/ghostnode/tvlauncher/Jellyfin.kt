@@ -32,6 +32,7 @@ class Jellyfin(private val prefs: Prefs) {
         val logoTag: String? = null, val parentLogoId: String? = null, val parentLogoTag: String? = null,
         val officialRating: String? = null, val criticRating: Int? = null,
         val genres: List<String> = emptyList(),
+        val lastPlayed: Long = 0,   // epoch ms, 0 = never
     ) {
         val title: String get() = seriesName ?: name
         val subtitle: String get() = when {
@@ -180,6 +181,7 @@ class Jellyfin(private val prefs: Prefs) {
             officialRating = o.optString("OfficialRating").ifBlank { null },
             criticRating = o.optInt("CriticRating", -1).takeIf { it >= 0 },
             genres = o.optJSONArray("Genres")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            lastPlayed = ud?.optString("LastPlayedDate")?.ifBlank { null }?.let { d -> runCatching { java.time.Instant.parse(d).toEpochMilli() }.getOrNull() } ?: 0,
         )
     }
 
@@ -190,7 +192,25 @@ class Jellyfin(private val prefs: Prefs) {
     }
 
     fun resume() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Resume?Limit=20&MediaTypes=Video&Fields=$fields&EnableImageTypes=Primary,Backdrop,Thumb,Logo"))
-    fun nextUp() = items(call("GET", "/Shows/NextUp?UserId=${prefs.jfUserId}&Limit=20&Fields=$fields&EnableResumable=false"))
+    fun nextUp() = items(call("GET", "/Shows/NextUp?UserId=${prefs.jfUserId}&Limit=30&Fields=$fields&EnableResumable=false&EnableRewatching=false"))
+
+    /**
+     * Continue watching, the way Jellyfin's Home combines it: things you're part way
+     * through, plus the next episode of every show you're watching (Next Up), newest
+     * first. A show already in the list with a half-watched episode isn't repeated.
+     */
+    fun continueWatching(): List<Item> {
+        val resume = resume()
+        val next = nextUp()
+        // When was each show last watched? (Next Up episodes themselves were never played.)
+        val lastBySeries = HashMap<String, Long>()
+        items(call("GET", "/Users/${prefs.jfUserId}/Items?Recursive=true&IncludeItemTypes=Episode&Filters=IsPlayed" +
+            "&SortBy=DatePlayed&SortOrder=Descending&Limit=200&EnableImageTypes=None"))
+            .forEach { e -> e.seriesId?.let { sid -> if (e.lastPlayed > (lastBySeries[sid] ?: 0)) lastBySeries[sid] = e.lastPlayed } }
+        val inProgress = resume.mapNotNull { it.seriesId }.toSet()
+        val ups = next.filter { it.seriesId !in inProgress }.map { it.copy(lastPlayed = lastBySeries[it.seriesId] ?: 0) }
+        return (resume + ups).sortedByDescending { it.lastPlayed }.take(40)
+    }
     fun latestMovies() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Latest?Limit=20&IncludeItemTypes=Movie&Fields=$fields"))
     fun latestShows() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Latest?Limit=20&IncludeItemTypes=Episode&GroupItems=true&Fields=$fields"))
     /** Recently added, all types (episodes grouped by show), newest first. */

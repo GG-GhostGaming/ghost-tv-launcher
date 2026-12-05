@@ -18,7 +18,7 @@ object HomeLayout {
         Entry("movies", "Latest movies", Icons.Rounded.Movie),
         Entry("episodes", "Latest episodes", Icons.Rounded.Tv),
     )
-    val defaultRows = listOf("resume", "latest", "nextup", "apps", "favorites", "libraries")
+    val defaultRows = listOf("resume", "latest", "apps", "favorites", "libraries")
 
     val icons = listOf(
         Entry("inputs", "Inputs", Icons.Rounded.Input),

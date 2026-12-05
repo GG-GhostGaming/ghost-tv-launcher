@@ -128,6 +128,23 @@ class Prefs(ctx: Context) {
     var playerAccent: Long
         get() = p.getLong("player_accent", 0xFFFF0000)
         set(v) = p.edit().putLong("player_accent", v).apply()
+    // Player settings (cog menu), kept between videos and across updates.
+    var playerAspect: Int
+        get() = p.getInt("player_aspect", 0)
+        set(v) = p.edit().putInt("player_aspect", v).apply()
+    var playerQuality: Int
+        get() = p.getInt("player_quality", 0)
+        set(v) = p.edit().putInt("player_quality", v).apply()
+    var playerSpeed: Float
+        get() = p.getFloat("player_speed", 1f)
+        set(v) = p.edit().putFloat("player_speed", v).apply()
+    var playerRepeat: Int
+        get() = p.getInt("player_repeat", 0)
+        set(v) = p.edit().putInt("player_repeat", v).apply()
+    var playerInfo: Boolean
+        get() = p.getBoolean("player_info", false)
+        set(v) = p.edit().putBoolean("player_info", v).apply()
+
     /** Home previews: play trailers/video behind the hero after resting on an item. */
     var previews: Boolean
         get() = p.getBoolean("previews", true)
