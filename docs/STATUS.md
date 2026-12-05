@@ -119,3 +119,7 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Ratings line under the hero and in the player header: critic score with a fresh/rotten tomato, community rating, age rating, genres, year, length (or Ended/Continuing for a show), and 4K/HD, HDR/Dolby Vision, 5.1/7.1/Atmos badges. Episodes take rating and genres from their show.
 - Player: Skip Intro / Skip Credits / Skip Recap / Skip Preview / Skip Ad from the server's Media Segments API (what Intro Skipper fills in; the web player uses the same data). Shown 8 s when a segment starts and whenever the controls are up. Credits of an episode with a next one get the Up Next card instead.
 - Notification pop-ups (Google TV's Home app drew these): top-right card for 6 s, accessibility overlay, never takes focus. Settings › Quick settings panel › Notification pop-ups.
+
+## Build 26
+- Logos also for "Continue watching" (that request left out logo images).
+- Ghost TV puts its key service back in the accessibility list when another app (Shizuku+'s automation bridge) rewrites the list without it; that had silently turned off the Home-button takeover and the pop-ups.

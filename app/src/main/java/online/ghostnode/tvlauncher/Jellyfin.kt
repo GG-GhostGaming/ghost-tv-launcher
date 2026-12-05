@@ -189,7 +189,7 @@ class Jellyfin(private val prefs: Prefs) {
         return (0 until arr.length()).map { parse(arr.getJSONObject(it)) }
     }
 
-    fun resume() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Resume?Limit=20&MediaTypes=Video&Fields=$fields&EnableImageTypes=Primary,Backdrop,Thumb"))
+    fun resume() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Resume?Limit=20&MediaTypes=Video&Fields=$fields&EnableImageTypes=Primary,Backdrop,Thumb,Logo"))
     fun nextUp() = items(call("GET", "/Shows/NextUp?UserId=${prefs.jfUserId}&Limit=20&Fields=$fields&EnableResumable=false"))
     fun latestMovies() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Latest?Limit=20&IncludeItemTypes=Movie&Fields=$fields"))
     fun latestShows() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Latest?Limit=20&IncludeItemTypes=Episode&GroupItems=true&Fields=$fields"))

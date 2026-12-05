@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
     private val shizukuReady = Shizuku.OnBinderReceivedListener {
         runOnUiThread { ShizukuShell.requestPermissionIfNeeded() }
         // Diagnostics logger (keeps running across our restarts; restarted after a reboot).
-        ui.postDelayed({ GhostLog.ensureRunning(this) }, 3000)
+        ui.postDelayed({ GhostLog.ensureRunning(this); SystemActions.ensureKeyService(this) }, 3000)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
         // Self-heal: Home takeover enabled but the service isn't running.
         ui.postDelayed({
             if (SystemActions.isHomeKeyServiceOn(this) && !HomeKeyService.running) SystemActions.rebindKeyService()
+            else SystemActions.ensureKeyService(this)
         }, 3000)
         ui.post(updateLoop)
     }

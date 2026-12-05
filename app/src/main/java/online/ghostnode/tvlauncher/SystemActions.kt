@@ -115,6 +115,25 @@ object SystemActions {
         "settings put secure accessibility_enabled 1"
     ) { done(it?.code == 0) }
 
+    /**
+     * Ghost TV is the Home app (Google TV disabled) but its key service has gone from
+     * the accessibility list: another app (Shizuku+'s automation bridge) rewrote
+     * the list without it. Put it back, keeping whatever else is there.
+     */
+    fun ensureKeyService(ctx: Context) {
+        if (isHomeKeyServiceOn(ctx)) return
+        val gtvOff = runCatching { ctx.packageManager.getApplicationEnabledSetting(GTV) }.getOrNull() in
+            setOf(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+        if (!gtvOff) return
+        android.util.Log.w("GhostKeys", "key service missing from the accessibility list, adding it back")
+        shell(
+            "cur=\$(settings get secure enabled_accessibility_services); " +
+            "case \"\$cur\" in *HomeKeyService*) ;; null|'') settings put secure enabled_accessibility_services $A11Y ;; " +
+            "*) settings put secure enabled_accessibility_services \"\$cur:$A11Y\" ;; esac; " +
+            "settings put secure accessibility_enabled 1"
+        )
+    }
+
     /** The service is enabled in settings but not bound (happens after some updates): toggle it. */
     fun rebindKeyService() = shell(
         "cur=\$(settings get secure enabled_accessibility_services); " +
