@@ -154,6 +154,7 @@ class CastDecoy(private val listener: Listener) {
         media?.optString("contentId")?.let { Regex("/ghost/[0-9]+/([^/]+)/").find(it)?.groupValues?.get(1) }
 
     @Volatile private var currentId: String? = null
+    @Volatile private var lastEntry = -2
     private val queueIds = HashMap<Int, String>()
 
     /** Our player changed: tell the Cast session (unless it's already there). */
@@ -257,6 +258,10 @@ class CastDecoy(private val listener: Listener) {
             listener.remoteSkip(playingId)
             return
         }
+        // A (re)loaded queue entry: new baseline, nothing to follow (its first statuses read 0:00).
+        val entry = if (s.has("currentItemId")) s.optInt("currentItemId") else -1
+        if (entry != lastEntry) { lastEntry = entry; lastState = null }
+        if (state == "IDLE" || (state == "BUFFERING" && t == 0.0)) return
         val prev = lastState
         val predicted = estimateS()
         if (now >= ignoreUntil && prev != null && state != "IDLE") {
