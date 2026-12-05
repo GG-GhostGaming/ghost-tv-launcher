@@ -88,6 +88,23 @@ class HomeKeyService : AccessibilityService() {
             else -> null
         }
 
+        // Back: press = Back (sent when the button comes up), hold = app switcher.
+        // Only the remote's own Back (not injected ones), and only while not remapped.
+        if (code == KeyEvent.KEYCODE_BACK && action == null && e.deviceId != android.view.KeyCharacterMap.VIRTUAL_KEYBOARD) {
+            when (e.action) {
+                KeyEvent.ACTION_DOWN -> if (e.repeatCount == 0 && !backDown) {
+                    backDown = true; backLongFired = false
+                    handler.removeCallbacks(backHold); handler.postDelayed(backHold, LONG_MS)
+                }
+                KeyEvent.ACTION_UP -> {
+                    handler.removeCallbacks(backHold)
+                    if (backDown && !backLongFired) performGlobalAction(GLOBAL_ACTION_BACK)
+                    backDown = false; backLongFired = false
+                }
+            }
+            return true
+        }
+
         // Home, like Google TV: press = Home screen (scrolled to the top), hold = quick settings.
         if (code == KeyEvent.KEYCODE_HOME) {
             when (e.action) {
@@ -120,6 +137,11 @@ class HomeKeyService : AccessibilityService() {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var homeDown = false
     @Volatile private var homeLongFired = false
+    private var backDown = false
+    @Volatile private var backLongFired = false
+    private val backHold = Runnable {
+        if (backDown && !backLongFired) { backLongFired = true; AppSwitcherActivity.open(this) }
+    }
     private val homeHold = Runnable {
         if (homeDown && !homeLongFired) { homeLongFired = true; SystemActions.openQuickPanel(this) }
     }
