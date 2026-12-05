@@ -61,6 +61,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import online.ghostnode.tvlauncher.ui.GhostTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -286,7 +288,8 @@ class PlayerActivity : ComponentActivity() {
 
     // Pause once hidden, not when the (translucent) quick panel opens over the video.
     // (Not while the Cast player is briefly in front of us, starting Google Home's now playing.)
-    override fun onStop() { super.onStop(); if (!isChangingConfigurations && !decoyStarting) player.pause() }
+    override fun onStart() { super.onStart(); PlayerRoom.active = true }
+    override fun onStop() { super.onStop(); PlayerRoom.active = false; PlayerRoom.release(); if (!isChangingConfigurations && !decoyStarting) player.pause() }
 
     // ---- Google Home now playing (see CastDecoy) ----------------------------------
     private var decoy: CastDecoy? = null
@@ -507,6 +510,11 @@ class PlayerActivity : ComponentActivity() {
             if (i != null && i.id == itemId && (adj.first != null || adj.second != null)) decoyLoad(i, player.currentPosition, adj.first, adj.second)
             if (i != null) details = kotlinx.coroutines.withContext(io) { runCatching { jf.details(i) }.getOrNull() }
         }
+        // Wall clock for the header clock and "Ends at": ticks on each new second, so
+        // neither waits for something else on screen to change before it updates.
+        val now by produceState(System.currentTimeMillis()) {
+            while (true) { delay(1000 - System.currentTimeMillis() % 1000 + 5); value = System.currentTimeMillis() }
+        }
         val outroMs = segments.firstOrNull { it.type == "Outro" }?.startMs
         // Progress ticker + report to Jellyfin every 10 s; sleep timer.
         LaunchedEffect(Unit) {
@@ -553,13 +561,19 @@ class PlayerActivity : ComponentActivity() {
         }
 
         val chapters = item?.chapters.orEmpty()
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // Quick settings / app switcher up: shrink the picture into the space they leave.
+        val room = PlayerRoom.room
+        LaunchedEffect(room) { if (room != PlayerRoom.FULL) osd = false }
+        val roomAnim = tween<Float>(240)
+        val rl by animateFloatAsState(room.l, roomAnim, label = "rl"); val rt by animateFloatAsState(room.t, roomAnim, label = "rt")
+        val rr by animateFloatAsState(room.r, roomAnim, label = "rr"); val rb by animateFloatAsState(room.b, roomAnim, label = "rb")
+        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(factory = { c -> PlayerView(c).apply {
                 useController = false
                 player = this@PlayerActivity.player
             } }, update = { v ->
                 v.resizeMode = when (aspect) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
-            }, modifier = Modifier.fillMaxSize())
+            }, modifier = Modifier.fillMaxSize().padding(start = maxWidth * rl, top = maxHeight * rt, end = maxWidth * rr, bottom = maxHeight * rb))
             if (showInfo) PlaybackInfo(item, Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 150.dp))
 
             seekFlash?.let { s ->
@@ -595,7 +609,7 @@ class PlayerActivity : ComponentActivity() {
                                 online.ghostnode.tvlauncher.ui.MetaLine(details, it1, size = 0.85f)
                             }
                         }
-                        val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+                        val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(now))
                         Text(clock, style = osdText.copy(color = Color(0xCCFFFFFF)))
                     }
                     // Bottom: gradient from rgba(0,0,0,.8) to clear at 50%, like .videoOsdBottom
@@ -642,7 +656,7 @@ class PlayerActivity : ComponentActivity() {
                             }
                             if (next != null) OsdButton(Icons.Rounded.SkipNext, "Next episode") { playOther(next) }
                             Spacer(Modifier.width(18.dp))
-                            val ends = if (dur > 0) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(System.currentTimeMillis() + ((dur - pos) / speed).toLong())) else ""
+                            val ends = if (dur > 0) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(now + ((dur - pos) / speed).toLong())) else ""
                             if (ends.isNotBlank()) Text("Ends at $ends", style = osdText.copy(color = Color(0xB3FFFFFF)))
                             Spacer(Modifier.weight(1f))
                             val sa = sleepAtMs

@@ -120,7 +120,18 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
     LaunchedEffect(Unit) { shown = true }
     LaunchedEffect(closing) { if (closing) { shown = false; delay(200); onClosed() } }
     val left = prefs.qsLeft
-    val scrim by animateFloatAsState(if (shown && prefs.qsDim) 0.6f else 0f, tween(200), label = "scrim")
+    // Over Ghost TV's player: no dimming; the video moves aside into the space left beside the panel.
+    val overPlayer = remember { PlayerRoom.active }
+    val scrim by animateFloatAsState(if (shown && prefs.qsDim && !overPlayer) 0.6f else 0f, tween(200), label = "scrim")
+    LaunchedEffect(shown) {
+        if (!overPlayer) return@LaunchedEffect
+        // Panel 544 (or 790) wide, 48 from the edge; keep 32 clear of it and 48 from the other edge.
+        val covered = ((if (prefs.qsWide) 790f else 544f) + 48f + 32f) / 1920f
+        val edge = 48f / 1920f
+        if (shown) PlayerRoom.claim(if (left) PlayerRoom.Room(l = covered, r = edge) else PlayerRoom.Room(l = edge, r = covered))
+        else PlayerRoom.release()
+    }
+    DisposableEffect(Unit) { onDispose { if (overPlayer) PlayerRoom.release() } }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim))) {
         AnimatedVisibility(

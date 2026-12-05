@@ -110,8 +110,17 @@ private fun Switcher(onDone: () -> Unit) {
         runCatching { if (pkg.isEmpty()) closeAll.requestFocus() else (if (onButton) closeReq else cardReq)[pkg]?.requestFocus() }
     }
 
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10))))) {
-        Column(Modifier.fillMaxSize().padding(top = 70.dp)) {
+    // Over Ghost TV's player: the video keeps playing in the top part of the screen,
+    // undimmed, and the switcher takes only the bottom.
+    val overPlayer = remember { PlayerRoom.active }
+    DisposableEffect(Unit) {
+        if (overPlayer) PlayerRoom.claim(PlayerRoom.Room(t = 0.04f, b = 0.45f))
+        onDispose { if (overPlayer) PlayerRoom.release() }
+    }
+    Box(Modifier.fillMaxSize().then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
+        Column((if (overPlayer) Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.43f)
+                .background(Brush.verticalGradient(listOf(Color(0xCC0B0C10), Color(0xF20B0C10)))).padding(top = 22.dp)
+            else Modifier.fillMaxSize().padding(top = 70.dp))) {
             Row(Modifier.padding(horizontal = 96.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Recent apps", style = Type.heroTitle.copy(fontSize = Type.heroTitle.fontSize * 0.7f))
@@ -130,7 +139,7 @@ private fun Switcher(onDone: () -> Unit) {
                     scope.launch(Dispatchers.IO) { all.forEach { RunningApps.close(it) } }
                 }
             }
-            Spacer(Modifier.height(48.dp))
+            Spacer(Modifier.height(if (overPlayer) 20.dp else 48.dp))
             LazyRow(state = listState, contentPadding = PaddingValues(horizontal = 96.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                 itemsIndexed(apps.orEmpty(), key = { _, a -> a.pkg }) { i, a ->
                     val e = entries[a.pkg]
