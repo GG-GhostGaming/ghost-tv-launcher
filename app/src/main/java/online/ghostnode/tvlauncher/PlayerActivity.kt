@@ -240,6 +240,14 @@ class PlayerActivity : ComponentActivity() {
         var seekFocused by remember { mutableStateOf(false) }
         var thumbs by remember { mutableStateOf(true) }
         val playFocus = remember { FocusRequester() }
+        val ccFocus = remember { FocusRequester() }
+        val audioFocus = remember { FocusRequester() }
+        val cogFocus = remember { FocusRequester() }
+        var opener by remember { mutableStateOf<FocusRequester?>(null) }
+        // When a menu closes, put focus back on the button that opened it.
+        LaunchedEffect(trackDialog) {
+            if (trackDialog == null) opener?.let { o -> delay(60); runCatching { o.requestFocus() }; opener = null }
+        }
 
         LaunchedEffect(Unit) {
             val i = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { jf.item(itemId) }
@@ -295,8 +303,8 @@ class PlayerActivity : ComponentActivity() {
                     // Solid-to-clear scrim so white text stays readable over bright video.
                     Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color(0xE6000000), 0.55f to Color(0x99000000), 1f to Color.Transparent))
                         .padding(start = 40.dp, end = 40.dp, top = 28.dp, bottom = 90.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OsdButton(Icons.Rounded.ArrowBack, "Back") { finish() }
-                        Spacer(Modifier.width(16.dp))
+                        // No on-screen back arrow: the remote has a Back button, and focus
+                        // landing on the arrow after closing a menu made OK leave the video.
                         Text(item?.let { titleLine(it) } ?: "", style = osdText.copy(fontSize = 34.sp), maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
@@ -371,9 +379,9 @@ class PlayerActivity : ComponentActivity() {
                                 val f = !fav; fav = f; thread { jf.setFavorite(itemId, f) }
                             }
                             if (item?.trickplay != null) OsdButton(if (thumbs) Icons.Rounded.Image else Icons.Rounded.HideImage, "Episode preview") { thumbs = !thumbs }
-                            OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { trackDialog = C.TRACK_TYPE_TEXT }
-                            OsdButton(Icons.Rounded.Audiotrack, "Audio") { trackDialog = C.TRACK_TYPE_AUDIO }
-                            OsdButton(Icons.Rounded.Settings, "Settings") { trackDialog = -1 }
+                            Box(Modifier.focusRequester(ccFocus)) { OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { opener = ccFocus; trackDialog = C.TRACK_TYPE_TEXT } }
+                            Box(Modifier.focusRequester(audioFocus)) { OsdButton(Icons.Rounded.Audiotrack, "Audio") { opener = audioFocus; trackDialog = C.TRACK_TYPE_AUDIO } }
+                            Box(Modifier.focusRequester(cogFocus)) { OsdButton(Icons.Rounded.Settings, "Settings") { opener = cogFocus; trackDialog = -1 } }
                         }
                     }
                 }
