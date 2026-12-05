@@ -107,11 +107,14 @@ private fun PopupDialog(route: String, onDone: () -> Unit) {
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
       CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides grid) {
         Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
-            // Jellyfin's TV layout is made for a full screen: the page lays out at full-screen
-            // size and the picture is scaled down into the pop-up (16:9, 79%).
+            // Jellyfin's TV layout is made for a full screen: the page is laid out full screen
+            // (and stays fully on screen as far as the WebView knows; a clipped WebView scrolls
+            // focus into the uncovered part only) and is only drawn smaller, 79%, with rounded corners.
             val scale = POPUP_W / 1920f
-            Box(Modifier.size(POPUP_W.dp, (1080 * scale).dp).clip(RoundedCornerShape(28.dp)).background(Color(0xFF101114)), contentAlignment = Alignment.Center) {
-                AndroidView(modifier = Modifier.requiredSize(1920.dp, 1080.dp).graphicsLayer { scaleX = scale; scaleY = scale }, factory = { c ->
+            Box(Modifier.fillMaxSize()) {
+                AndroidView(modifier = Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = scale; scaleY = scale; clip = true; shape = RoundedCornerShape((28 / scale).dp)
+                }, factory = { c ->
                     WebView(c).apply {
                         setBackgroundColor(android.graphics.Color.parseColor("#101114"))
                         settings.javaScriptEnabled = true
@@ -141,7 +144,8 @@ private fun PopupDialog(route: String, onDone: () -> Unit) {
                         post { requestFocus() }
                     }
                 })
-                if (!loaded) Text("Loading from your server…", style = Type.body, modifier = Modifier.align(Alignment.Center))
+                if (!loaded) Box(Modifier.align(Alignment.Center).size(POPUP_W.dp, (1080 * scale).dp).clip(RoundedCornerShape(28.dp))
+                    .background(Color(0xFF101114)), contentAlignment = Alignment.Center) { Text("Loading from your server…", style = Type.body) }
             }
         }
       }
