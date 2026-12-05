@@ -156,3 +156,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Tried for Google Home next/previous (2026-12-05), all dead ends without root or registration: Chromium flags via /data/local/tmp/castshell-command-line (+ am set-debug-app) are blocked by SELinux (mediashell_app domain may not search shell_data_file); Google's sample receiver 4F8B3483 doesn't launch. All changes reverted.
 - Build 41 (trial): episodes' Cast subtitle ends in "· Ghost TV" too (phone notification shows the receiver's registered name, "Default Media Receiver", which only a registered receiver can change).
 - Build 42: Ghost TV stops its own left-over Cast session on start (after an update or crash closed the player); never touches anyone else's cast.
+- Build 43: the left-over session check also runs when the key service reconnects (after an update the Cast screen ended up in front until Home was pressed).

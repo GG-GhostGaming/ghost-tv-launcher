@@ -41,6 +41,8 @@ class HomeKeyService : AccessibilityService() {
         HeadsUp.service = this
         remaps = Remaps(this)
         ShizukuKeeper.watch(this)
+        // After an update/crash: a Google Home now-playing session left over (its screen ends up in front).
+        CastDecoy.sweep()
         // The a11y service starts at boot even before Home is shown: start the logger as soon as Shizuku is up.
         rikka.shizuku.Shizuku.addBinderReceivedListenerSticky { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this) }, 3000) }
         serviceInfo = serviceInfo.apply {
