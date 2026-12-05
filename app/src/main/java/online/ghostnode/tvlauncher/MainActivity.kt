@@ -82,7 +82,11 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         // Pressing Home while already on Home: close settings, back to the Home tab.
         // Home pressed: always the Home tab, scrolled back to the top (like Google TV).
-        if (intent.hasCategory(Intent.CATEGORY_HOME)) { showSettings = false; tabRequest = "Home!" to System.nanoTime() }
+        // With a Jellyfin pop-up open, Home just closes it: back to where you were on Home.
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+            if (online.ghostnode.tvlauncher.ui.JellyfinPopup.isOpen) online.ghostnode.tvlauncher.ui.JellyfinPopup.close()
+            else { showSettings = false; tabRequest = "Home!" to System.nanoTime() }
+        }
         handleIntent(intent)
     }
 

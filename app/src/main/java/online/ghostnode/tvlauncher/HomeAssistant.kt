@@ -138,6 +138,29 @@ class HomeAssistant(private val prefs: Prefs) {
     fun setVolume(e: Entity, v: Double) = service("media_player", "volume_set", JSONObject().put("entity_id", e.id).put("volume_level", v.coerceIn(0.0, 1.0)))
     fun media(e: Entity, service: String) = service("media_player", service, JSONObject().put("entity_id", e.id))
 
+    /**
+     * Your Home Assistant profile picture (the person linked to the user this token belongs to,
+     * else the only person with a picture), saved to [dest]. False if there's none.
+     */
+    fun savePersonPicture(dest: java.io.File): Boolean = runCatching {
+        val me = runCatching { ws(JSONObject().put("type", "auth/current_user"))?.optJSONObject("result")?.optString("id") }.getOrNull()
+        val arr = JSONArray(call("GET", "/api/states") ?: return false)
+        val people = (0 until arr.length()).map { arr.getJSONObject(it) }
+            .filter { it.optString("entity_id").startsWith("person.") }
+            .mapNotNull { o -> o.optJSONObject("attributes")?.takeIf { it.optString("entity_picture").isNotBlank() } }
+        val a = people.firstOrNull { me != null && it.optString("user_id") == me } ?: people.singleOrNull() ?: return false
+        val pic = a.optString("entity_picture")
+        val c = URL(if (pic.startsWith("http")) pic else prefs.haUrl.trimEnd('/') + pic).openConnection() as HttpURLConnection
+        c.connectTimeout = 4000; c.readTimeout = 10000
+        c.setRequestProperty("Authorization", "Bearer ${prefs.haToken}")
+        try {
+            if (c.responseCode !in 200..299) return false
+            val tmp = java.io.File(dest.path + ".part")
+            c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+            tmp.length() > 0 && tmp.renameTo(dest)
+        } finally { c.disconnect() }
+    }.getOrElse { Log.w(TAG, "person picture: ${it.message}"); false }
+
     /** The dashboards (Lovelace) set up in Home Assistant, Overview first. Needs one WebSocket call. */
     fun dashboards(): List<Dashboard>? {
         val res = runCatching { ws(JSONObject().put("type", "lovelace/dashboards/list")) }

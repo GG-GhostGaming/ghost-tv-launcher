@@ -193,9 +193,16 @@ fun Avatar(prefs: Prefs, jf: Jellyfin, size: androidx.compose.ui.unit.Dp, modifi
     val accent = LocalAccent.current
     val src = prefs.avatarSource
     val dir = remember { ctx.getExternalFilesDir(null) }
-    val file = remember(src, UiState.version) { dir?.let { java.io.File(it, if (src == 3) "avatar_custom.png" else "avatar.png") } }
+    val file = remember(src, UiState.version) { dir?.let { java.io.File(it, when (src) { 3 -> "avatar_custom.png"; 4 -> "avatar_ha.png"; else -> "avatar.png" }) } }
+    // Home Assistant's picture: fetched (again) once per start, kept as a file.
+    var haTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(src) {
+        if (src != 4 || file == null) return@LaunchedEffect
+        val ok = withContext(Dispatchers.IO) { HomeAssistant(prefs).takeIf { it.configured }?.savePersonPicture(file) == true }
+        if (ok) haTick++
+    }
     val model: Any? = when {
-        (src == 0 || src == 3) && file?.exists() == true -> file
+        (src == 0 || src == 3 || src == 4) && file?.exists() == true -> file
         src <= 1 && jf.signedIn -> jf.userImageUrl()
         else -> null
     }
@@ -204,7 +211,7 @@ fun Avatar(prefs: Prefs, jf: Jellyfin, size: androidx.compose.ui.unit.Dp, modifi
         val initial = prefs.jfUserName.firstOrNull()?.uppercase() ?: "G"
         Text(initial, style = Type.tab.copy(color = Color.Black, fontSize = (size.value * 0.42f).sp))
         if (model != null && !failed) AsyncImage(model = ImageRequest.Builder(ctx).data(model).size(256)
-            .memoryCacheKey("$model#${(model as? java.io.File)?.lastModified()}").build(), contentDescription = null,
+            .memoryCacheKey("$model#${(model as? java.io.File)?.lastModified()}#$haTick").build(), contentDescription = null,
             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { failed = true })
     }
 }

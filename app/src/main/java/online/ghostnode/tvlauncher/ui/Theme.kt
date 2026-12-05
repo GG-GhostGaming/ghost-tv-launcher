@@ -98,7 +98,7 @@ fun Modifier.focusGlow(shape: Shape, scale: Float = 1.08f, onFocus: (Boolean) ->
 private fun Modifier.focusRing(shape: Shape): Modifier = composed {
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "ring")
     val a by t.animateFloat(1f, 0.2f, androidx.compose.animation.core.infiniteRepeatable(
-        androidx.compose.animation.core.tween(1300, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        androidx.compose.animation.core.tween(2000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         androidx.compose.animation.core.RepeatMode.Reverse), label = "ringA")
     this.border(BorderStroke(3.dp, Color.White.copy(alpha = a)), shape)
 }

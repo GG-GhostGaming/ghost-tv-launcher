@@ -482,8 +482,8 @@ private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit, onPickPicture
         }
         item {
             SettingRow(Icons.Rounded.AccountCircle, "Profile picture", listOf(
-                "Google account photo", "Jellyfin user picture", "First letter of your name", "Your own picture")[avatar.coerceIn(0, 3)] + " · select to change") {
-                avatar = (avatar + 1) % 4; prefs.avatarSource = avatar; UiState.bump()
+                "Google account photo", "Jellyfin profile picture", "First letter of your name", "Your own picture", "Home Assistant profile picture")[avatar.coerceIn(0, 4)] + " · select to change") {
+                avatar = (avatar + 1) % 5; prefs.avatarSource = avatar; UiState.bump()
             }
         }
         item { SettingRow(Icons.Rounded.AddPhotoAlternate, "Choose your own picture", "From the TV's storage or a USB drive") { onPickPicture() } }

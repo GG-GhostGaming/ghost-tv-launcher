@@ -41,16 +41,20 @@ import java.net.URL
  * Play on the page hands the video to Ghost TV's own player.
  */
 object JellyfinPopup {
-    var route by mutableStateOf<String?>(null)
+    /** The page showing (with when it was asked for, so asking again for the same page reopens it). */
+    var open by mutableStateOf<Pair<String, Long>?>(null)
+    val isOpen get() = open != null
+    fun close() { open = null }
+    private fun show(route: String) { open = route to System.nanoTime() }
 
-    fun details(id: String) { route = "#/details?id=$id" }
+    fun details(id: String) = show("#/details?id=$id")
 
-    fun library(id: String, collectionType: String) { route = when (collectionType) {
+    fun library(id: String, collectionType: String) = show(when (collectionType) {
         "tvshows" -> "#/tv?topParentId=$id&collectionType=tvshows"
         "movies" -> "#/movies?topParentId=$id&collectionType=movies"
         "music" -> "#/music?topParentId=$id&collectionType=music"
         else -> "#/list?parentId=$id"
-    } }
+    })
 
     /** Types the player can't play directly: these open the pop-up instead. */
     val BROWSE_TYPES = setOf("Series", "Season", "BoxSet", "Folder", "CollectionFolder", "Playlist", "MusicAlbum", "MusicArtist", "Person", "Studio", "Genre")
@@ -59,13 +63,12 @@ object JellyfinPopup {
 /** Put once in the Home UI. */
 @Composable
 fun JellyfinPopupHost() {
-    val r = JellyfinPopup.route ?: return
+    val o = JellyfinPopup.open ?: return
     val ctx = LocalContext.current
-    val accent = LocalAccent.current
     // A plain Android dialog window holding the WebView: the remote's keys go straight to the
     // page (Jellyfin does its own D-pad navigation), with nothing of Compose in between.
-    DisposableEffect(r) {
-        val d = JellyfinPopupWindow(ctx, r, accent.toArgb()) { JellyfinPopup.route = null }
+    DisposableEffect(o) {
+        val d = JellyfinPopupWindow(ctx, o.first) { if (JellyfinPopup.open == o) JellyfinPopup.close() }
         d.show()
         onDispose { d.close() }
     }
@@ -73,9 +76,12 @@ fun JellyfinPopupHost() {
 
 /** Pop-up size on the 1920×1080 screen: the page is laid out full screen and drawn at 79%. */
 private const val SCALE = 0.79f
+/** Your Jellyfin web theme's accent (its lines and focus rings are pure red). */
+private val FRAME_COLOR = android.graphics.Color.parseColor("#FF0000")
+private val DPAD_KEYS = setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)
 
 @SuppressLint("SetJavaScriptEnabled")
-private class JellyfinPopupWindow(ctx: android.content.Context, private val route: String, private val accent: Int, private val onClosed: () -> Unit) :
+private class JellyfinPopupWindow(ctx: android.content.Context, private val route: String, private val onClosed: () -> Unit) :
     android.app.Dialog(ctx, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen) {
 
     private val prefs = Prefs(ctx)
@@ -104,20 +110,11 @@ private class JellyfinPopupWindow(ctx: android.content.Context, private val rout
         val pw = (w * SCALE).toInt(); val ph = (h * SCALE).toInt()
         val radius = px(16f)
 
-        // Frame: a soft accent glow, then a thin bright rim, around the page.
-        val glow = android.view.View(ctx).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = radius + px(10f)
-                colors = intArrayOf(withAlpha(accent, 0x55), withAlpha(accent, 0x22))
-                gradientType = android.graphics.drawable.GradientDrawable.LINEAR_GRADIENT
-                orientation = android.graphics.drawable.GradientDrawable.Orientation.TL_BR
-            }
-        }
-        root.addView(glow, android.widget.FrameLayout.LayoutParams(pw + px(20f).toInt(), ph + px(20f).toInt(), android.view.Gravity.CENTER))
+        // Frame: one border in your Jellyfin web theme's accent (red, as on the page's own lines).
         val rim = android.view.View(ctx).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = radius + px(3f); setColor(android.graphics.Color.parseColor("#101114"))
-                setStroke(px(1.5f).toInt(), android.graphics.Color.argb(0x99, 0xFF, 0xFF, 0xFF))
+                setStroke(px(3f).toInt(), FRAME_COLOR)
             }
         }
         root.addView(rim, android.widget.FrameLayout.LayoutParams(pw + px(6f).toInt(), ph + px(6f).toInt(), android.view.Gravity.CENTER))
@@ -170,7 +167,6 @@ private class JellyfinPopupWindow(ctx: android.content.Context, private val rout
         boot(v)
     }
 
-    private fun withAlpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
 
     private fun boot(v: WebView) = kotlin.concurrent.thread {
         val sid = runCatching {
@@ -198,6 +194,15 @@ private class JellyfinPopupWindow(ctx: android.content.Context, private val rout
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_UP) { val w = web; if (w != null && w.canGoBack()) w.goBack() else close() }
             return true
+        }
+        // The remote's D-pad arrives as D-pad events; give the page the same arrow/Enter keys a
+        // keyboard sends (what Jellyfin's navigation listens for, and what reached it in tests).
+        val w = web
+        if (w != null && event.keyCode in DPAD_KEYS && event.source and android.view.InputDevice.SOURCE_DPAD == android.view.InputDevice.SOURCE_DPAD) {
+            val k = KeyEvent(event.downTime, event.eventTime, event.action, if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) KeyEvent.KEYCODE_ENTER else event.keyCode,
+                event.repeatCount, event.metaState, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, event.flags, android.view.InputDevice.SOURCE_KEYBOARD)
+            if (!w.hasFocus()) w.requestFocus()
+            return w.dispatchKeyEvent(k)
         }
         return super.dispatchKeyEvent(event)
     }
