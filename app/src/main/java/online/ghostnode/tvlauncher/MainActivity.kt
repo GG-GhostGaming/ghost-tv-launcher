@@ -36,6 +36,8 @@ class MainActivity : ComponentActivity() {
 
     private val shizukuReady = Shizuku.OnBinderReceivedListener {
         runOnUiThread { ShizukuShell.requestPermissionIfNeeded() }
+        // Diagnostics logger (keeps running across our restarts; restarted after a reboot).
+        ui.postDelayed({ GhostLog.ensureRunning(this) }, 3000)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -90,6 +92,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        GhostLog.ensureRunning(this)
         refreshKey++ // pick up installed/removed apps and new Jellyfin items
         // Self-heal: Home takeover enabled but the service isn't running.
         ui.postDelayed({

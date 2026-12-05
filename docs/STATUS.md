@@ -90,3 +90,9 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Player: settings cog matches the web player (Aspect Ratio, Playback Speed 0.5–4x, Quality Auto/8 Mbps…420 kbps via HLS transcode, Repeat Mode, Playback Info). Stronger top/bottom scrims, text shadows; sleep-timer minutes turn white on the focused button.
 - Notifications: Google TV's launcher registers for `OPEN_NOTIFICATION_HANDLER_PANEL`, but this TV's SystemUI sends it only to `config_notificationHandlerPackage` = launcherx (set by the gtvsconfigx overlay), so Ghost TV can't receive it without changing a system overlay. The panel copies Google's NotificationDetailActivity instead: OK on a notification opens a detail page with the full text, picture, the app's action buttons, Open and Dismiss.
 - Google account photo: the Play Store's TvAccountContentProvider has the avatar URL but only answers Google-signed callers; GMS people providers aren't exported. So the photo stays the one captured from Google TV, plus a "Choose your own picture" picker (MediaStore, internal + USB).
+
+## Build 20: diagnostics log
+
+- 2026-12-04 22:58 the TV rebooted with `ro.boot.bootreason=watchdog,V1DSP` (hardware watchdog on the video DSP) a few minutes after closing the player.
+- `GhostLog` (shell user via Shizuku): `logcat -b main,system,crash,events -f /sdcard/GhostTV/logs/logcat.txt -r 10240 -n 46` (~470 MB), a once-a-minute `GhostHeartbeat` line (uptime, load, MemAvailable, thermal) followed by `sync`, and `boots.txt` with the boot reason per boot. Started by MainActivity and HomeKeyService once Shizuku is up. Settings › Diagnostics; "Report a problem" quick-panel tile writes `marks.txt`.
+- Player logs state changes, decoder names, dropped frames and stalls over 3 s (`GhostPlayer`); previews log under `GhostPreview`.

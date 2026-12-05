@@ -129,6 +129,11 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("previews", true)
         set(v) = p.edit().putBoolean("previews", v).apply()
 
+    /** Persistent diagnostics log in /sdcard/GhostTV/logs (about 470 MB at most). */
+    var diagLogging: Boolean
+        get() = p.getBoolean("diag_logging", true)
+        set(v) = p.edit().putBoolean("diag_logging", v).apply()
+
     /** Sleep timer: elapsedRealtime when the TV goes to standby, 0 = off. */
     var sleepAt: Long
         get() = p.getLong("sleep_at", 0L)

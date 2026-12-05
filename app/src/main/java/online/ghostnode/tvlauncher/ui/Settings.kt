@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 
-private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, Buttons, QuickPanel, HomeScreen, Picture }
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, Buttons, QuickPanel, HomeScreen, Picture, Diagnostics }
 
 @Composable
 fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAccent: (Long) -> Unit, onClose: () -> Unit) {
@@ -52,6 +52,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Screensaver -> "Put videos in /sdcard/Movies/GhostSaver or a GhostSaver folder on a USB drive, or use random Jellyfin videos."
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
                     Page.Appearance -> "Size, colours, focus zoom, profile picture, player colour and clock. Changes show right away."
+                    Page.Diagnostics -> "Ghost TV keeps a log of what the TV is doing in /sdcard/GhostTV/logs, up to about 470 MB, oldest deleted first. It survives restarts, so freezes and surprise reboots can be traced. Nothing leaves the TV."
                     Page.Picture -> "Pick any picture on the TV or a USB drive. It's copied into Ghost TV, so you can remove the original."
                     Page.HomeScreen -> "Turn Home rows and top-bar buttons on or off and move them up or down. The welcome text shows when nothing is selected."
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
@@ -73,6 +74,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.QuickPanel -> QuickPanelPage(prefs)
                     Page.HomeScreen -> HomeScreenPage(prefs)
                     Page.Picture -> PicturePage(prefs) { page = Page.Appearance }
+                    Page.Diagnostics -> DiagnosticsPage(prefs)
                 }
             }
         }
@@ -128,6 +130,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.Palette, "Appearance", "Size, colours, focus zoom, profile picture, player") { go(Page.Appearance) } }
         item { SettingRow(Icons.Rounded.Shield, "Privacy", "Turn TV tracking services on or off") { go(Page.Privacy) } }
         item { SettingRow(Icons.Rounded.VisibilityOff, "Hidden apps", "${prefs.hidden.size} hidden") { go(Page.HiddenApps) } }
+        item { SettingRow(Icons.Rounded.BugReport, "Diagnostics", "Problem log, restart history, report a problem") { go(Page.Diagnostics) } }
         item { SettingRow(Icons.Rounded.SystemUpdate, "Check for updates", "Version $version · checks automatically every 20 min") {
             online.ghostnode.tvlauncher.Updater.maybeCheck(ctx, force = true); status = "Checking… the app restarts by itself if there's an update"
         } }
@@ -424,6 +427,46 @@ private fun PicturePage(prefs: Prefs, done: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsPage(prefs: Prefs) {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(prefs.diagLogging) }
+    var st by remember { mutableStateOf<GhostLog.Status?>(null) }
+    var msg by remember { mutableStateOf("") }
+    var refresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(refresh) { while (true) { st = withContext(Dispatchers.IO) { runCatching { GhostLog.status() }.getOrNull() }; delay(5000) } }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item {
+            val s = st
+            SettingRow(Icons.Rounded.Article, "Diagnostics log",
+                when { !on -> "Off"; s == null -> "Needs Shizuku"; s.running -> "Recording · ${s.sizeMb} MB of about 470 MB used"; else -> "Starting…" },
+                trailing = { Switch(on, null) }) {
+                on = !on; prefs.diagLogging = on
+                if (on) GhostLog.ensureRunning(ctx) else GhostLog.stop()
+                refresh++
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.Flag, "Report a problem now", "Puts a marker at this moment, so it's easy to find what happened just before") {
+                GhostLog.mark("Settings: report a problem"); msg = "Marked. Tip: add the \"Report a problem\" tile to the quick panel to do this from anywhere."
+                refresh++
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.DeleteSweep, "Clear the log", "Deletes old log files (restart history is kept)") { GhostLog.clear(); msg = "Log cleared"; refresh++ }
+        }
+        if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
+        st?.let { s ->
+            if (s.marks.isNotBlank()) {
+                item { Text("Your markers", style = Type.rowTitle) }
+                item { Text(s.marks, style = Type.small) }
+            }
+            item { Text("Restart history", style = Type.rowTitle) }
+            item { Text(s.boots.ifBlank { "No restarts recorded yet." }, style = Type.small) }
         }
     }
 }

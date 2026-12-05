@@ -683,7 +683,8 @@ private fun HeroVideo(source: Pair<String, Long>?, onPlaying: (Boolean) -> Unit 
             volume = 0f
             repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
             addListener(object : androidx.media3.common.Player.Listener {
-                override fun onRenderedFirstFrame() { visible = true; onPlaying(true) }
+                override fun onRenderedFirstFrame() { visible = true; onPlaying(true); android.util.Log.i("GhostPreview", "first frame") }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) { android.util.Log.w("GhostPreview", "error ${error.errorCodeName}", error) }
             })
         }
     }
@@ -698,6 +699,7 @@ private fun HeroVideo(source: Pair<String, Long>?, onPlaying: (Boolean) -> Unit 
     LaunchedEffect(source) {
         visible = false; onPlaying(false)
         if (source == null) { player.stop(); player.clearMediaItems(); return@LaunchedEffect }
+        android.util.Log.i("GhostPreview", "start at ${source.second}ms")
         player.setMediaItem(androidx.media3.common.MediaItem.fromUri(source.first), source.second)
         player.prepare(); player.play()
     }

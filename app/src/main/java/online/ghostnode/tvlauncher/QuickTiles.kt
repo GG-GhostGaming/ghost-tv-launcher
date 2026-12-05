@@ -47,6 +47,7 @@ object QuickTiles {
         Def("restart", "Restart", Icons.Rounded.RestartAlt, "Press twice to restart the TV"),
         Def("settings", "Settings", Icons.Rounded.Settings, "All Android TV settings"),
         Def("ghost", "Ghost TV", Icons.Rounded.Tune, "Launcher settings"),
+        Def("mark", "Report a problem", Icons.Rounded.BugReport, "Marks this moment in the diagnostics log"),
     )
     private val byId = all.associateBy { it.id }
 
@@ -192,6 +193,7 @@ object QuickTiles {
             "restart" -> shell("svc power reboot")
             "settings" -> SystemActions.openSettings(ctx)
             "sleep" -> { cycleSleep(ctx, prefs); return false }
+            "mark" -> { GhostLog.mark("Report a problem tile"); android.widget.Toast.makeText(ctx, "Marked in the diagnostics log", android.widget.Toast.LENGTH_SHORT).show(); return false }
             else -> return false
         }
         return true

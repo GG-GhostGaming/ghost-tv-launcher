@@ -106,6 +106,33 @@ class PlayerActivity : ComponentActivity() {
         player = ExoPlayer.Builder(this, DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)).build()
+        Log.i(TAG, "start item=$itemId at ${startMs}ms")
+        // Diagnostics: what the decoder is doing, and any stall long enough to look like a freeze.
+        var bufferingSince = 0L
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                val name = when (state) { Player.STATE_IDLE -> "idle"; Player.STATE_BUFFERING -> "buffering"; Player.STATE_READY -> "ready"; else -> "ended" }
+                if (state == Player.STATE_BUFFERING) bufferingSince = android.os.SystemClock.elapsedRealtime()
+                else if (bufferingSince != 0L) {
+                    val ms = android.os.SystemClock.elapsedRealtime() - bufferingSince; bufferingSince = 0
+                    if (ms > 3000) Log.w(TAG, "STALL ${ms}ms at pos=${player.currentPosition} buffered=${player.bufferedPosition} method=$method")
+                }
+                Log.i(TAG, "state=$name pos=${player.currentPosition} buffered=${player.bufferedPosition}")
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { Log.i(TAG, "playing=$isPlaying pos=${player.currentPosition}") }
+            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) { Log.i(TAG, "video ${v.width}x${v.height}") }
+        })
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onVideoDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, name: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                Log.i(TAG, "video decoder $name (${initializationDurationMs}ms) format=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.codecs}")
+            }
+            override fun onAudioDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, name: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                Log.i(TAG, "audio decoder $name format=${player.audioFormat?.sampleMimeType}")
+            }
+            override fun onDroppedVideoFrames(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                if (droppedFrames >= 10) Log.w(TAG, "dropped $droppedFrames frames in ${elapsedMs}ms at pos=${player.currentPosition}")
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Log.w(TAG, "playback error ${error.errorCodeName}", error)
@@ -168,7 +195,9 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         val pos = player.currentPosition * 10_000
         thread { jf.reportStopped(itemId, pos, session) }
+        Log.i(TAG, "release at ${player.currentPosition}ms")
         player.release()
+        Log.i(TAG, "released")
         super.onDestroy()
     }
 
