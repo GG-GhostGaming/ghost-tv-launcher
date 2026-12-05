@@ -25,6 +25,7 @@ class Jellyfin(private val prefs: Prefs) {
         val seriesId: String?, val parentBackdropId: String?, val parentBackdropTag: String?,
         val parentThumbId: String?, val parentThumbTag: String?,
         val trickplay: Trickplay?,
+        val localTrailers: Int = 0,
     ) {
         val title: String get() = seriesName ?: name
         val subtitle: String get() = when {
@@ -127,7 +128,7 @@ class Jellyfin(private val prefs: Prefs) {
 
     // ---- Content -----------------------------------------------------------
 
-    private val fields = "Overview,ProductionYear,Trickplay,PrimaryImageAspectRatio"
+    private val fields = "Overview,ProductionYear,Trickplay,PrimaryImageAspectRatio,LocalTrailerCount"
 
     private fun parse(o: JSONObject): Item {
         val ud = o.optJSONObject("UserData")
@@ -158,6 +159,7 @@ class Jellyfin(private val prefs: Prefs) {
             parentThumbId = o.optString("ParentThumbItemId").ifBlank { null },
             parentThumbTag = o.optString("ParentThumbImageTag").ifBlank { null },
             trickplay = tp,
+            localTrailers = o.optInt("LocalTrailerCount"),
         )
     }
 
@@ -223,6 +225,21 @@ class Jellyfin(private val prefs: Prefs) {
 
     fun reportStopped(id: String, posTicks: Long, session: String) {
         call("POST", "/Sessions/Playing/Stopped", JSONObject().put("ItemId", id).put("PositionTicks", posTicks).put("PlaySessionId", session))
+    }
+
+    /**
+     * What to play as a hover preview: a local trailer if the item (or its series)
+     * has one, otherwise the video itself, muted, from the resume point or ~10% in.
+     * Returns (url, startMs).
+     */
+    fun previewSource(i: Item): Pair<String, Long> {
+        val owner = if (i.type == "Episode") i.seriesId else i.id
+        if (owner != null) {
+            val trailers = items(call("GET", "/Users/${prefs.jfUserId}/Items/$owner/LocalTrailers"))
+            trailers.firstOrNull()?.let { return directStreamUrl(it.id) to 0L }
+        }
+        val start = if (i.positionTicks > 0) i.positionTicks / 10_000 else i.runTimeTicks / 10_000 / 10
+        return directStreamUrl(i.id) to start
     }
 
     fun item(id: String): Item? = call("GET", "/Users/${prefs.jfUserId}/Items/$id?Fields=$fields")?.let { parse(JSONObject(it)) }

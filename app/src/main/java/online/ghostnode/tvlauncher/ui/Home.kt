@@ -33,6 +33,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -63,13 +64,15 @@ enum class Tab(val label: String) { Home("Home"), Apps("Apps"), SmartHome("Smart
 
 /** Root of the launcher UI. */
 @Composable
-fun HomeRoot(prefs: Prefs, refreshKey: Int, onOpenSettings: () -> Unit) {
+fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onOpenSettings: () -> Unit) {
     val ctx = LocalContext.current
     val jf = remember { Jellyfin(prefs) }
     var tab by remember { mutableStateOf(Tab.Home) }
     var backdrop by remember { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<Pair<String, Long>?>(null) }
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     var appsVersion by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tabRequest) { tabRequest?.first?.let { n -> Tab.entries.firstOrNull { it.name == n }?.let { tab = it } } }
 
     LaunchedEffect(refreshKey, appsVersion) {
         apps = withContext(Dispatchers.Default) { Apps.ordered(Apps.load(ctx), prefs) }
@@ -83,6 +86,7 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, onOpenSettings: () -> Unit) {
                 contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             ) else DefaultBackdrop()
         }
+        HeroVideo(preview)
         // Scrims so text stays readable (cheap gradients instead of blur).
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.92f), 0.55f to Bg.copy(alpha = 0.35f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Bg)))
@@ -91,7 +95,7 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, onOpenSettings: () -> Unit) {
             TopBar(prefs, tab, onTab = { tab = it }, onOpenSettings = onOpenSettings)
             AnimatedContent(tab, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) }, label = "tab") { t ->
                 when (t) {
-                    Tab.Home -> HomeTab(prefs, jf, apps, onBackdrop = { backdrop = it }, onAppsChanged = { appsVersion++ }, onOpenSettings = onOpenSettings)
+                    Tab.Home -> HomeTab(prefs, jf, apps, onBackdrop = { backdrop = it }, onPreview = { preview = it }, onAppsChanged = { appsVersion++ }, onOpenSettings = onOpenSettings)
                     Tab.Apps -> AppsTab(prefs, apps, onAppsChanged = { appsVersion++ })
                     Tab.SmartHome -> SmartHomeTab(prefs, onOpenSettings)
                 }
@@ -174,7 +178,7 @@ private fun Clock(prefs: Prefs) {
 private data class Row_(val title: String, val items: List<Jellyfin.Item>)
 
 @Composable
-private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, onBackdrop: (String?) -> Unit, onAppsChanged: () -> Unit, onOpenSettings: () -> Unit) {
+private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, onBackdrop: (String?) -> Unit, onPreview: (Pair<String, Long>?) -> Unit, onAppsChanged: () -> Unit, onOpenSettings: () -> Unit) {
     val ctx = LocalContext.current
     var rows by remember { mutableStateOf<List<Row_>?>(null) }
     var hero by remember { mutableStateOf<Jellyfin.Item?>(null) }
@@ -193,8 +197,16 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, onBackdrop
         if (hero == null && first != null) { hero = first; onBackdrop(jf.backdropUrl(first)) }
     }
 
-    // Debounce backdrop changes so fast scrolling doesn't load every image.
-    LaunchedEffect(hero) { delay(250); hero?.let { onBackdrop(jf.backdropUrl(it)) } }
+    // Debounce backdrop changes so fast scrolling doesn't load every image; after a
+    // longer dwell, play the trailer (or the video itself) behind the hero text.
+    LaunchedEffect(hero) {
+        onPreview(null)
+        delay(250); val h = hero ?: return@LaunchedEffect
+        onBackdrop(jf.backdropUrl(h))
+        delay(2750)
+        onPreview(withContext(Dispatchers.IO) { runCatching { jf.previewSource(h) }.getOrNull() })
+    }
+    DisposableEffect(Unit) { onDispose { onPreview(null) } }
 
     Column(Modifier.fillMaxSize()) {
         HeroText(hero, Modifier.padding(start = 58.dp, top = 40.dp).height(250.dp))
@@ -209,7 +221,7 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, onBackdrop
                     }
                 }
             }
-            item(key = "apps") { AppsRow(prefs, apps, onFocusApp = { }, onAppsChanged = onAppsChanged) }
+            item(key = "apps") { AppsRow(prefs, apps, onFocusApp = { hero = null; onPreview(null) }, onAppsChanged = onAppsChanged) }
         }
     }
 }
@@ -252,7 +264,8 @@ private fun ConnectJellyfinCard(onOpenSettings: () -> Unit) {
 private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, onFocus: (Jellyfin.Item) -> Unit, onClick: (Jellyfin.Item) -> Unit) {
     Column {
         Text(title, style = Type.rowTitle, modifier = Modifier.padding(start = 58.dp, bottom = 10.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 58.dp), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+        // Vertical padding leaves room for the focus zoom so nothing gets clipped.
+        LazyRow(contentPadding = PaddingValues(horizontal = 58.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(26.dp)) {
             items(items, key = { it.id }) { item -> MediaCard(item, jf, onFocus, onClick) }
         }
     }
@@ -279,7 +292,7 @@ private fun MediaCard(item: Jellyfin.Item, jf: Jellyfin, onFocus: (Jellyfin.Item
                 Box(Modifier.fillMaxHeight().fillMaxWidth(item.progress).background(Color(0xFFE53935)))
             }
         }
-        if (!focused) Text(item.title, style = Type.small.copy(color = TextHi), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(item.title, style = Type.small.copy(color = TextHi), maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.TopStart).background(Brush.verticalGradient(listOf(Color(0xAA000000), Color.Transparent))).fillMaxWidth().padding(10.dp))
     }
 }
@@ -327,7 +340,7 @@ private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, onFocusApp: (AppEntry) -
     var menuFor by remember { mutableStateOf<AppEntry?>(null) }
     Column {
         Text("Your apps", style = Type.rowTitle, modifier = Modifier.padding(start = 58.dp, bottom = 10.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 58.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(26.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 58.dp, vertical = 18.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
             items(apps.take(20), key = { it.pkg }) { a ->
                 Box(Modifier.size(132.dp).focusGlow(CircleShape, 1.12f) { if (it) onFocusApp(a) }
                     .background(Surface1)
@@ -389,4 +402,44 @@ private fun AppMenu(a: AppEntry, prefs: Prefs, onDone: () -> Unit) {
             }
         },
         dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } })
+}
+
+/** Muted preview video behind the hero. One player, reused; stopped when we leave Home. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun HeroVideo(source: Pair<String, Long>?) {
+    val ctx = LocalContext.current
+    var visible by remember { mutableStateOf(false) }
+    val player = remember {
+        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply {
+            volume = 0f
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+            addListener(object : androidx.media3.common.Player.Listener {
+                override fun onRenderedFirstFrame() { visible = true }
+            })
+        }
+    }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { player.stop(); visible = false }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs); player.release() }
+    }
+    LaunchedEffect(source) {
+        visible = false
+        if (source == null) { player.stop(); player.clearMediaItems(); return@LaunchedEffect }
+        player.setMediaItem(androidx.media3.common.MediaItem.fromUri(source.first), source.second)
+        player.prepare(); player.play()
+    }
+    if (source != null) androidx.compose.ui.viewinterop.AndroidView(
+        factory = { c -> androidx.media3.ui.PlayerView(c).apply {
+            useController = false
+            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+            this.player = player
+        } },
+        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (visible) 1f else 0f },
+    )
 }

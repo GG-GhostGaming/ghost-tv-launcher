@@ -24,6 +24,7 @@ class MainActivity : ComponentActivity() {
     private var refreshKey by mutableIntStateOf(0)
     private var showSettings by mutableStateOf(false)
     private var accent by mutableLongStateOf(0xFF8AB4F8)
+    private var tabRequest by mutableStateOf<Pair<String, Long>?>(null)
 
     private val ui = Handler(Looper.getMainLooper())
     // While Home is on screen, check for updates every 20 minutes.
@@ -48,7 +49,7 @@ class MainActivity : ComponentActivity() {
                 else {
                     // Back on Home does nothing (a launcher has nowhere to go back to).
                     BackHandler { }
-                    HomeRoot(prefs, refreshKey, onOpenSettings = { showSettings = true })
+                    HomeRoot(prefs, refreshKey, tabRequest, onOpenSettings = { showSettings = true })
                 }
             }
         }
@@ -63,7 +64,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         // Pressing Home while already on Home: close settings, back to the Home tab.
-        if (intent.hasCategory(Intent.CATEGORY_HOME)) showSettings = false
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) { showSettings = false; tabRequest = "Home" to System.nanoTime() }
         handleIntent(intent)
     }
 
@@ -77,6 +78,9 @@ class MainActivity : ComponentActivity() {
         // adb shell am start -n online.ghostnode.tvlauncher/.MainActivity --ez force_update true
         if (intent?.getBooleanExtra("force_update", false) == true) Updater.maybeCheck(this, force = true)
         if (intent?.getBooleanExtra("open_settings", false) == true) showSettings = true
+        intent?.getStringExtra("tab")?.let { t ->
+            if (t == "Settings") showSettings = true else { showSettings = false; tabRequest = t to System.nanoTime() }
+        }
     }
 
     override fun onResume() {

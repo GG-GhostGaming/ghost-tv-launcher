@@ -60,8 +60,11 @@ object SystemActions {
         if (i != null) start(ctx, i)
     }
 
-    fun openGoogleTv(ctx: Context) =
-        start(ctx, Intent().setComponent(ComponentName(GTV, "$GTV.home.HomeActivity")))
+    fun openGoogleTv(ctx: Context): Boolean {
+        // Let the user stay in Google TV for a while without being bounced back.
+        HomeKeyService.allowGoogleHomeUntil = android.os.SystemClock.uptimeMillis() + 10 * 60_000L
+        return start(ctx, Intent().setComponent(ComponentName(GTV, "$GTV.home.HomeActivity")))
+    }
 
     // ---- Home-button setup -------------------------------------------------
 

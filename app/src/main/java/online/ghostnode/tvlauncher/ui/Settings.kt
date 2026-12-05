@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 
-private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps }
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, Buttons }
 
 @Composable
 fun SettingsScreen(prefs: Prefs, onAccent: (Long) -> Unit, onClose: () -> Unit) {
@@ -53,6 +53,7 @@ fun SettingsScreen(prefs: Prefs, onAccent: (Long) -> Unit, onClose: () -> Unit) 
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
                     Page.Appearance -> "Accent color and clock."
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
+                    Page.Buttons -> "Pick \"Add a button\", press the remote button you want to change, then choose what it should do. Needs the Ghost TV accessibility service (turned on with Home)."
                 }, style = Type.body)
             }
             Spacer(Modifier.width(60.dp))
@@ -65,6 +66,7 @@ fun SettingsScreen(prefs: Prefs, onAccent: (Long) -> Unit, onClose: () -> Unit) 
                     Page.Privacy -> PrivacyPage()
                     Page.Appearance -> AppearancePage(prefs, onAccent)
                     Page.HiddenApps -> HiddenAppsPage(prefs)
+                    Page.Buttons -> ButtonsPage()
                 }
             }
         }
@@ -111,6 +113,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
             }
         }
         item { SettingRow(Icons.Rounded.VideoLibrary, "Jellyfin", if (prefs.jfToken.isNotBlank()) "Signed in as ${prefs.jfUserName} · ${prefs.jfServer}" else "Not connected") { go(Page.Jellyfin) } }
+        item { SettingRow(Icons.Rounded.SettingsRemote, "Remote buttons", "Remap buttons to apps or actions") { go(Page.Buttons) } }
         item { SettingRow(Icons.Rounded.Lightbulb, "Smart home", if (prefs.haUrl.isNotBlank()) "Home Assistant · ${prefs.haUrl}" else "Home Assistant not connected") { go(Page.HomeAssistant) } }
         item { SettingRow(Icons.Rounded.Movie, "Screensaver", "Your own videos") { go(Page.Screensaver) } }
         item { SettingRow(Icons.Rounded.Palette, "Appearance", "Accent color, clock") { go(Page.Appearance) } }
@@ -289,5 +292,48 @@ private fun HiddenAppsPage(prefs: Prefs) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (hidden.isEmpty()) item { Text("No hidden apps. Hold OK on an app to hide it.", style = Type.body) }
         items(hidden) { p -> SettingRow(Icons.Rounded.Visibility, p, "Select to show again") { prefs.hidden = prefs.hidden - p; hidden = prefs.hidden.toList() } }
+    }
+}
+
+@Composable
+private fun ButtonsPage() {
+    val ctx = LocalContext.current
+    val remaps = remember { Remaps(ctx) }
+    var all by remember { mutableStateOf(remaps.all()) }
+    var capturing by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<Int?>(null) }
+    var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    LaunchedEffect(Unit) { apps = withContext(Dispatchers.Default) { Apps.load(ctx) } }
+    DisposableEffect(Unit) { onDispose { HomeKeyService.captureListener = null } }
+
+    val code = picked
+    if (code != null) {
+        // Step 2: choose the action for this button.
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { Text("${Remaps.keyName(code)}: choose what it does", style = Type.rowTitle) }
+            item { SettingRow(Icons.Rounded.Restore, "Default (don't remap)") { remaps.set(code, null); all = remaps.all(); picked = null } }
+            items(Remaps.builtIn) { (action, label) ->
+                SettingRow(Icons.Rounded.Bolt, label) { remaps.set(code, action); all = remaps.all(); picked = null }
+            }
+            items(apps, key = { it.pkg }) { a ->
+                SettingRow(Icons.Rounded.Apps, "Open ${a.label}") { remaps.set(code, "app:${a.pkg}"); all = remaps.all(); picked = null }
+            }
+        }
+        return
+    }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            SettingRow(Icons.Rounded.Add, if (capturing) "Press a button on the remote…" else "Add a button",
+                if (!HomeKeyService.running) "Ghost TV accessibility service is off: turn on Home in Settings first" else "The next button you press is captured") {
+                if (!HomeKeyService.running) return@SettingRow
+                capturing = true
+                HomeKeyService.captureListener = { k -> android.os.Handler(android.os.Looper.getMainLooper()).post { capturing = false; picked = k } }
+            }
+        }
+        if (all.isEmpty()) item { Text("No buttons remapped yet.", style = Type.body) }
+        items(all.entries.toList(), key = { it.key }) { (k, action) ->
+            SettingRow(Icons.Rounded.SettingsRemote, Remaps.keyName(k), "→ ${Remaps.label(ctx, action)} · select to change") { picked = k }
+        }
+        item { Text("Home is always Ghost TV while the service is on. Remapping Home itself is not supported.", style = Type.small) }
     }
 }
