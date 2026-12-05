@@ -642,6 +642,11 @@ private fun QuickPanelPage(prefs: Prefs) {
         item { SettingRow(Icons.Rounded.VolumeUp, "Volume slider", if (vol) "On" else "Off", trailing = { Switch(vol, null) }) { vol = !vol; prefs.qsVolume = vol } }
         item { SettingRow(Icons.Rounded.Notifications, "Notifications", if (notif) "Shown in the panel (stays on the TV, nothing is sent anywhere)" else "Off",
             trailing = { Switch(notif, null) }) { notif = !notif; prefs.qsNotifications = notif; QuickPanelActivity.ensureNotificationAccess(ctx, notif) } }
+        item {
+            var pop by remember { mutableStateOf(prefs.notifPopups) }
+            SettingRow(Icons.Rounded.NotificationsActive, "Notification pop-ups", if (pop) "New notifications pop up in the top corner for a few seconds" else "Off",
+                trailing = { Switch(pop, null) }) { pop = !pop; prefs.notifPopups = pop }
+        }
         item { SettingRow(Icons.Rounded.Contrast, "Dim what's behind", if (dim) "On" else "Off", trailing = { Switch(dim, null) }) { dim = !dim; prefs.qsDim = dim } }
         item { SettingRow(Icons.Rounded.Restore, "Reset tiles", "Back to the default set and order") { prefs.qsTiles = QuickTiles.defaults; msg = "Tiles reset" } }
         item { Text("To open it from another remote button: Remote buttons → Add a button → Ghost TV quick settings panel. The remote's Settings button opens it by default.", style = Type.small) }

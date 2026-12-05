@@ -29,6 +29,9 @@ class Jellyfin(private val prefs: Prefs) {
         val rating: Float? = null,
         val favorite: Boolean = false,
         val chapters: List<Chapter> = emptyList(),
+        val logoTag: String? = null, val parentLogoId: String? = null, val parentLogoTag: String? = null,
+        val officialRating: String? = null, val criticRating: Int? = null,
+        val genres: List<String> = emptyList(),
     ) {
         val title: String get() = seriesName ?: name
         val subtitle: String get() = when {
@@ -135,7 +138,7 @@ class Jellyfin(private val prefs: Prefs) {
 
     // ---- Content -----------------------------------------------------------
 
-    private val fields = "Overview,ProductionYear,Trickplay,PrimaryImageAspectRatio,LocalTrailerCount,CommunityRating"
+    private val fields = "Overview,ProductionYear,Trickplay,PrimaryImageAspectRatio,LocalTrailerCount,CommunityRating,Genres"
 
     private fun parse(o: JSONObject): Item {
         val ud = o.optJSONObject("UserData")
@@ -171,6 +174,12 @@ class Jellyfin(private val prefs: Prefs) {
             favorite = ud?.optBoolean("IsFavorite") ?: false,
             chapters = o.optJSONArray("Chapters")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }
                 .map { Chapter(it.optString("Name"), it.optLong("StartPositionTicks") / 10_000) } } ?: emptyList(),
+            logoTag = tags?.optString("Logo")?.ifBlank { null },
+            parentLogoId = o.optString("ParentLogoItemId").ifBlank { null },
+            parentLogoTag = o.optString("ParentLogoImageTag").ifBlank { null },
+            officialRating = o.optString("OfficialRating").ifBlank { null },
+            criticRating = o.optInt("CriticRating", -1).takeIf { it >= 0 },
+            genres = o.optJSONArray("Genres")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         )
     }
 
@@ -198,11 +207,20 @@ class Jellyfin(private val prefs: Prefs) {
     fun userImageUrl(w: Int = 256) = "$server/Users/${prefs.jfUserId}/Images/Primary?maxWidth=$w&quality=90"
 
     /** Previous and next episode around [i] (null when none or not an episode). */
-    /** Where the credits (Outro media segment, Jellyfin 10.10+) start, if the server knows. */
-    fun outroStartMs(id: String): Long? = runCatching {
-        val a = JSONObject(call("GET", "/MediaSegments/$id?includeSegmentTypes=Outro") ?: return null).optJSONArray("Items") ?: return null
-        (0 until a.length()).map { a.getJSONObject(it).optLong("StartTicks") / 10_000 }.filter { it > 0 }.minOrNull()
-    }.getOrNull()
+    /** A media segment: Intro, Outro (credits), Recap, Preview or Commercial. */
+    data class Segment(val type: String, val startMs: Long, val endMs: Long)
+
+    /**
+     * The item's media segments, from the server's Media Segments API (Jellyfin
+     * 10.10+). Plugins such as Intro Skipper fill these in; the web player's
+     * "Skip" button uses the same data.
+     */
+    fun segments(id: String): List<Segment> = runCatching {
+        val a = JSONObject(call("GET", "/MediaSegments/$id") ?: return emptyList()).optJSONArray("Items") ?: return emptyList()
+        (0 until a.length()).map { a.getJSONObject(it) }
+            .map { Segment(it.optString("Type"), it.optLong("StartTicks") / 10_000, it.optLong("EndTicks") / 10_000) }
+            .filter { it.endMs > it.startMs }.sortedBy { it.startMs }
+    }.getOrDefault(emptyList())
 
     fun adjacent(i: Item): Pair<Item?, Item?> {
         val sid = i.seriesId ?: return null to null
@@ -237,7 +255,67 @@ class Jellyfin(private val prefs: Prefs) {
         else -> backdropUrl(i, w) ?: i.primaryTag?.let { "$server/Items/${i.id}/Images/Primary?maxWidth=$w&tag=$it&quality=85" }
     }
 
-    fun logoUrl(i: Item): String = "$server/Items/${i.seriesId ?: i.id}/Images/Logo?maxWidth=500&quality=90"
+    /** The title's logo (transparent PNG), the show's for an episode; null when the server has none. */
+    fun logoUrl(i: Item, w: Int = 700): String? = when {
+        i.logoTag != null -> "$server/Items/${i.id}/Images/Logo?maxWidth=$w&tag=${i.logoTag}&quality=90"
+        i.parentLogoId != null && i.parentLogoTag != null -> "$server/Items/${i.parentLogoId}/Images/Logo?maxWidth=$w&tag=${i.parentLogoTag}&quality=90"
+        else -> null
+    }
+
+    /** What the Home hero and the player show under the title (Google TV's ratings line). */
+    data class Details(
+        val official: String?, val critic: Int?, val community: Float?, val genres: List<String>,
+        val year: Int?, val runtimeMs: Long, val video: String?, val hdr: String?, val audio: String?,
+        val languages: List<String>, val status: String?,
+    )
+    private val detailCache = java.util.Collections.synchronizedMap(HashMap<String, Details>())
+
+    /** Full item (plus its show, for an episode's rating and genres). Blocking; cached. */
+    fun details(i: Item): Details? {
+        detailCache[i.id]?.let { return it }
+        val o = call("GET", "/Users/${prefs.jfUserId}/Items/${i.id}")?.let { JSONObject(it) } ?: return null
+        val show = i.seriesId?.takeIf { i.type == "Episode" || i.type == "Season" }
+            ?.let { call("GET", "/Users/${prefs.jfUserId}/Items/$it") }?.let { JSONObject(it) }
+        fun str(k: String) = o.optString(k).ifBlank { null } ?: show?.optString(k)?.ifBlank { null }
+        fun genres(j: JSONObject?) = j?.optJSONArray("Genres")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+        val streams = o.optJSONArray("MediaStreams")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
+        val v = streams.firstOrNull { it.optString("Type") == "Video" }
+        val audios = streams.filter { it.optString("Type") == "Audio" }
+        val a = audios.firstOrNull { it.optBoolean("IsDefault") } ?: audios.firstOrNull()
+        val video = v?.let {
+            val w = it.optInt("Width"); val h = it.optInt("Height")
+            when { w >= 3800 || h >= 2100 -> "4K"; w >= 1900 || h >= 1000 -> "HD"; h > 0 -> "SD"; else -> null }
+        }
+        val hdr = when (v?.optString("VideoRangeType").orEmpty().uppercase()) {
+            "", "SDR", "UNKNOWN" -> null
+            "DOVI", "DOVIWITHHDR10", "DOVIWITHHLG", "DOVIWITHSDR" -> "Dolby Vision"
+            "HLG" -> "HLG"
+            else -> "HDR"
+        }
+        val audio = a?.let {
+            val prof = (it.optString("Profile") + " " + it.optString("DisplayTitle")).lowercase()
+            when {
+                "atmos" in prof -> "Dolby Atmos"
+                it.optInt("Channels") >= 8 -> "7.1"
+                it.optInt("Channels") >= 6 -> "5.1"
+                else -> null
+            }
+        }
+        val langs = audios.mapNotNull { it.optString("Language").ifBlank { null } }
+            .map { runCatching { java.util.Locale.forLanguageTag(it).displayLanguage.ifBlank { it } }.getOrDefault(it) }.distinct()
+        val d = Details(
+            official = str("OfficialRating"),
+            critic = o.optInt("CriticRating", -1).takeIf { it >= 0 } ?: show?.optInt("CriticRating", -1)?.takeIf { it >= 0 },
+            community = (o.optDouble("CommunityRating", Double.NaN).takeIf { !it.isNaN() } ?: show?.optDouble("CommunityRating", Double.NaN)?.takeIf { !it.isNaN() })?.toFloat(),
+            genres = genres(o).ifEmpty { genres(show) },
+            year = o.optInt("ProductionYear").takeIf { it > 0 },
+            runtimeMs = o.optLong("RunTimeTicks") / 10_000,
+            video = video, hdr = hdr, audio = audio, languages = langs,
+            status = if (i.type == "Series") o.optString("Status").ifBlank { null } else null,
+        )
+        detailCache[i.id] = d
+        return d
+    }
 
     fun trickplaySheetUrl(i: Item, sheet: Int): String? {
         val t = i.trickplay ?: return null

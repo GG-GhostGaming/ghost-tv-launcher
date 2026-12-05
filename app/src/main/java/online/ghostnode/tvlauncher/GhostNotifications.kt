@@ -35,6 +35,14 @@ class GhostNotifications : NotificationListenerService() {
 
     override fun onListenerConnected() { instance = this; refresh() }
     override fun onListenerDisconnected() { instance = null; _list.value = emptyList() }
-    override fun onNotificationPosted(sbn: StatusBarNotification?) = refresh()
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) = refresh()
+    override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
+        refresh()
+        sbn ?: return
+        // Pop-up, like Google TV's (see HeadsUp).
+        if (!Prefs(this).notifPopups) return
+        val r = Ranking()
+        val importance = if (rankingMap?.getRanking(sbn.key, r) == true) r.importance else android.app.NotificationManager.IMPORTANCE_DEFAULT
+        if (HeadsUp.wanted(sbn, importance, packageName)) HeadsUp.show(sbn)
+    }
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) { sbn?.let { HeadsUp.forget(it.key) }; refresh() }
 }

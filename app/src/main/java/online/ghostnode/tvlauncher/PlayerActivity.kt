@@ -181,7 +181,7 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(30_000); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-10_000); return true }
         }
-        if (upNextShown && !osd) return super.dispatchKeyEvent(event)
+        if ((upNextShown || skipShown) && !osd) return super.dispatchKeyEvent(event)
         if (!osd && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000); return true }
@@ -241,6 +241,7 @@ class PlayerActivity : ComponentActivity() {
     // Up Next (Jellyfin web's upNextDialog): shown near the end of an episode.
     private var upNextHidden by mutableStateOf(false)
     private var upNextShown by mutableStateOf(false)
+    private var skipShown by mutableStateOf(false)
 
     /** Plays [next] in this player: report the old one stopped, start the new one. */
     private fun switchTo(next: Jellyfin.Item) {
@@ -284,18 +285,21 @@ class PlayerActivity : ComponentActivity() {
             if (trackDialog == null) opener?.let { o -> delay(60); runCatching { o.requestFocus() }; opener = null }
         }
 
-        var outroMs by remember { mutableStateOf<Long?>(null) }
+        var segments by remember { mutableStateOf<List<Jellyfin.Segment>>(emptyList()) }
+        var details by remember { mutableStateOf<Jellyfin.Details?>(null) }
         LaunchedEffect(itemId) {
             val id = itemId
-            adj = null to null; outroMs = null
-            val i = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { jf.item(id) }
+            adj = null to null; segments = emptyList(); details = null
+            val io = kotlinx.coroutines.Dispatchers.IO
+            val i = kotlinx.coroutines.withContext(io) { jf.item(id) }
             item = i; fav = i?.favorite == true
-            if (i?.type == "Episode") {
-                adj = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { jf.adjacent(i) }.getOrDefault(null to null) }
-                outroMs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { jf.outroStartMs(id) }
-            }
+            // Intro / credits / recap ... from the server's Media Segments (Intro Skipper etc.).
+            segments = kotlinx.coroutines.withContext(io) { jf.segments(id) }
+            if (i?.type == "Episode") adj = kotlinx.coroutines.withContext(io) { runCatching { jf.adjacent(i) }.getOrDefault(null to null) }
             nextEpisode = adj.second
+            if (i != null) details = kotlinx.coroutines.withContext(io) { runCatching { jf.details(i) }.getOrNull() }
         }
+        val outroMs = segments.firstOrNull { it.type == "Outro" }?.startMs
         // Progress ticker + report to Jellyfin every 10 s; sleep timer.
         LaunchedEffect(Unit) {
             var n = 0
@@ -321,6 +325,15 @@ class PlayerActivity : ComponentActivity() {
         val showAtMs = outroMs?.takeIf { dur > 0 && it < dur } ?: (dur - if (dur > 50 * 60_000) 40_000 else 30_000)
         val upNext = nextUp != null && repeat != 1 && sleepAtMs != -1L && !upNextHidden && dur > 120_000 && pos >= showAtMs && pos < dur
         LaunchedEffect(upNext) { upNextShown = upNext; if (upNext) osd = false }
+
+        // Skip button (web player's "Skip Intro"): shown for 8 s when a segment starts,
+        // and whenever the controls are up. Credits with a next episode get Up Next instead.
+        val seg = segments.firstOrNull { it.type != "Outro" && pos >= it.startMs && pos < it.endMs - 1000 }
+            ?: segments.firstOrNull { it.type == "Outro" && (nextUp == null || upNextHidden) && pos >= it.startMs && pos < it.endMs - 1000 && it.endMs < dur - 5000 }
+        var segSince by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(seg) { segSince = System.currentTimeMillis(); if (seg != null) Log.i(TAG, "segment ${seg.type} ${seg.startMs}-${seg.endMs}") }
+        val skipVisible = seg != null && !upNext && trackDialog == null && (osd || System.currentTimeMillis() - segSince < 8000)
+        LaunchedEffect(skipVisible) { skipShown = skipVisible }
 
         BackHandler {
             when {
@@ -354,8 +367,26 @@ class PlayerActivity : ComponentActivity() {
                         .padding(start = 40.dp, end = 40.dp, top = 28.dp, bottom = 90.dp), verticalAlignment = Alignment.CenterVertically) {
                         // No on-screen back arrow: the remote has a Back button, and focus
                         // landing on the arrow after closing a menu made OK leave the video.
-                        Text(item?.let { titleLine(it) } ?: "", style = osdText.copy(fontSize = 34.sp), maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            val it1 = item
+                            if (it1 != null) {
+                                // The title's logo when the server has one, else the text title.
+                                val logo = jf.logoUrl(it1)
+                                var noLogo by remember(logo) { mutableStateOf(logo == null) }
+                                if (!noLogo) Row(verticalAlignment = Alignment.CenterVertically) {
+                                    coil.compose.AsyncImage(model = coil.request.ImageRequest.Builder(ctx).data(logo).size(500, 200).build(),
+                                        contentDescription = it1.title, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                        alignment = Alignment.CenterStart, onError = { noLogo = true },
+                                        modifier = Modifier.height(72.dp).widthIn(max = 360.dp))
+                                    val ep = episodePart(it1)
+                                    if (ep != null) { Spacer(Modifier.width(22.dp)); Text(ep, style = osdText.copy(fontSize = 30.sp), maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                                } else Text(titleLine(it1), style = osdText.copy(fontSize = 34.sp), maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(8.dp))
+                                online.ghostnode.tvlauncher.ui.MetaLine(details, it1, size = 0.85f)
+                            }
+                        }
                         val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
                         Text(clock, style = osdText.copy(color = Color(0xCCFFFFFF)))
                     }
@@ -403,12 +434,6 @@ class PlayerActivity : ComponentActivity() {
                             }
                             if (next != null) OsdButton(Icons.Rounded.SkipNext, "Next episode") { playOther(next) }
                             Spacer(Modifier.width(18.dp))
-                            item?.rating?.let { r ->
-                                Icon(Icons.Rounded.Star, null, tint = Color(0xFFF2B01E), modifier = Modifier.size(30.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("%.1f".format(r), style = osdText)
-                                Spacer(Modifier.width(18.dp))
-                            }
                             val ends = if (dur > 0) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(System.currentTimeMillis() + ((dur - pos) / speed).toLong())) else ""
                             if (ends.isNotBlank()) Text("Ends at $ends", style = osdText.copy(color = Color(0xB3FFFFFF)))
                             Spacer(Modifier.weight(1f))
@@ -436,6 +461,10 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
 
+            if (skipVisible && seg != null) SkipButton(seg, osd, Modifier.align(Alignment.BottomEnd).padding(end = 60.dp, bottom = if (osd) 230.dp else 70.dp)) {
+                Log.i(TAG, "skip ${seg.type} to ${seg.endMs}")
+                player.seekTo(seg.endMs)
+            }
             if (upNext && nextUp != null && trackDialog == null)
                 UpNextCard(nextUp, ((dur - pos) / speed / 1000).toLong().coerceAtLeast(0), Modifier.align(Alignment.BottomEnd).padding(end = 60.dp, bottom = if (osd) 230.dp else 60.dp),
                     onPlay = { switchTo(nextUp) }, onHide = { upNextHidden = true })
@@ -484,6 +513,26 @@ class PlayerActivity : ComponentActivity() {
             .clickable(interactionSource = null, indication = null, onClick = onClick)
             .padding(horizontal = 30.dp, vertical = 12.dp)) {
             Text(label, style = osdText.copy(fontSize = 24.sp))
+        }
+    }
+
+    /** "S1:E2 - Name" for an episode (shown next to the show's logo). */
+    private fun episodePart(i: Jellyfin.Item): String? = if (i.type != "Episode") null
+        else listOfNotNull(if (i.season != null && i.episode != null) "S${i.season}:E${i.episode}" else null, i.name).joinToString(" - ")
+
+    @Composable
+    private fun SkipButton(seg: Jellyfin.Segment, osdUp: Boolean, modifier: Modifier, onClick: () -> Unit) {
+        val label = when (seg.type) { "Intro" -> "Skip Intro"; "Outro" -> "Skip Credits"; "Recap" -> "Skip Recap"; "Preview" -> "Skip Preview"; "Commercial" -> "Skip Ad"; else -> "Skip" }
+        val focus = remember { FocusRequester() }
+        var focused by remember { mutableStateOf(false) }
+        LaunchedEffect(seg) { if (!osdUp) { delay(80); runCatching { focus.requestFocus() } } }
+        Row(modifier.focusRequester(focus).clip(RoundedCornerShape(50)).background(if (focused) accent else Color(0xCC202020))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = null, indication = null, onClick = onClick)
+            .padding(horizontal = 30.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = osdText.copy(fontSize = 26.sp, fontWeight = FontWeight.Medium))
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(30.dp))
         }
     }
 

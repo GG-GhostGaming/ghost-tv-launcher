@@ -38,6 +38,7 @@ class HomeKeyService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         running = true
+        HeadsUp.service = this
         remaps = Remaps(this)
         ShizukuKeeper.watch(this)
         // The a11y service starts at boot even before Home is shown: start the logger as soon as Shizuku is up.
@@ -52,7 +53,7 @@ class HomeKeyService : AccessibilityService() {
             SystemClock.uptimeMillis() > allowGoogleHomeUntil) openHome()
     }
 
-    override fun onDestroy() { running = false; super.onDestroy() }
+    override fun onDestroy() { running = false; HeadsUp.service = null; super.onDestroy() }
 
     override fun onInterrupt() {}
 

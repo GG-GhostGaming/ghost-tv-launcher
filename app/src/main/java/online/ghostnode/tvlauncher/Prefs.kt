@@ -77,6 +77,10 @@ class Prefs(ctx: Context) {
     var qsVolume: Boolean
         get() = p.getBoolean("qs_volume", true)
         set(v) = p.edit().putBoolean("qs_volume", v).apply()
+    /** Pop-ups for new notifications (Google TV's Home app drew these). */
+    var notifPopups: Boolean
+        get() = p.getBoolean("notif_popups", true)
+        set(v) = p.edit().putBoolean("notif_popups", v).apply()
     var qsNotifications: Boolean
         get() = p.getBoolean("qs_notif", true)
         set(v) = p.edit().putBoolean("qs_notif", v).apply()

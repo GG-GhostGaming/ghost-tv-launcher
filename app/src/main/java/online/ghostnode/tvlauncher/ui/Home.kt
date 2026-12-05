@@ -349,10 +349,14 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Lon
     // longer dwell, play the trailer (or the video itself from where you left off)
     // behind the hero text. Previews use a stream URL with no device/session, and
     // never report playback, so they don't touch watch progress on the server.
+    var details by remember { mutableStateOf<Jellyfin.Details?>(null) }
     LaunchedEffect(hero) {
         onPreview(null)
+        details = null
         delay(250); val h = hero ?: return@LaunchedEffect
         onBackdrop(jf.backdropUrl(h))
+        // Ratings, genres, picture and sound for the hero's ratings line.
+        details = withContext(Dispatchers.IO) { runCatching { jf.details(h) }.getOrNull() }
         if (!prefs.previews) return@LaunchedEffect
         delay(2750)
         onPreview(withContext(Dispatchers.IO) { runCatching { jf.previewSource(h) }.getOrNull() })
@@ -380,7 +384,7 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Lon
         .onPreviewKeyEvent { e ->
             if (previewPlaying && focusedRow == 0 && e.key == Key.DirectionUp) { if (e.type == KeyEventType.KeyDown) onPreview(null); true } else false
         }) {
-        HeroText(prefs, hero, textAlpha, Modifier.padding(start = G.keyline, top = if (collapsed) 64.dp else G.heroTop - G.barTop - G.barH).height(heroH))
+        HeroText(prefs, jf, hero, details, textAlpha, Modifier.padding(start = G.keyline, top = if (collapsed) 64.dp else G.heroTop - G.barTop - G.barH).height(heroH))
         LazyColumn(Modifier.fillMaxSize()
             .onGloballyPositioned { listTop = it.positionInParent().y.toInt() }
             .graphicsLayer { translationY = shift }, state = list, contentPadding = PaddingValues(top = 8.dp, bottom = 600.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
@@ -409,26 +413,31 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Lon
 }
 
 @Composable
-private fun HeroText(prefs: Prefs, item: Jellyfin.Item?, bodyAlpha: Float, modifier: Modifier) {
+private fun HeroText(prefs: Prefs, jf: Jellyfin, item: Jellyfin.Item?, details: Jellyfin.Details?, bodyAlpha: Float, modifier: Modifier) {
     AnimatedContent(item, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, modifier = modifier, label = "hero") { i ->
-        Column(Modifier.widthIn(max = 1000.dp)) {
-            // Source line (Google TV shows the provider's logo here).
-            Text(if (i == null) prefs.welcomeBrand else "Jellyfin", style = Type.heroSub.copy(fontSize = 28.sp, color = TextMid,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
-            Spacer(Modifier.height(16.dp))
+        Column(Modifier.widthIn(max = 1100.dp)) {
             if (i == null) {
+                Text(prefs.welcomeBrand, style = Type.heroSub.copy(fontSize = 28.sp, color = TextMid,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+                Spacer(Modifier.height(16.dp))
                 Text(prefs.welcomeTitle, style = Type.heroTitle.copy(fontSize = 76.sp, lineHeight = 91.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(18.dp))
                 Text(prefs.welcomeSub, style = Type.heroSub.copy(fontSize = 32.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
             } else {
-                Text(i.title, style = Type.heroTitle.copy(fontSize = 76.sp, lineHeight = 91.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Google TV: the title's logo, else the title in text.
+                TitleLogo(jf.logoUrl(i), i.title, Type.heroTitle.copy(fontSize = 72.sp, lineHeight = 84.sp), height = 130.dp, maxWidth = 620.dp, maxLines = 1)
                 Column(Modifier.graphicsLayer { alpha = bodyAlpha }) {
-                    Spacer(Modifier.height(18.dp))
-                    Text(i.subtitle, style = Type.heroSub.copy(fontSize = 32.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (i.overview != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(i.overview, style = Type.body.copy(fontSize = 22.sp, lineHeight = 30.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (i.type == "Episode") {
+                        Spacer(Modifier.height(14.dp))
+                        Text(i.subtitle, style = Type.heroSub.copy(fontSize = 28.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    if (i.overview != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(i.overview, style = Type.body.copy(fontSize = 22.sp, lineHeight = 30.sp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 900.dp))
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    MetaLine(details, i)
                 }
             }
         }

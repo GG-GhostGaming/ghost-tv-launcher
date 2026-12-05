@@ -113,3 +113,9 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - When a Home preview starts playing, the top bar and the other rows fade out and the focused row slides to the bottom of the screen (Google TV autoplay). Moving, Back or Up from the first row ends it.
 - Home button, starting Ghost TV, and coming back from any app or the player: Home tab, every row back to its start, focus on the first item of the first row.
 - Player: "Up Next" card (picture, episode, countdown, Start Now / Hide) from the credits (Outro media segment, if the server has one) or the last 30–40 s. At the end the next episode plays in the same player, so no second decoder overlaps the first. Hide = the player closes at the end.
+
+## Build 25: logos, ratings line, skip buttons, notification pop-ups
+- Home hero and player header show the title's logo from Jellyfin (the show's logo for an episode); plain text when the server has none or it fails to load.
+- Ratings line under the hero and in the player header: critic score with a fresh/rotten tomato, community rating, age rating, genres, year, length (or Ended/Continuing for a show), and 4K/HD, HDR/Dolby Vision, 5.1/7.1/Atmos badges. Episodes take rating and genres from their show.
+- Player: Skip Intro / Skip Credits / Skip Recap / Skip Preview / Skip Ad from the server's Media Segments API (what Intro Skipper fills in; the web player uses the same data). Shown 8 s when a segment starts and whenever the controls are up. Credits of an episode with a next one get the Up Next card instead.
+- Notification pop-ups (Google TV's Home app drew these): top-right card for 6 s, accessibility overlay, never takes focus. Settings › Quick settings panel › Notification pop-ups.
