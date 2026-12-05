@@ -166,6 +166,7 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
                 }
             }
         }
+        JellyfinPopupHost()
     }
 }
 
@@ -451,9 +452,9 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
                     val first = if (idx == 0) firstReq else null
                     when (r) {
                         is HomeRow.Media -> MediaRow(r.title, r.items, jf, rowMod, first, resetKey, onFocus = { hero = it },
-                            onHold = { item -> JellyfinWebActivity.details(ctx, item.id) }) { item ->
-                            // Series, collections...: nothing to play, so their page on your server.
-                            if (item.type in JellyfinWebActivity.BROWSE_TYPES) JellyfinWebActivity.details(ctx, item.id)
+                            onHold = { item -> JellyfinPopup.details(item.id) }) { item ->
+                            // Series, collections...: nothing to play, so their page from your server, in a pop-up.
+                            if (item.type in JellyfinPopup.BROWSE_TYPES) JellyfinPopup.details(item.id)
                             else PlayerActivity.start(ctx, item.id, item.positionTicks)
                         }
                         is HomeRow.Libraries -> LibraryRow(r.libs, jf, rowMod, first, resetKey) { hero = null; onPreview(null) }
@@ -513,7 +514,7 @@ private fun LibraryRow(libs: List<Jellyfin.Library>, jf: Jellyfin, modifier: Mod
                     .focusGlow(shape, 1.1f) { if (it) onFocus() }.background(Surface2)
                     .clickable(interactionSource = null, indication = null) {
                         // The library's page on your server.
-                        JellyfinWebActivity.library(ctx, l.id, l.type)
+                        JellyfinPopup.library(l.id, l.type)
                     }) {
                     AsyncImage(model = ImageRequest.Builder(ctx).data(jf.libraryImageUrl(l)).size(400, 225).crossfade(200).build(),
                         contentDescription = l.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
