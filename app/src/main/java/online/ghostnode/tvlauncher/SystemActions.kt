@@ -30,9 +30,13 @@ object SystemActions {
         ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
     } catch (t: Throwable) { Log.w(TAG, "start failed: $i", t); false }
 
-    /** Google TV's quick-settings side panel (needs STATUS_BAR_SERVICE, so via shell). */
+    private fun resolves(ctx: Context, i: Intent) = ctx.packageManager.resolveActivity(i, 0) != null
+
+    /** Google TV's quick-settings side panel (needs STATUS_BAR_SERVICE, so via shell).
+     *  Falls back to Android TV settings when Google TV is disabled. */
     fun openQuickPanel(ctx: Context) {
-        if (ShizukuShell.hasPermission()) shell("am start -a android.app.action.OPEN_NOTIFICATION_HANDLER_PANEL")
+        val panel = Intent("android.app.action.OPEN_NOTIFICATION_HANDLER_PANEL")
+        if (ShizukuShell.hasPermission() && resolves(ctx, panel)) shell("am start -a android.app.action.OPEN_NOTIFICATION_HANDLER_PANEL")
         else openSettings(ctx)
     }
 
@@ -44,8 +48,10 @@ object SystemActions {
 
     fun openSettings(ctx: Context) = start(ctx, Intent(Settings.ACTION_SETTINGS))
 
-    fun openProfiles(ctx: Context) =
-        start(ctx, Intent().setComponent(ComponentName(GTV, "$GTV.profile.chooser.ProfileChooserActivity")))
+    fun openProfiles(ctx: Context) {
+        val i = Intent().setComponent(ComponentName(GTV, "$GTV.profile.chooser.ProfileChooserActivity"))
+        if (!resolves(ctx, i) || !start(ctx, i)) start(ctx, Intent(Settings.ACTION_SETTINGS))
+    }
 
     /** Gemini / Assistant. The launcherx GEMINI_CHAT intent shows nothing when
      *  called from outside, so use the system assist path the remote button uses. */
@@ -61,6 +67,7 @@ object SystemActions {
     }
 
     fun openGoogleTv(ctx: Context): Boolean {
+        if (isGoogleHomeDisabled(ctx)) return false
         // Let the user stay in Google TV for a while without being bounced back.
         HomeKeyService.allowGoogleHomeUntil = android.os.SystemClock.uptimeMillis() + 10 * 60_000L
         return start(ctx, Intent().setComponent(ComponentName(GTV, "$GTV.home.HomeActivity")))
@@ -68,13 +75,24 @@ object SystemActions {
 
     // ---- Home-button setup -------------------------------------------------
 
+    const val SETUP = "com.google.android.tungsten.setupwraith"
+
+    /** Direct Home: Google TV and Google's setup app disabled for user 0, so TCL's
+     *  startDockOrHome lands on Ghost TV. */
+    fun isGoogleHomeDisabled(ctx: Context): Boolean = try {
+        ctx.packageManager.getApplicationEnabledSetting(GTV) == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+    } catch (_: Exception) { false }
+
     fun isHomeKeyServiceOn(ctx: Context): Boolean {
         val s = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
         return s.split(':').any { it.equals(A11Y, true) || it.equals("$SELF/.HomeKeyService", true) }
     }
 
-    /** Make Ghost TV the Home app and catch the Home key. Reversible with [releaseHome]. */
+    /** Make Ghost TV the Home app and catch the Home key. Reversible with [releaseHome].
+     *  TCL always starts the highest-priority Home (Google TV = 2, Google setup = 1,
+     *  us = 0), so both are disabled for user 0 (not uninstalled). */
     fun takeHome(done: (Boolean) -> Unit) = shell(
+        "pm disable-user --user 0 $GTV; pm disable-user --user 0 $SETUP; " +
         "cmd package set-home-activity --user 0 $SELF/.MainActivity; " +
         "cur=\$(settings get secure enabled_accessibility_services); " +
         "case \"\$cur\" in *HomeKeyService*) ;; null|'') settings put secure enabled_accessibility_services $A11Y ;; " +
@@ -91,6 +109,7 @@ object SystemActions {
     )
 
     fun releaseHome(done: (Boolean) -> Unit) = shell(
+        "pm enable $SETUP; pm enable $GTV; " +
         "cmd package set-home-activity --user 0 $GTV/.home.HomeActivity; " +
         "cur=\$(settings get secure enabled_accessibility_services); " +
         "new=\$(echo \"\$cur\" | tr ':' '\\n' | grep -v HomeKeyService | paste -sd: -); " +

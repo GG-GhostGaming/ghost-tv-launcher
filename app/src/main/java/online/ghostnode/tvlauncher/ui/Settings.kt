@@ -95,7 +95,7 @@ private fun SettingRow(icon: ImageVector, title: String, sub: String? = null, tr
 private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var homeOn by remember { mutableStateOf(SystemActions.isHomeKeyServiceOn(ctx)) }
+    var homeOn by remember { mutableStateOf(SystemActions.isGoogleHomeDisabled(ctx)) }
     var status by remember { mutableStateOf("") }
     val shizuku = ShizukuShell.hasPermission()
     val version = remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }
@@ -106,7 +106,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item {
             Box(Modifier.focusRequester(focus)) {
                 SettingRow(Icons.Rounded.Home, if (homeOn) "Ghost TV is your Home screen" else "Make Ghost TV my Home screen",
-                    if (!shizuku) "Needs Shizuku running" else if (homeOn) "Select to give Home back to Google TV" else "Home button on the remote will open Ghost TV") {
+                    if (!shizuku) "Needs Shizuku running" else if (homeOn) "Select to turn Google TV back on and give it Home" else "Disables Google TV + Google setup for your user (reversible). Google's quick panel, profiles and Gemini chat go away while off") {
                     if (homeOn) SystemActions.releaseHome { scope.launch { homeOn = false; status = if (it) "Home returned to Google TV" else "Failed" } }
                     else SystemActions.takeHome { scope.launch { homeOn = it; status = if (it) "Ghost TV is now Home" else "Failed (is Shizuku running?)" } }
                 }
@@ -122,7 +122,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.SystemUpdate, "Check for updates", "Version $version · checks automatically every 20 min") {
             online.ghostnode.tvlauncher.Updater.maybeCheck(ctx, force = true); status = "Checking… the app restarts by itself if there's an update"
         } }
-        item { SettingRow(Icons.Rounded.Tv, "Open Google TV home", "The stock launcher is still here if you need it") { SystemActions.openGoogleTv(ctx) } }
+        if (!homeOn) item { SettingRow(Icons.Rounded.Tv, "Open Google TV home", "The stock launcher is still here if you need it") { SystemActions.openGoogleTv(ctx) } }
         item { SettingRow(Icons.Rounded.Settings, "Android TV settings") { SystemActions.openSettings(ctx) } }
         if (status.isNotBlank()) item { Text(status, style = Type.body.copy(color = LocalAccent.current)) }
         item { Text("Shizuku: ${if (shizuku) "connected" else "not connected"}", style = Type.small) }
@@ -334,6 +334,11 @@ private fun ButtonsPage() {
         items(all.entries.toList(), key = { it.key }) { (k, action) ->
             SettingRow(Icons.Rounded.SettingsRemote, Remaps.keyName(k), "→ ${Remaps.label(ctx, action)} · select to change") { picked = k }
         }
-        item { Text("Home is always Ghost TV while the service is on. Remapping Home itself is not supported.", style = Type.small) }
+        item {
+            var keys by remember { mutableStateOf(HomeKeyService.recent.toList()) }
+            LaunchedEffect(Unit) { while (true) { keys = HomeKeyService.recent.toList(); delay(500) } }
+            Text("Recent buttons Ghost TV received: " + keys.joinToString(", ").ifBlank { "none yet" } +
+                ". A button that never shows up here is handled by TCL before apps see it, so it can't be remapped.", style = Type.small)
+        }
     }
 }

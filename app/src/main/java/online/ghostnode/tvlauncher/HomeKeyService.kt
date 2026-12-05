@@ -26,6 +26,8 @@ class HomeKeyService : AccessibilityService() {
         @Volatile var captureListener: ((Int) -> Unit)? = null
         /** While now < this, don't bounce away from Google TV (user asked to open it). */
         @Volatile var allowGoogleHomeUntil = 0L
+        /** Last remote keys seen (newest first), shown in Settings → Remote buttons. */
+        val recent = java.util.concurrent.ConcurrentLinkedDeque<String>()
         private const val GTV_HOME = "com.google.android.apps.tv.launcherx.home.HomeActivity"
     }
 
@@ -63,7 +65,8 @@ class HomeKeyService : AccessibilityService() {
         val e = event ?: return false
         val code = e.keyCode
         if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0)
-            Log.i(TAG, "key ${KeyEvent.keyCodeToString(code)} ($code) scan=${e.scanCode} dev=${e.deviceId}")
+        { Log.i(TAG, "key ${KeyEvent.keyCodeToString(code)} ($code) scan=${e.scanCode} dev=${e.deviceId}")
+            recent.addFirst("${Remaps.keyName(code)} ($code)"); while (recent.size > 12) recent.pollLast() }
 
         captureListener?.let { l ->
             if (e.action == KeyEvent.ACTION_UP) { captureListener = null; l(code) }
