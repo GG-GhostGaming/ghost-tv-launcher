@@ -125,6 +125,10 @@ class Prefs(ctx: Context) {
     var powerOriginal: String
         get() = p.getString("power_original", "")!!
         set(v) = p.edit().putString("power_original", v).apply()
+    /** Size of the page in the Jellyfin pop-up, percent (Jellyfin's TV layout is large for a window). */
+    var webZoom: Int
+        get() = p.getInt("web_zoom", 80)
+        set(v) = p.edit().putInt("web_zoom", v).apply()
     /** Player shows in Google Home's now playing (a silent Cast session on this TV mirrors it). */
     var googleHomeNowPlaying: Boolean
         get() = p.getBoolean("gh_now_playing", true)

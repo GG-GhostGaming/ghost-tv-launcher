@@ -157,7 +157,15 @@ private class JellyfinPopupWindow(ctx: android.content.Context, private val rout
             }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest) = !r.url.toString().startsWith(server)
-                override fun onPageFinished(view: WebView, url: String?) { view.evaluateJavascript(HANDOFF_JS, null) }
+                override fun onPageCommitVisible(view: WebView, url: String?) { zoom(view) }
+                override fun onPageFinished(view: WebView, url: String?) { zoom(view); view.evaluateJavascript(HANDOFF_JS, null) }
+                // Jellyfin's own Home (its home icon, or Back to it) isn't wanted in here: that
+                // means "go home", so the pop-up closes and you're back on Ghost TV's Home.
+                // Everything else on the page (search, people, other items...) opens normally.
+                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                    val hash = url?.substringAfter('#', "") ?: return
+                    if (hash == "/home" || hash.startsWith("/home?") || hash.startsWith("/home.html")) { Log.i("GhostWeb", "Jellyfin home asked for: closing"); view.post { close() } }
+                }
             }
             isFocusable = true; isFocusableInTouchMode = true
         }
@@ -167,6 +175,13 @@ private class JellyfinPopupWindow(ctx: android.content.Context, private val rout
         boot(v)
     }
 
+
+    /** Page size (Settings › Jellyfin › Pop-up page size): the TV layout is made for a full screen. */
+    private fun zoom(v: WebView) {
+        val z = prefs.webZoom.coerceIn(50, 100) / 100f
+        v.evaluateJavascript("(function(){var s=document.getElementById('ghost-zoom')||document.createElement('style');" +
+            "s.id='ghost-zoom';s.textContent='html{zoom:$z}';(document.head||document.documentElement).appendChild(s);})()", null)
+    }
 
     private fun boot(v: WebView) = kotlin.concurrent.thread {
         val sid = runCatching {

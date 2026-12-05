@@ -172,6 +172,12 @@ private fun JellyfinPage(prefs: Prefs, done: () -> Unit) {
         if (jf.signedIn) item {
             SettingRow(Icons.Rounded.Logout, "Sign out of ${prefs.jfUserName}", prefs.jfServer) { jf.signOut(); msg = "Signed out"; done() }
         }
+        if (jf.signedIn) item {
+            var z by remember { mutableIntStateOf(prefs.webZoom) }
+            SettingRow(Icons.Rounded.ZoomIn, "Pop-up page size", "$z% · how big your server's pages look in the pop-up · select to change") {
+                val opts = listOf(60, 70, 80, 90, 100); z = opts[(opts.indexOf(z) + 1) % opts.size]; prefs.webZoom = z
+            }
+        }
         item { Text(if (servers == null) "Looking for servers on your network…" else "Found ${servers!!.size} server(s)", style = Type.rowTitle) }
         items(servers ?: emptyList()) { s -> SettingRow(Icons.Rounded.Dns, s.name, s.address) { url = s.address; msg = "Selected ${s.name}" } }
         item { Field("Server address (e.g. http://192.168.1.10:8096)", url) { url = it } }

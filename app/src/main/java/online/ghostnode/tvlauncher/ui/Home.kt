@@ -376,7 +376,8 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
 
     // Load (first time) or refresh in place (back on Home, Home pressed): the old rows
     // stay on screen until the new ones are ready, so nothing pops in.
-    LaunchedEffect(jf.signedIn, order, refreshKey) {
+    // JellyfinLive.version: the server said something changed (new library, items, progress).
+    LaunchedEffect(jf.signedIn, order, refreshKey, JellyfinLive.version) {
         val firstLoad = cache.rows == null
         val loaded = withContext(Dispatchers.IO) { order.mapNotNull { loadRow(jf, it, order) } }
         cache.rows = loaded

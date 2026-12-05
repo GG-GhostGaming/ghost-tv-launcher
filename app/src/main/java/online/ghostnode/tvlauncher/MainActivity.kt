@@ -116,6 +116,10 @@ class MainActivity : ComponentActivity() {
         if (!showSettings) tabRequest = "Home!" to System.nanoTime()
     }
 
+    // Live updates from Jellyfin only while Home is on screen.
+    override fun onStart() { super.onStart(); JellyfinLive.start(Prefs(this)) }
+    override fun onStop() { JellyfinLive.stop(); super.onStop() }
+
     override fun onResume() {
         super.onResume()
         GhostLog.ensureRunning(this)
