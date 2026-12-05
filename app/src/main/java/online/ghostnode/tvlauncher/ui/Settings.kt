@@ -223,6 +223,9 @@ private fun HaPage(prefs: Prefs, done: () -> Unit) {
     var filter by remember { mutableIntStateOf(0) }             // 0 all, 1 shown, 2 hidden
     var open by remember { mutableStateOf<Set<String>>(emptySet()) } // expanded rooms
     var connected by remember { mutableStateOf(ha.configured) }
+    var editConn by remember { mutableStateOf(false) }
+    val firstFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { if (connected) { delay(80); runCatching { firstFocus.requestFocus() } } }
 
     suspend fun load() {
         all = withContext(Dispatchers.IO) { ha.states() } ?: run { msg = "Couldn't reach Home Assistant at ${prefs.haUrl}"; null }
@@ -236,17 +239,25 @@ private fun HaPage(prefs: Prefs, done: () -> Unit) {
     fun next(w: Int) = when (w) { 0 -> 3; 3 -> Prefs.HA_TAB; Prefs.HA_TAB -> Prefs.HA_PANEL; else -> 0 }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 60.dp)) {
+        // Once connected, the address and token fold away (no keyboard popping up on every visit).
+        if (connected && !editConn) item {
+            Box(Modifier.focusRequester(firstFocus)) {
+                SettingRow(Icons.Rounded.CheckCircle, "Connected to Home Assistant", "${prefs.haUrl} · select to change the address or token") { editConn = true }
+            }
+        }
+        if (!connected || editConn) {
         item { Field("Home Assistant address", url) { url = it } }
         item { Field("Long-lived access token", token, password = true) { token = it } }
         item {
-            SettingRow(Icons.Rounded.Link, if (connected) "Connected · test again or save changes" else "Test and save") {
+            SettingRow(Icons.Rounded.Link, if (connected) "Test and save" else "Test and save") {
                 scope.launch {
                     msg = "Testing…"
                     val ok = withContext(Dispatchers.IO) { ha.test(url, token) }
-                    if (ok) { prefs.haUrl = url; prefs.haToken = token; connected = true; msg = "Connected"; load() }
+                    if (ok) { prefs.haUrl = url; prefs.haToken = token; connected = true; editConn = false; msg = "Connected"; load() }
                     else msg = "Couldn't connect: check the address and token"
                 }
             }
+        }
         }
         if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
         if (!connected) return@LazyColumn

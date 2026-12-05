@@ -165,3 +165,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Dashboards open inside Ghost TV signed in with the token (Home Assistant's external auth, like its own app), no sidebar; only your Home Assistant's pages load there and only they get the token; freed when you leave. Back returns to the buttons.
 - Sensors, binary sensors, weather and people can be shown too (read-only); automations, input buttons, vacuums, sirens, humidifiers are controllable.
 - Quick panel: only devices allowed in the panel can be added or show; a panel tile for a device you hide stays saved for when you allow it again.
+- Build 45: Settings › Smart home: address and token fold into a "Connected" row once connected (the keyboard no longer pops up on every visit).
