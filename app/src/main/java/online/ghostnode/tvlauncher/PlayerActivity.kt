@@ -136,6 +136,15 @@ class PlayerActivity : ComponentActivity() {
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { Log.i(TAG, "playing=$isPlaying pos=${player.currentPosition}") }
             override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) { Log.i(TAG, "video ${v.width}x${v.height}") }
+            // Sound and picture start together: playback waits for the first frame on screen.
+            override fun onRenderedFirstFrame() {
+                Log.i(TAG, "first frame on screen${if (preparedAt > 0) " ${android.os.SystemClock.elapsedRealtime() - preparedAt}ms after prepare" else ""}")
+                releaseHold()
+            }
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                // Nothing to wait for without a picture.
+                if (holdForFrame && !tracks.isEmpty && !tracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_VIDEO)) releaseHold()
+            }
         })
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onVideoDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, name: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
@@ -155,7 +164,7 @@ class PlayerActivity : ComponentActivity() {
                     triedHls = true; method = "Transcode"
                     val pos = player.currentPosition
                     player.setMediaItem(mediaItem((jf.hlsUrl(itemId, session))), pos)
-                    player.prepare(); player.play()
+                    holdUntilFrame(armNow = true); player.prepare()
                 }
             }
             override fun onPlaybackStateChanged(state: Int) {
@@ -172,7 +181,7 @@ class PlayerActivity : ComponentActivity() {
         if (repeat == 1) player.repeatMode = Player.REPEAT_MODE_ONE
         player.setPlaybackSpeed(prefs.playerSpeed)
         player.setMediaItem(mediaItem((startUrl(itemId))), startMs)
-        player.playWhenReady = true
+        holdUntilFrame(armNow = false)
         // If a Home preview just let go of the video chip, give it 2 s before
         // starting the real decoder (see PreviewGate / watchdog,V1DSP).
         val wait = (2000 - (android.os.SystemClock.elapsedRealtime() - online.ghostnode.tvlauncher.ui.PreviewGate.releasedAt)).coerceIn(0, 2000)
@@ -204,7 +213,7 @@ class PlayerActivity : ComponentActivity() {
         }.onFailure { Log.w(TAG, "media session", it) }.getOrNull()
         // Ours -> Google Home: play/pause and seeks go to the Cast session.
         player.addListener(object : Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { decoy?.sync(playWhenReady, player.currentPosition, seeked = false) }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { if (!holdForFrame) decoy?.sync(playWhenReady, player.currentPosition, seeked = false) }
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) decoy?.sync(player.playWhenReady, new.positionMs, seeked = true)
             }
@@ -219,8 +228,8 @@ class PlayerActivity : ComponentActivity() {
         lastInput = System.currentTimeMillis()
         if (event.action == KeyEvent.ACTION_DOWN) when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlay(); osd = true; return true }
-            KeyEvent.KEYCODE_MEDIA_PLAY -> { player.play(); return true }
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> { player.pause(); osd = true; return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> { holdForFrame = false; player.play(); return true }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> { holdForFrame = false; player.pause(); osd = true; return true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(30_000); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-10_000); return true }
             // Remote / Google Home remote next & previous: the next / previous episode.
@@ -242,7 +251,32 @@ class PlayerActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun togglePlay() { if (player.isPlaying) player.pause() else player.play() }
+    private fun togglePlay() {
+        // Pressed while waiting for the first frame: that's "pause", keep it paused.
+        if (holdForFrame) { holdForFrame = false; return }
+        if (player.isPlaying) player.pause() else player.play()
+    }
+
+    // ---- Start sound and picture together -------------------------------------------
+    // With play-when-ready on, sound can start before the picture is on screen (the video
+    // surface comes up late, e.g. while the Cast screen was briefly in front). Stay paused
+    // until the first frame is drawn, then play; never wait longer than a few seconds.
+    private var holdForFrame = false
+    private var preparedAt = 0L
+    private val frameTimeout = Runnable { if (holdForFrame) { Log.w(TAG, "no first frame yet, playing anyway"); releaseHold() } }
+    private fun holdUntilFrame(armNow: Boolean) {
+        holdForFrame = true; player.playWhenReady = false
+        if (armNow) armFrameTimeout()
+    }
+    private fun armFrameTimeout() {
+        preparedAt = android.os.SystemClock.elapsedRealtime()
+        window.decorView.removeCallbacks(frameTimeout); window.decorView.postDelayed(frameTimeout, 6000)
+    }
+    private fun releaseHold() {
+        if (!holdForFrame) return
+        holdForFrame = false; window.decorView.removeCallbacks(frameTimeout)
+        player.play()
+    }
 
     private fun seekBy(ms: Long) {
         val to = (player.currentPosition + ms).coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
@@ -273,6 +307,7 @@ class PlayerActivity : ComponentActivity() {
         val left = prepareAfter - android.os.SystemClock.elapsedRealtime()
         if (left > 0) { window.decorView.postDelayed({ prepareOnce() }, left); return }
         prepared = true; player.prepare()
+        if (holdForFrame) armFrameTimeout()
     }
 
     private fun startDecoy() {
@@ -288,8 +323,8 @@ class PlayerActivity : ComponentActivity() {
                 if (decoyStarting) window.decorView.postDelayed({ decoyDone() }, 700)
             }
             override fun failed() = runOnUiThread { if (decoyStarting) { toFront(); decoyDone() }; decoy?.stop(); decoy = null }
-            override fun remotePlay() = runOnUiThread { Log.i(TAG, "google home: play"); player.play() }
-            override fun remotePause() = runOnUiThread { Log.i(TAG, "google home: pause"); player.pause(); osd = true }
+            override fun remotePlay() = runOnUiThread { Log.i(TAG, "google home: play"); holdForFrame = false; player.play() }
+            override fun remotePause() = runOnUiThread { Log.i(TAG, "google home: pause"); holdForFrame = false; player.pause(); osd = true }
             override fun remoteSeek(ms: Long) = runOnUiThread {
                 if (kotlin.math.abs(player.currentPosition - ms) < 1500) return@runOnUiThread
                 Log.i(TAG, "google home: seek to $ms"); player.seekTo(ms); osd = true
@@ -337,7 +372,7 @@ class PlayerActivity : ComponentActivity() {
         val key = "${i.id}|${prev?.id}|${next?.id}"
         if (decoyLoadedId == key) return
         decoyLoadedId = key
-        d.load(decoyMeta(i), prev?.let(::decoyMeta), next?.let(::decoyMeta), posMs, player.playWhenReady)
+        d.load(decoyMeta(i), prev?.let(::decoyMeta), next?.let(::decoyMeta), posMs, player.playWhenReady || holdForFrame)
     }
 
     override fun onDestroy() {
@@ -399,7 +434,7 @@ class PlayerActivity : ComponentActivity() {
         val pos = player.currentPosition
         if (bps == 0) { method = "DirectPlay"; triedHls = false; player.setMediaItem(mediaItem((jf.directStreamUrl(itemId))), pos) }
         else { method = "Transcode"; triedHls = true; player.setMediaItem(mediaItem((jf.hlsUrl(itemId, session, bps))), pos) }
-        player.prepare(); player.play()
+        holdUntilFrame(armNow = true); player.prepare()
     }
     private var sleepAtMs by mutableLongStateOf(0L)   // wall clock; 0 = off; -1 = end of this video
 
@@ -425,7 +460,7 @@ class PlayerActivity : ComponentActivity() {
         publishMeta(next)
         Log.i(TAG, "next item=${next.id} at ${startMs}ms")
         player.setMediaItem(mediaItem((startUrl(next.id))), startMs)
-        player.prepare(); player.play()
+        holdUntilFrame(armNow = true); player.prepare()
         val s = session; val m = method
         thread { jf.reportStart(next.id, startMs * 10_000, m, s) }
         osd = true
