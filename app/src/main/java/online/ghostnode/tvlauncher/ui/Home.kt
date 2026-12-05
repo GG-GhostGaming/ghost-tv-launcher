@@ -94,6 +94,8 @@ private class HomeCache {
     var lastKeyAt = 0L
     /** Home was asked for (Home button, back from an app, start): first item once rows are ready. */
     var wantFirstAt = android.os.SystemClock.elapsedRealtime()
+    /** The last Home press already acted on (the Home tab is recreated each time you move onto it). */
+    var handledTop = 0L
 }
 
 /** Root of the launcher UI. */
@@ -355,7 +357,9 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
         }
     }
     LaunchedEffect(toTop) {
-        if (toTop == 0L) return@LaunchedEffect
+        // Only a new Home press; not the Home tab coming back while you move along the top bar.
+        if (toTop == 0L || toTop == cache.handledTop) return@LaunchedEffect
+        cache.handledTop = toTop
         focusedRow = 0; resetKey = toTop
         cache.wantFirstAt = android.os.SystemClock.elapsedRealtime()
         list.scrollToItem(0)
