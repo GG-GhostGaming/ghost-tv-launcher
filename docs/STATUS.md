@@ -132,3 +132,10 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Player cog settings (aspect ratio, quality, speed, repeat, playback info) are saved and used for every video, across updates.
 - Build 28: rows that finish loading above "Your apps" no longer leave Continue watching scrolled off the top; no logo/title over thumb art that already has the title printed on it.
 - Build 29: previews play only while a card in the rows has focus (from the top bar the rows hid with nothing left on screen).
+
+## Build 31: media session, Now playing in the quick panel
+- The player publishes a media session (media3): title, show, season/episode, artwork, position, play/pause/seek, next/previous episode. The system, Cast/Google Home and Home Assistant's Android TV integrations can see and control what Ghost TV plays. No notification is posted.
+- Quick panel: Now playing card for whatever app is playing (any media session), with previous / back 10 s / play-pause / forward 30 s / next; OK on the title opens the app.
+- The player keeps playing behind the quick panel (pauses only when it's hidden).
+- Google Home's TV "now playing" card for Google TV comes from Google TV's own Home app (launcherx), which is disabled; see the notes in the conversation/README before enabling it.
+- The adb test hook `play_id` no longer replays when Home is recreated.

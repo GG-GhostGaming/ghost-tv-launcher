@@ -49,6 +49,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.session.MediaSession
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -84,6 +87,11 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private lateinit var player: ExoPlayer
+    // Published to the system (media_session): Google Home / Cast's now playing,
+    // the Ghost TV quick panel, Home Assistant's Android TV integrations.
+    private var mediaSession: MediaSession? = null
+    private var meta: MediaMetadata = MediaMetadata.EMPTY
+    private var prevEpisode: Jellyfin.Item? = null
     private lateinit var jf: Jellyfin
     // The item playing; changes in place when the next episode starts (one player,
     // one decoder: a second player overlapping the first has reset this TV).
@@ -146,7 +154,7 @@ class PlayerActivity : ComponentActivity() {
                 if (!triedHls) {
                     triedHls = true; method = "Transcode"
                     val pos = player.currentPosition
-                    player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.hlsUrl(itemId, session))), pos)
+                    player.setMediaItem(mediaItem((jf.hlsUrl(itemId, session))), pos)
                     player.prepare(); player.play()
                 }
             }
@@ -163,7 +171,7 @@ class PlayerActivity : ComponentActivity() {
         aspect = prefs.playerAspect; quality = prefs.playerQuality; repeat = prefs.playerRepeat; showInfo = prefs.playerInfo
         if (repeat == 1) player.repeatMode = Player.REPEAT_MODE_ONE
         player.setPlaybackSpeed(prefs.playerSpeed)
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(startUrl(itemId))), startMs)
+        player.setMediaItem(mediaItem((startUrl(itemId))), startMs)
         player.playWhenReady = true
         // If a Home preview just let go of the video chip, give it 2 s before
         // starting the real decoder (see PreviewGate / watchdog,V1DSP).
@@ -171,6 +179,26 @@ class PlayerActivity : ComponentActivity() {
         Log.i(TAG, "decoder start delay ${wait}ms")
         window.decorView.postDelayed({ if (!isFinishing) player.prepare() }, wait)
         thread { jf.reportStart(itemId, startMs * 10_000, method, session) }
+
+        // Media session: remote "next/previous" mean the next/previous episode.
+        val sessionPlayer = object : ForwardingPlayer(player) {
+            override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon()
+                .addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, Player.COMMAND_STOP).build()
+            override fun isCommandAvailable(command: Int) = availableCommands.contains(command)
+            override fun seekToNext() { nextEpisode?.let { switchTo(it) } }
+            override fun seekToNextMediaItem() = seekToNext()
+            override fun seekToPrevious() { val p = prevEpisode; if (p == null || player.currentPosition > 5000) player.seekTo(0) else switchTo(p) }
+            override fun seekToPreviousMediaItem() { prevEpisode?.let { switchTo(it) } }
+            override fun stop() { player.pause(); finish() }
+        }
+        mediaSession = runCatching {
+            MediaSession.Builder(this, sessionPlayer).setId("ghost-tv-player")
+                .setSessionActivity(android.app.PendingIntent.getActivity(this, 0,
+                    Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                    android.app.PendingIntent.FLAG_IMMUTABLE))
+                .build()
+        }.onFailure { Log.w(TAG, "media session", it) }.getOrNull()
 
         accent = Color(prefs.playerAccent)
         setContent { GhostTheme(accent, prefs.uiScale / 100f) { PlayerScreen() } }
@@ -209,12 +237,14 @@ class PlayerActivity : ComponentActivity() {
         seekFlash = (if (ms > 0) "+" else "−") + "${kotlin.math.abs(ms) / 1000}s"
     }
 
-    override fun onPause() { super.onPause(); player.pause() }
+    // Pause once hidden, not when the (translucent) quick panel opens over the video.
+    override fun onStop() { super.onStop(); if (!isChangingConfigurations) player.pause() }
 
     override fun onDestroy() {
         val pos = player.currentPosition * 10_000
         thread { jf.reportStopped(itemId, pos, session) }
         Log.i(TAG, "release at ${player.currentPosition}ms")
+        mediaSession?.release(); mediaSession = null
         player.release()
         Log.i(TAG, "released")
         // Home previews wait a moment after the player lets go of the decoder too.
@@ -234,6 +264,27 @@ class PlayerActivity : ComponentActivity() {
 
     private lateinit var settings: Prefs
     /** Direct play, or the server's HLS at the chosen quality. */
+    private fun mediaItem(uri: String): MediaItem =
+        MediaItem.Builder().setUri(uri).setMediaId(itemId).setMediaMetadata(meta).build()
+
+    /** Title, show, episode and artwork for the media session (Google Home, quick panel). */
+    private fun publishMeta(i: Jellyfin.Item) {
+        meta = MediaMetadata.Builder()
+            .setTitle(if (i.type == "Episode") i.name else i.title)
+            .setDisplayTitle(i.title)
+            .setArtist(if (i.type == "Episode") i.seriesName else i.year?.toString())
+            .setSubtitle(if (i.type == "Episode") i.subtitle else i.year?.toString())
+            .setDescription(i.overview)
+            .setAlbumTitle(if (i.type == "Episode" && i.season != null) "Season ${i.season}" else null)
+            .setTrackNumber(i.episode).setDiscNumber(i.season)
+            .setArtworkUri((jf.cardUrl(i, 640) ?: jf.backdropUrl(i, 640))?.let(Uri::parse))
+            .setMediaType(if (i.type == "Episode") MediaMetadata.MEDIA_TYPE_TV_SHOW else MediaMetadata.MEDIA_TYPE_MOVIE)
+            .build()
+        val cur = player.currentMediaItem ?: return
+        if (cur.mediaId == i.id && cur.mediaMetadata != meta)
+            player.replaceMediaItem(player.currentMediaItemIndex, cur.buildUpon().setMediaMetadata(meta).build())
+    }
+
     private fun startUrl(id: String): String =
         if (quality == 0) { method = "DirectPlay"; triedHls = false; jf.directStreamUrl(id) }
         else { method = "Transcode"; triedHls = true; jf.hlsUrl(id, session, quality) }
@@ -241,8 +292,8 @@ class PlayerActivity : ComponentActivity() {
     private fun changeQuality(bps: Int) {
         quality = bps; settings.playerQuality = bps
         val pos = player.currentPosition
-        if (bps == 0) { method = "DirectPlay"; triedHls = false; player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.directStreamUrl(itemId))), pos) }
-        else { method = "Transcode"; triedHls = true; player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.hlsUrl(itemId, session, bps))), pos) }
+        if (bps == 0) { method = "DirectPlay"; triedHls = false; player.setMediaItem(mediaItem((jf.directStreamUrl(itemId))), pos) }
+        else { method = "Transcode"; triedHls = true; player.setMediaItem(mediaItem((jf.hlsUrl(itemId, session, bps))), pos) }
         player.prepare(); player.play()
     }
     private var sleepAtMs by mutableLongStateOf(0L)   // wall clock; 0 = off; -1 = end of this video
@@ -263,9 +314,11 @@ class PlayerActivity : ComponentActivity() {
         upNextHidden = false; upNextShown = false; nextEpisode = null
         if (sleepAtMs == -1L) sleepAtMs = 0L
         itemId = next.id
+        prevEpisode = null
+        publishMeta(next)
         val startMs = if (next.played) 0L else next.positionTicks / 10_000
         Log.i(TAG, "next item=${next.id} at ${startMs}ms")
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(startUrl(next.id))), startMs)
+        player.setMediaItem(mediaItem((startUrl(next.id))), startMs)
         player.prepare(); player.play()
         val s = session; val m = method
         thread { jf.reportStart(next.id, startMs * 10_000, m, s) }
@@ -304,10 +357,11 @@ class PlayerActivity : ComponentActivity() {
             val io = kotlinx.coroutines.Dispatchers.IO
             val i = kotlinx.coroutines.withContext(io) { jf.item(id) }
             item = i; fav = i?.favorite == true
+            if (i != null && i.id == itemId) publishMeta(i)
             // Intro / credits / recap ... from the server's Media Segments (Intro Skipper etc.).
             segments = kotlinx.coroutines.withContext(io) { jf.segments(id) }
             if (i?.type == "Episode") adj = kotlinx.coroutines.withContext(io) { runCatching { jf.adjacent(i) }.getOrDefault(null to null) }
-            nextEpisode = adj.second
+            nextEpisode = adj.second; prevEpisode = adj.first
             if (i != null) details = kotlinx.coroutines.withContext(io) { runCatching { jf.details(i) }.getOrNull() }
         }
         val outroMs = segments.firstOrNull { it.type == "Outro" }?.startMs

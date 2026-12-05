@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
         ShizukuKeeper.watch(this)
         // Start on the first item of the first row.
         tabRequest = "Home!" to System.nanoTime()
-        handleIntent(intent)
+        if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
             val v = online.ghostnode.tvlauncher.ui.UiState.version
@@ -88,7 +88,8 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra("force_update", false) == true) Updater.maybeCheck(this, force = true)
         if (intent?.getBooleanExtra("open_settings", false) == true) showSettings = true
         // Testing over adb: am start -n online.ghostnode.tvlauncher/.MainActivity --es play_id <jellyfin item id> [--el play_ticks N]
-        intent?.getStringExtra("play_id")?.let { PlayerActivity.start(this, it, intent.getLongExtra("play_ticks", 0)) }
+        // Used once: removed so a recreated activity doesn't start it again.
+        intent?.getStringExtra("play_id")?.let { intent.removeExtra("play_id"); PlayerActivity.start(this, it, intent.getLongExtra("play_ticks", 0)) }
         intent?.getStringExtra("settings_page")?.let { settingsPage = it to System.nanoTime() }
         intent?.getStringExtra("tab")?.let { t ->
             if (t == "Settings") showSettings = true else { showSettings = false; tabRequest = t to System.nanoTime() }

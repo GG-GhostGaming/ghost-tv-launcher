@@ -246,6 +246,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
             onGhost = { QuickTiles.run(ctx, prefs, "ghost"); onLaunched() })
 
         if (prefs.qsVolume && !editing) VolumeRow()
+        if (!editing) NowPlaying(onLaunched)
 
         // ---- Tiles ----
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -597,4 +598,107 @@ private fun DetailButton(icon: ImageVector, label: String, onClick: () -> Unit) 
 private fun ago(t: Long): String {
     val m = (System.currentTimeMillis() - t) / 60_000
     return when { m < 1 -> "now"; m < 60 -> "${m}m"; m < 1440 -> "${m / 60}h"; else -> "${m / 1440}d" }
+}
+
+// ---- Now playing (Google TV's media card): any app's active media session ----------
+
+private class Playing(val c: android.media.session.MediaController, val title: String, val sub: String?,
+                      val art: ImageBitmap?, val artUri: String?, val playing: Boolean,
+                      val pos: Long, val dur: Long, val actions: Long)
+
+private fun currentMedia(ctx: Context): Playing? {
+    val msm = ctx.getSystemService(android.media.session.MediaSessionManager::class.java) ?: return null
+    val sessions = try { msm.getActiveSessions(ComponentName(ctx, GhostNotifications::class.java)) }
+        catch (_: SecurityException) { return null }
+    val live = sessions.filter { c ->
+        val st = c.playbackState?.state ?: return@filter false
+        c.metadata != null && st in setOf(android.media.session.PlaybackState.STATE_PLAYING, android.media.session.PlaybackState.STATE_PAUSED,
+            android.media.session.PlaybackState.STATE_BUFFERING, android.media.session.PlaybackState.STATE_FAST_FORWARDING,
+            android.media.session.PlaybackState.STATE_REWINDING)
+    }
+    val c = live.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING } ?: live.firstOrNull() ?: return null
+    val m = c.metadata!!; val st = c.playbackState!!
+    fun t(k: String) = m.getString(k)?.takeIf { it.isNotBlank() }
+    val title = t(android.media.MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: t(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: return null
+    val sub = t(android.media.MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) ?: t(android.media.MediaMetadata.METADATA_KEY_ARTIST)
+        ?: t(android.media.MediaMetadata.METADATA_KEY_ALBUM)
+    val bmp = m.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART) ?: m.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)
+        ?: m.getBitmap(android.media.MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+    val uri = t(android.media.MediaMetadata.METADATA_KEY_ART_URI) ?: t(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+        ?: t(android.media.MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+    val playing = st.state == android.media.session.PlaybackState.STATE_PLAYING
+    // Position now, from the last update and the playback speed.
+    var pos = st.position
+    if (playing && st.lastPositionUpdateTime > 0)
+        pos += ((android.os.SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) * st.playbackSpeed).toLong()
+    val dur = m.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION)
+    return Playing(c, title, sub, bmp?.asImageBitmap(), uri, playing, pos.coerceIn(0, if (dur > 0) dur else Long.MAX_VALUE), dur, st.actions)
+}
+
+@Composable
+private fun NowPlaying(onLaunched: () -> Unit) {
+    val ctx = LocalContext.current
+    var p by remember { mutableStateOf<Playing?>(null) }
+    LaunchedEffect(Unit) { while (true) { p = withContext(Dispatchers.Default) { runCatching { currentMedia(ctx) }.getOrNull() }; delay(1000) } }
+    val m = p ?: return
+    val tc = m.c.transportControls
+    fun has(a: Long) = m.actions and a != 0L
+    var cardFocus by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(TileBg).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Art + title: OK opens the app that's playing.
+        Row(Modifier.fillMaxWidth().focusGlow(RoundedCornerShape(14.dp), 1.02f) { cardFocus = it }
+            .clickable(interactionSource = null, indication = null) {
+                val pi = m.c.sessionActivity
+                if (pi != null && sendPending(ctx, pi)) onLaunched()
+                else ctx.packageManager.getLeanbackLaunchIntentForPackage(m.c.packageName)?.let {
+                    runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); onLaunched() }
+                }
+            }.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(width = 112.dp, height = 63.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1B1F25))) {
+                when {
+                    m.art != null -> Image(m.art, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    m.artUri != null -> coil.compose.AsyncImage(m.artUri, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    else -> appIcon(ctx, m.c.packageName)?.let { Image(it, null, modifier = Modifier.align(Alignment.Center).size(40.dp)) }
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(m.title, style = Type.label.copy(color = TextHi, fontSize = 20.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                m.sub?.let { Text(it, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Text(appName(ctx, m.c.packageName), style = Type.small.copy(fontSize = 13.sp), maxLines = 1)
+            }
+        }
+        if (m.dur > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(clock(m.pos), style = Type.small.copy(fontSize = 13.sp))
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp).height(4.dp).clip(CircleShape).background(Color(0x33FFFFFF))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth((m.pos.toFloat() / m.dur).coerceIn(0f, 1f)).clip(CircleShape).background(LocalAccent.current))
+            }
+            Text(clock(m.dur), style = Type.small.copy(fontSize = 13.sp))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+            if (has(android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS)) MediaButton(Icons.Rounded.SkipPrevious, "Previous") { tc.skipToPrevious() }
+            MediaButton(Icons.Rounded.Replay10, "Back 10 seconds") { if (has(android.media.session.PlaybackState.ACTION_SEEK_TO)) tc.seekTo((m.pos - 10_000).coerceAtLeast(0)) else tc.rewind() }
+            MediaButton(if (m.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (m.playing) "Pause" else "Play", big = true) {
+                if (m.playing) tc.pause() else tc.play()
+            }
+            MediaButton(Icons.Rounded.Forward30, "Forward 30 seconds") { if (has(android.media.session.PlaybackState.ACTION_SEEK_TO)) tc.seekTo(m.pos + 30_000) else tc.fastForward() }
+            if (has(android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT)) MediaButton(Icons.Rounded.SkipNext, "Next") { tc.skipToNext() }
+        }
+    }
+}
+
+@Composable
+private fun MediaButton(icon: ImageVector, label: String, big: Boolean = false, onClick: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    val size = if (big) 60.dp else 50.dp
+    Box(Modifier.size(size).focusGlow(CircleShape, 1.1f) { f = it }.background(if (f) Color(0xFFE3F1FF) else Color(0xFF3A414B))
+        .clickable(interactionSource = null, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = if (f) Color.Black else TextHi, modifier = Modifier.size(if (big) 34.dp else 28.dp))
+    }
+}
+
+private fun clock(ms: Long): String {
+    val s = ms / 1000; val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }
