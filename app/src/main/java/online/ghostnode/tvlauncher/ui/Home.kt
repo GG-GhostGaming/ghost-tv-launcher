@@ -88,6 +88,10 @@ private class HomeCache {
     var hero by mutableStateOf<Jellyfin.Item?>(null)
     var focusedRow by mutableIntStateOf(0)
     val list = androidx.compose.foundation.lazy.LazyListState()
+    /** When the remote last moved focus anywhere on Home (top bar included). */
+    var lastKeyAt = 0L
+    /** Home was asked for (Home button, back from an app, start): first item once rows are ready. */
+    var wantFirstAt = android.os.SystemClock.elapsedRealtime()
 }
 
 /** Root of the launcher UI. */
@@ -137,7 +141,10 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = scrim }.background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.92f), 0.55f to Bg.copy(alpha = 0.35f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Bg)))
 
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+            if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) homeCache.lastKeyAt = android.os.SystemClock.elapsedRealtime()
+            false
+        }) {
             // Google TV: the top bar slides away once you move below the first row.
             androidx.compose.animation.AnimatedVisibility(!collapsed && !theater,
                 enter = androidx.compose.animation.expandVertically(tween(260)) + fadeIn(tween(260)),
@@ -327,17 +334,20 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
     // first item of the first row. Rows may still be loading, so keep trying.
     val firstReq = remember { FocusRequester() }
     var resetKey by remember { mutableLongStateOf(0L) }
-    var wantFirstUntil by remember { mutableLongStateOf(0L) }
+    // Still waiting for the first item, as long as you haven't moved since Home was asked for
+    // (while rows load, focus may sit on the top bar; it moves down once they're there).
+    fun stillWanted() = cache.lastKeyAt < cache.wantFirstAt
     suspend fun focusFirst() {
         repeat(40) {
             delay(75)
+            if (!stillWanted()) return
             if (runCatching { firstReq.requestFocus() }.isSuccess) return
         }
     }
     LaunchedEffect(toTop) {
         if (toTop == 0L) return@LaunchedEffect
         focusedRow = 0; resetKey = toTop
-        wantFirstUntil = android.os.SystemClock.elapsedRealtime() + 8000
+        cache.wantFirstAt = android.os.SystemClock.elapsedRealtime()
         list.scrollToItem(0)
         focusFirst()
     }
@@ -353,7 +363,7 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
         // Rows arrive above "Your apps"; the list would stay anchored to the apps row
         // and Continue watching would end up scrolled off the top.
         if (firstLoad || focusedRow == 0) list.scrollToItem(0)
-        if (firstLoad || android.os.SystemClock.elapsedRealtime() < wantFirstUntil) { focusedRow = 0; focusFirst() }
+        if (stillWanted()) { focusedRow = 0; focusFirst() }
     }
 
     // Google TV scrolling: the focused row moves up to the top; past the first row

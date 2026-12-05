@@ -92,9 +92,22 @@ private fun Switcher(onDone: () -> Unit) {
     LaunchedEffect(apps == null) { if (apps != null) { delay(60); runCatching { if (apps!!.isEmpty()) closeAll.requestFocus() else first.requestFocus() } } }
     BackHandler { onDone() }
 
-    fun close(a: RunningApps.App) {
-        apps = apps?.filter { it.pkg != a.pkg }
+    // Focus per card and per Close button, so closing one keeps you in the same row on the next app.
+    val cardReq = remember { HashMap<String, FocusRequester>() }
+    val closeReq = remember { HashMap<String, FocusRequester>() }
+    var focusNext by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // pkg, on its Close button
+    fun close(a: RunningApps.App, fromButton: Boolean) {
+        val list = apps.orEmpty()
+        val i = list.indexOfFirst { it.pkg == a.pkg }
+        val next = list.getOrNull(i + 1) ?: list.getOrNull(i - 1)
+        apps = list.filter { it.pkg != a.pkg }
+        focusNext = next?.let { it.pkg to fromButton } ?: ("" to false)
         scope.launch(Dispatchers.IO) { RunningApps.close(a) }
+    }
+    LaunchedEffect(focusNext) {
+        val (pkg, onButton) = focusNext ?: return@LaunchedEffect
+        delay(30)
+        runCatching { if (pkg.isEmpty()) closeAll.requestFocus() else (if (onButton) closeReq else cardReq)[pkg]?.requestFocus() }
     }
 
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10))))) {
@@ -122,10 +135,12 @@ private fun Switcher(onDone: () -> Unit) {
                 itemsIndexed(apps.orEmpty(), key = { _, a -> a.pkg }) { i, a ->
                     val e = entries[a.pkg]
                     Column(Modifier.width(300.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Card(a, e, if (i == 0) Modifier.focusRequester(first) else Modifier,
+                        val cr = cardReq.getOrPut(a.pkg) { FocusRequester() }
+                        val br = closeReq.getOrPut(a.pkg) { FocusRequester() }
+                        Card(a, e, (if (i == 0) Modifier.focusRequester(first) else Modifier).focusRequester(cr),
                             onClick = { RunningApps.switchTo(ctx, a, e?.launch); onDone() },
-                            onLong = { close(a) })
-                        Pill(Icons.Rounded.Close, "Close", Modifier) { close(a) }
+                            onLong = { close(a, fromButton = false) })
+                        Pill(Icons.Rounded.Close, "Close", Modifier.focusRequester(br)) { close(a, fromButton = true) }
                     }
                 }
             }
