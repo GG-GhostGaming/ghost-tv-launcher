@@ -1,0 +1,176 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package online.ghostnode.tvlauncher
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import online.ghostnode.tvlauncher.ui.*
+
+/**
+ * App switcher (this TV never had one): the apps you opened, newest first, plus apps
+ * running in the background. OK switches to one; Down then OK, or hold OK, closes it
+ * (it leaves Recents and stops). "Close all" at the top right.
+ */
+class AppSwitcherActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        @Suppress("DEPRECATION") overridePendingTransition(0, 0)
+        val prefs = Prefs(this)
+        setContent {
+            GhostTheme(Color(prefs.accent), prefs.uiScale / 100f, UiState.opts(prefs)) {
+                Switcher(onDone = { finishQuiet() })
+            }
+        }
+    }
+
+    /** Pressed again while showing: close, like a toggle. */
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); finishQuiet() }
+    override fun onStop() { super.onStop(); if (!isFinishing) finishQuiet() }
+
+    private fun finishQuiet() {
+        if (isFinishing) return
+        finish()
+        @Suppress("DEPRECATION") overridePendingTransition(0, 0)
+    }
+
+    companion object {
+        fun open(ctx: Context) = ctx.startActivity(Intent(ctx, AppSwitcherActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+@Composable
+private fun Switcher(onDone: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var apps by remember { mutableStateOf<List<RunningApps.App>?>(null) }
+    var entries by remember { mutableStateOf<Map<String, AppEntry>>(emptyMap()) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val first = remember { FocusRequester() }
+    val closeAll = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+
+    suspend fun load() {
+        if (!ShizukuShell.hasPermission()) { msg = "Needs Shizuku running"; apps = emptyList(); return }
+        val e = if (entries.isEmpty()) withContext(Dispatchers.Default) { Apps.load(ctx).associateBy { it.pkg } } else entries
+        entries = e
+        apps = withContext(Dispatchers.IO) { RunningApps.list(ctx, e.keys) }
+    }
+    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(apps == null) { if (apps != null) { delay(60); runCatching { if (apps!!.isEmpty()) closeAll.requestFocus() else first.requestFocus() } } }
+    BackHandler { onDone() }
+
+    fun close(a: RunningApps.App) {
+        apps = apps?.filter { it.pkg != a.pkg }
+        scope.launch(Dispatchers.IO) { RunningApps.close(a) }
+    }
+
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10))))) {
+        Column(Modifier.fillMaxSize().padding(top = 70.dp)) {
+            Row(Modifier.padding(horizontal = 96.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Recent apps", style = Type.heroTitle.copy(fontSize = Type.heroTitle.fontSize * 0.7f))
+                    val list = apps
+                    val running = list?.count { it.running } ?: 0
+                    val mb = (list?.sumOf { it.memKb } ?: 0) / 1024
+                    Text(when {
+                        msg != null -> msg!!
+                        list == null -> "Loading…"
+                        list.isEmpty() -> "Nothing open"
+                        else -> "${list.size} apps · $running running · ${mb} MB in use · OK to switch · hold OK or Down to close"
+                    }, style = Type.body)
+                }
+                Pill(Icons.Rounded.ClearAll, "Close all", Modifier.focusRequester(closeAll)) {
+                    val all = apps.orEmpty(); apps = emptyList()
+                    scope.launch(Dispatchers.IO) { all.forEach { RunningApps.close(it) } }
+                }
+            }
+            Spacer(Modifier.height(48.dp))
+            LazyRow(state = listState, contentPadding = PaddingValues(horizontal = 96.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                itemsIndexed(apps.orEmpty(), key = { _, a -> a.pkg }) { i, a ->
+                    val e = entries[a.pkg]
+                    Column(Modifier.width(300.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Card(a, e, if (i == 0) Modifier.focusRequester(first) else Modifier,
+                            onClick = { RunningApps.switchTo(ctx, a, e?.launch); onDone() },
+                            onLong = { close(a) })
+                        Pill(Icons.Rounded.Close, "Close", Modifier) { close(a) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Card(a: RunningApps.App, e: AppEntry?, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(modifier.fillMaxWidth().focusGlow(shape, 1.08f).clip(shape).background(Surface1)
+        .onHoldOk(onLong).combinedClickable(interactionSource = null, indication = null, onLongClick = onLong, onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().height(169.dp).background(Color(0xFF22242B)), contentAlignment = Alignment.Center) {
+            when {
+                e?.banner != null -> Image(e.banner, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                e != null -> Image(e.icon, null, Modifier.size(96.dp))
+                else -> Icon(Icons.Rounded.Android, null, tint = TextMid, modifier = Modifier.size(72.dp))
+            }
+        }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(e?.label ?: a.pkg, style = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val status = listOfNotNull(
+                if (a.running) "Running" else "Stopped",
+                a.memKb.takeIf { it > 0 }?.let { "${it / 1024} MB" },
+                if (a.tasks.isEmpty()) "background" else a.inactiveSec?.let { ago(it) },
+            ).joinToString(" · ")
+            Text(status, style = Type.small.copy(color = if (a.running) LocalAccent.current else TextMid), maxLines = 1)
+        }
+    }
+}
+
+private fun ago(s: Long) = when {
+    s < 60 -> "just now"; s < 3600 -> "${s / 60} min ago"; s < 86400 -> "${s / 3600} h ago"; else -> "${s / 86400} d ago"
+}
+
+@Composable
+private fun Pill(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(50)
+    val fg = if (focused) Color.Black else TextHi
+    Row(modifier.focusGlow(shape, 1.05f) { focused = it }.clip(shape).background(if (focused) Color.White else Surface2)
+        .clickable(interactionSource = null, indication = null, onClick = onClick)
+        .padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, style = Type.label.copy(color = fg))
+    }
+}

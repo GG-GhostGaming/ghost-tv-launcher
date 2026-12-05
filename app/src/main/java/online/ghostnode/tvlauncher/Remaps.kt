@@ -26,6 +26,7 @@ class Remaps(ctx: Context) {
             "ghost:Settings" to "Ghost TV: Settings",
             "sys:inputs" to "Inputs",
             "sys:quickpanel" to "Ghost TV quick settings panel",
+            "sys:recents" to "Recent apps (app switcher)",
             "sys:googlepanel" to "Google TV quick settings panel (needs Google TV on)",
             "sys:gemini" to "Gemini / Assistant",
             "sys:googletv" to "Google TV home",
@@ -54,6 +55,7 @@ class Remaps(ctx: Context) {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                 action == "sys:inputs" -> SystemActions.openInputs(ctx)
                 action == "sys:quickpanel" -> SystemActions.openQuickPanel(ctx)
+                action == "sys:recents" -> AppSwitcherActivity.open(ctx)
                 action == "sys:googlepanel" -> SystemActions.openGooglePanel(ctx)
                 action == "sys:gemini" -> SystemActions.openGemini(ctx)
                 action == "sys:googletv" -> SystemActions.openGoogleTv(ctx)

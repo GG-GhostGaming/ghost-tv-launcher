@@ -146,7 +146,7 @@ private fun Devices(prefs: Prefs, ha: HomeAssistant, onOpenSettings: () -> Unit,
     }
 
     val d = detail?.let { id -> list.firstOrNull { it.id == id } }
-    if (d != null) DetailDialog(ha, d, onDone = { detail = null }, onChanged = { scope.launch { delay(500); refresh() } })
+    if (d != null) HaDetailDialog(ha, d, onDone = { detail = null }, onChanged = { scope.launch { delay(500); refresh() } })
 }
 
 fun iconFor(e: HomeAssistant.Entity): ImageVector = when (e.domain) {
@@ -197,7 +197,7 @@ private fun Tile(icon: ImageVector, title: String, sub: String, on: Boolean, dim
 // ---- Detail: hold OK on a tile -----------------------------------------------------------
 
 @Composable
-private fun DetailDialog(ha: HomeAssistant, e: HomeAssistant.Entity, onDone: () -> Unit, onChanged: () -> Unit) {
+fun HaDetailDialog(ha: HomeAssistant, e: HomeAssistant.Entity, onDone: () -> Unit, onChanged: () -> Unit, extra: Pair<String, () -> Unit>? = null) {
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     fun run(block: () -> Boolean) = scope.launch { withContext(Dispatchers.IO) { block() }; onChanged() }
@@ -250,6 +250,7 @@ private fun DetailDialog(ha: HomeAssistant, e: HomeAssistant.Entity, onDone: () 
                 val noStepper = !(e.domain == "light" && e.dimmable) && e.domain !in setOf("climate", "media_player") && !(e.domain == "cover" && e.attrs.has("current_position"))
                 DialogButton(if (e.domain in HomeAssistant.ACTIVATE) Icons.Rounded.PlayArrow else Icons.Rounded.PowerSettingsNew,
                     if (e.domain in HomeAssistant.ACTIVATE) "Run" else "Toggle", if (noStepper) m else Modifier) { run { ha.press(e) } }
+                extra?.let { (label, action) -> DialogButton(Icons.Rounded.Edit, label, Modifier, action) }
                 DialogButton(Icons.Rounded.Close, "Close", Modifier, onDone)
             }
         }

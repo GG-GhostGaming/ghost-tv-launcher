@@ -166,3 +166,8 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Sensors, binary sensors, weather and people can be shown too (read-only); automations, input buttons, vacuums, sirens, humidifiers are controllable.
 - Quick panel: only devices allowed in the panel can be added or show; a panel tile for a device you hide stays saved for when you allow it again.
 - Build 45: Settings › Smart home: address and token fold into a "Connected" row once connected (the keyboard no longer pops up on every visit).
+
+## Build 46: app switcher, light brightness in the quick panel
+- App switcher (AppSwitcherActivity): the apps you opened, newest first (from the system's Recents, via Shizuku), plus launchable apps running in the background; each shows running/stopped, memory and when it was last used. OK = back to it where you left it (moveTaskToFront, REORDER_TASKS); hold OK or Down → Close = leaves Recents and stops (`am stack remove` + `am force-stop`); "Close all". Ghost TV, the system and Google's background services are never listed.
+- Open it from: a new quick panel tile "Recent apps" (added once to existing panels), Settings › Remote buttons ("Recent apps (app switcher)"), or a remote's Recents / app-switch button if it has one.
+- Quick panel: hold OK on a Home Assistant tile = the detail panel (brightness, temperature, position, volume); "Edit tiles" from there.

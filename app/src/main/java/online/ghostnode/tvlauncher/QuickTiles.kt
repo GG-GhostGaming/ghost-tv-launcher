@@ -43,6 +43,7 @@ object QuickTiles {
         Def("cec", "HDMI-CEC", Icons.Rounded.SettingsInputHdmi, "Control other devices"),
         Def("gemini", "Gemini", Icons.Rounded.AutoAwesome, "Assistant"),
         Def("smarthome", "Smart home", Icons.Rounded.Home, "Ghost TV smart home tab"),
+        Def("recents", "Recent apps", Icons.Rounded.ViewCarousel, "Switch apps, close running ones"),
         Def("power", "Turn off", Icons.Rounded.PowerSettingsNew, "Standby"),
         Def("restart", "Restart", Icons.Rounded.RestartAlt, "Press twice to restart the TV"),
         Def("settings", "Settings", Icons.Rounded.Settings, "All Android TV settings"),
@@ -187,6 +188,7 @@ object QuickTiles {
             "screensaver" -> SystemActions.startScreensaverNow()
             "gemini" -> SystemActions.openGemini(ctx)
             "smarthome" -> Remaps.perform(ctx, "ghost:SmartHome")
+            "recents" -> AppSwitcherActivity.open(ctx)
             "ghost" -> start(ctx, Intent(ctx, MainActivity::class.java).putExtra("tab", "Settings")
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             "power" -> shell("input keyevent KEYCODE_SLEEP")

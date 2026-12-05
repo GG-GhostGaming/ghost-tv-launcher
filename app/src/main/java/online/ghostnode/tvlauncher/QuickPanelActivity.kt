@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.ui.*
 import java.text.SimpleDateFormat
@@ -148,6 +149,10 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
     // the others are kept (in place) for when it's allowed again.
     val hiddenHa = remember { prefs.qsTiles.filter { it.startsWith("ha:") && !prefs.haOnPanel(it.removePrefix("ha:")) } }
     val tiles = remember { mutableStateListOf<String>().apply { addAll(prefs.qsTiles - hiddenHa.toSet()) } }
+    // New in build 46: the app switcher tile, added once for panels set up before it existed.
+    LaunchedEffect(Unit) { if (!prefs.qsRecentsAdded) { prefs.qsRecentsAdded = true; if ("recents" !in tiles) { tiles.add("recents"); prefs.qsTiles = tiles.toList() + hiddenHa } } }
+    var haDetail by remember { mutableStateOf<String?>(null) }
+    val panelScope = rememberCoroutineScope()
     fun save() { prefs.qsTiles = tiles.toList() + hiddenHa }
     var editing by remember { mutableStateOf(false) }
     var lifted by remember { mutableStateOf<String?>(null) }
@@ -282,6 +287,8 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
                                     onLong = {
                                         if (editing) { tiles.remove(id); save(); lifted = null; tiles.firstOrNull()?.let { focusTarget = it to System.nanoTime() } }
                                         else if (id == "sleep") { QuickTiles.setSleep(ctx, prefs, 0); sleep = 0 }
+                                        // Lights etc.: brightness / temperature / volume panel (Edit tiles from there).
+                                        else if (id.startsWith("ha:") && ha[id.removePrefix("ha:")] != null) haDetail = id.removePrefix("ha:")
                                         else { editing = true; focusTarget = id to System.nanoTime() }
                                     })
                             }
@@ -297,6 +304,11 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
             tiles.add(id); save()
         }
 
+        haDetail?.let { hid -> ha[hid]?.let { e ->
+            online.ghostnode.tvlauncher.ui.HaDetailDialog(haClient, e, onDone = { haDetail = null },
+                onChanged = { panelScope.launch { kotlinx.coroutines.delay(500); ha = kotlinx.coroutines.withContext(Dispatchers.IO) { haClient.states(withAreas = false).orEmpty().filter { prefs.haOnPanel(it.id) }.associateBy { it.id } } } },
+                extra = "Edit tiles" to { haDetail = null; editing = true; focusTarget = "ha:$hid" to System.nanoTime() })
+        } }
         if (prefs.qsNotifications && !editing) Notifications(onDetail = { detail = it })
 
         // ---- Footer: wordmark left, edit / options right (Google TV: logo + help) ----

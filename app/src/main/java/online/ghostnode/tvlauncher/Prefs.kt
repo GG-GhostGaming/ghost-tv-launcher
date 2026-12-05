@@ -99,6 +99,9 @@ class Prefs(ctx: Context) {
     var qsWide: Boolean
         get() = p.getBoolean("qs_wide", false)
         set(v) = p.edit().putBoolean("qs_wide", v).apply()
+    var qsRecentsAdded: Boolean
+        get() = p.getBoolean("qs_recents_added", false)
+        set(v) = p.edit().putBoolean("qs_recents_added", v).apply()
     var qsVolume: Boolean
         get() = p.getBoolean("qs_volume", true)
         set(v) = p.edit().putBoolean("qs_volume", v).apply()

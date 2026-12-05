@@ -1,0 +1,84 @@
+package online.ghostnode.tvlauncher
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+
+/**
+ * What's open and what's running, for the app switcher. Android TV has no recents
+ * screen; the shell (Shizuku) can read the system's recent tasks and processes.
+ */
+object RunningApps {
+    private const val TAG = "GhostRecents"
+
+    data class App(
+        val pkg: String,
+        val tasks: List<Int>,          // its windows in Recents, newest first (may be empty)
+        val running: Boolean,          // has a live process
+        val memKb: Long,               // resident memory of its processes
+        val inactiveSec: Long?,        // since it was last on screen
+    )
+
+    /** Never listed: Ghost TV itself, the system and Google's background bits. */
+    private val SKIP = setOf(
+        "android", "com.android.systemui", "com.google.android.apps.mediashell", "com.google.android.katniss",
+        "com.google.android.apps.tv.launcherx", "com.google.android.tvlauncher", "com.android.tv.settings",
+        "com.google.android.tungsten.setupwraith", "com.google.android.inputmethod.latin",
+        "com.google.android.tvrecommendations", "com.google.android.gms", "com.android.vending",
+        "moe.shizuku.privileged.api", "af.shizuku.plus.api",
+    )
+
+    /** Recent apps first (newest first), then other launchable apps that are running in the background. */
+    fun list(ctx: Context, launchable: Set<String>): List<App> {
+        if (!ShizukuShell.hasPermission()) return emptyList()
+        val own = ctx.packageName
+        // Processes: name -> RSS (KB). "pkg" or "pkg:sub".
+        val mem = HashMap<String, Long>()
+        ShizukuShell.exec("ps -A -o RSS,NAME").out.lineSequence().drop(1).forEach { l ->
+            val parts = l.trim().split(Regex("\\s+"), 2)
+            if (parts.size == 2) parts[0].toLongOrNull()?.let { kb -> val p = parts[1].substringBefore(':'); mem[p] = (mem[p] ?: 0) + kb }
+        }
+        // Recent tasks, newest first.
+        data class T(val id: Int, val pkg: String, val inactive: Long?)
+        val tasks = ArrayList<T>()
+        var id = -1; var pkg: String? = null; var type = 1; var inactive: Long? = null
+        fun flush() { val p = pkg; if (id >= 0 && p != null && type == 1) tasks += T(id, p, inactive); id = -1; pkg = null; type = 1; inactive = null }
+        ShizukuShell.exec("dumpsys activity recents").out.lineSequence().forEach { raw ->
+            val l = raw.trim()
+            when {
+                l.startsWith("* Recent #") -> { flush(); id = Regex("#(\\d+) type=").find(l)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+                    type = if ("type=standard" in l || "type=undefined" in l) 1 else 0 }
+                l.startsWith("mActivityComponent=") -> pkg = l.removePrefix("mActivityComponent=").substringBefore('/')
+                l.startsWith("intent={") && pkg == null -> pkg = Regex("cmp=([^/ }]+)/").find(l)?.groupValues?.get(1)
+                l.startsWith("lastActiveTime=") -> inactive = Regex("inactive for (\\d+)s").find(l)?.groupValues?.get(1)?.toLongOrNull()
+            }
+        }
+        flush()
+        val out = LinkedHashMap<String, App>()
+        tasks.filter { it.pkg != own && it.pkg !in SKIP }.forEach { t ->
+            val prev = out[t.pkg]
+            out[t.pkg] = prev?.copy(tasks = prev.tasks + t.id)
+                ?: App(t.pkg, listOf(t.id), mem.containsKey(t.pkg), mem[t.pkg] ?: 0, t.inactive)
+        }
+        // Apps you can open that run in the background without a window in Recents.
+        launchable.filter { it != own && it !in SKIP && it !in out && mem.containsKey(it) }.sorted().forEach {
+            out[it] = App(it, emptyList(), true, mem[it] ?: 0, null)
+        }
+        return out.values.toList()
+    }
+
+    /** Back to [app] where it was left. */
+    fun switchTo(ctx: Context, app: App, launch: Intent?) {
+        val am = ctx.getSystemService(ActivityManager::class.java)
+        val task = app.tasks.firstOrNull()
+        if (task != null) try { am.moveTaskToFront(task, 0); return } catch (t: Throwable) { Log.w(TAG, "moveTaskToFront $task: ${t.message}") }
+        launch?.let { ctx.startActivity(Intent(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)) }
+    }
+
+    /** Close [app]: its windows leave Recents and it stops (like "Force stop"). */
+    fun close(app: App) {
+        val cmd = (app.tasks.map { "am stack remove $it" } + "am force-stop ${app.pkg}").joinToString("; ")
+        ShizukuShell.exec(cmd)
+    }
+}
