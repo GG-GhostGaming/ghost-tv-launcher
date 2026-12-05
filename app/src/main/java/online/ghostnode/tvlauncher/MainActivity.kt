@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var prefs: Prefs
     private var refreshKey by mutableIntStateOf(0)
     private var showSettings by mutableStateOf(false)
+    private var settingsPage by mutableStateOf<Pair<String, Long>?>(null)
     private var accent by mutableLongStateOf(0xFF8AB4F8)
     private var tabRequest by mutableStateOf<Pair<String, Long>?>(null)
 
@@ -45,7 +46,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             GhostTheme(Color(accent)) {
-                if (showSettings) SettingsScreen(prefs, onAccent = { accent = it }, onClose = { showSettings = false; refreshKey++ })
+                if (showSettings) SettingsScreen(prefs, settingsPage, onAccent = { accent = it }, onClose = { showSettings = false; refreshKey++ })
                 else {
                     // Back on Home does nothing (a launcher has nowhere to go back to).
                     BackHandler { }
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity() {
         // adb shell am start -n online.ghostnode.tvlauncher/.MainActivity --ez force_update true
         if (intent?.getBooleanExtra("force_update", false) == true) Updater.maybeCheck(this, force = true)
         if (intent?.getBooleanExtra("open_settings", false) == true) showSettings = true
+        intent?.getStringExtra("settings_page")?.let { settingsPage = it to System.nanoTime() }
         intent?.getStringExtra("tab")?.let { t ->
             if (t == "Settings") showSettings = true else { showSettings = false; tabRequest = t to System.nanoTime() }
         }

@@ -32,9 +32,12 @@ object SystemActions {
 
     private fun resolves(ctx: Context, i: Intent) = ctx.packageManager.resolveActivity(i, 0) != null
 
+    /** Ghost TV's own quick settings panel. */
+    fun openQuickPanel(ctx: Context) = QuickPanelActivity.open(ctx)
+
     /** Google TV's quick-settings side panel (needs STATUS_BAR_SERVICE, so via shell).
      *  Falls back to Android TV settings when Google TV is disabled. */
-    fun openQuickPanel(ctx: Context) {
+    fun openGooglePanel(ctx: Context) {
         val panel = Intent("android.app.action.OPEN_NOTIFICATION_HANDLER_PANEL")
         if (ShizukuShell.hasPermission() && resolves(ctx, panel)) shell("am start -a android.app.action.OPEN_NOTIFICATION_HANDLER_PANEL")
         else openSettings(ctx)
@@ -43,7 +46,7 @@ object SystemActions {
     /** Input picker: same as pressing the remote's input key. */
     fun openInputs(ctx: Context) {
         if (ShizukuShell.hasPermission()) shell("input keyevent KEYCODE_TV_INPUT")
-        else openQuickPanel(ctx)
+        else openSettings(ctx)
     }
 
     fun openSettings(ctx: Context) = start(ctx, Intent(Settings.ACTION_SETTINGS))

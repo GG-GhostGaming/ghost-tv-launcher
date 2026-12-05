@@ -73,7 +73,8 @@ class HomeKeyService : AccessibilityService() {
             return true
         }
 
-        val action = remaps.get(code)
+        // The remote's Settings (gear) button opens the Ghost TV quick panel unless remapped.
+        val action = remaps.get(code) ?: if (code == KeyEvent.KEYCODE_SETTINGS) "sys:quickpanel" else null
         val handle = action != null || code == KeyEvent.KEYCODE_HOME
         if (!handle) return false
         if (e.action == KeyEvent.ACTION_DOWN) { downConsumed.add(code); return true }

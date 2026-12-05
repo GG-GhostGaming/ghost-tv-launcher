@@ -32,11 +32,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 
-private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, Buttons }
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, Buttons, QuickPanel }
 
 @Composable
-fun SettingsScreen(prefs: Prefs, onAccent: (Long) -> Unit, onClose: () -> Unit) {
-    var page by remember { mutableStateOf(Page.Main) }
+fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAccent: (Long) -> Unit, onClose: () -> Unit) {
+    var page by remember(initialPage) { mutableStateOf(Page.entries.firstOrNull { it.name == initialPage?.first } ?: Page.Main) }
     BackHandler { if (page == Page.Main) onClose() else page = Page.Main }
     Box(Modifier.fillMaxSize().background(Bg)) {
         Row(Modifier.fillMaxSize().padding(horizontal = 80.dp, vertical = 50.dp)) {
@@ -53,6 +53,7 @@ fun SettingsScreen(prefs: Prefs, onAccent: (Long) -> Unit, onClose: () -> Unit) 
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
                     Page.Appearance -> "Accent color and clock."
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
+                    Page.QuickPanel -> "The panel that opens from the gear on Home or the remote's Settings button. In the panel, hold OK on any tile (or pick Edit tiles) to add, remove and reorder tiles."
                     Page.Buttons -> "Pick \"Add a button\", press the remote button you want to change, then choose what it should do. Needs the Ghost TV accessibility service (turned on with Home)."
                 }, style = Type.body)
             }
@@ -67,6 +68,7 @@ fun SettingsScreen(prefs: Prefs, onAccent: (Long) -> Unit, onClose: () -> Unit) 
                     Page.Appearance -> AppearancePage(prefs, onAccent)
                     Page.HiddenApps -> HiddenAppsPage(prefs)
                     Page.Buttons -> ButtonsPage()
+                    Page.QuickPanel -> QuickPanelPage(prefs)
                 }
             }
         }
@@ -113,6 +115,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
             }
         }
         item { SettingRow(Icons.Rounded.VideoLibrary, "Jellyfin", if (prefs.jfToken.isNotBlank()) "Signed in as ${prefs.jfUserName} · ${prefs.jfServer}" else "Not connected") { go(Page.Jellyfin) } }
+        item { SettingRow(Icons.Rounded.Dashboard, "Quick settings panel", "Tiles, side, size, volume, notifications") { go(Page.QuickPanel) } }
         item { SettingRow(Icons.Rounded.SettingsRemote, "Remote buttons", "Remap buttons to apps or actions") { go(Page.Buttons) } }
         item { SettingRow(Icons.Rounded.Lightbulb, "Smart home", if (prefs.haUrl.isNotBlank()) "Home Assistant · ${prefs.haUrl}" else "Home Assistant not connected") { go(Page.HomeAssistant) } }
         item { SettingRow(Icons.Rounded.Movie, "Screensaver", "Your own videos") { go(Page.Screensaver) } }
@@ -340,5 +343,30 @@ private fun ButtonsPage() {
             Text("Recent buttons Ghost TV received: " + keys.joinToString(", ").ifBlank { "none yet" } +
                 ". A button that never shows up here is handled by TCL before apps see it, so it can't be remapped.", style = Type.small)
         }
+    }
+}
+
+@Composable
+private fun QuickPanelPage(prefs: Prefs) {
+    val ctx = LocalContext.current
+    var left by remember { mutableStateOf(prefs.qsLeft) }
+    var wide by remember { mutableStateOf(prefs.qsWide) }
+    var vol by remember { mutableStateOf(prefs.qsVolume) }
+    var notif by remember { mutableStateOf(prefs.qsNotifications) }
+    var dim by remember { mutableStateOf(prefs.qsDim) }
+    var msg by remember { mutableStateOf("") }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { delay(50); runCatching { focus.requestFocus() } }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item { Box(Modifier.focusRequester(focus)) { SettingRow(Icons.Rounded.Dashboard, "Open the panel now", "Edit tiles from inside the panel") { QuickPanelActivity.open(ctx) } } }
+        item { SettingRow(Icons.Rounded.SwapHoriz, "Side", if (left) "Left edge" else "Right edge (like Google TV)") { left = !left; prefs.qsLeft = left } }
+        item { SettingRow(Icons.Rounded.ViewColumn, "Size", if (wide) "Wide: 4 tiles per row" else "Compact: 3 tiles per row") { wide = !wide; prefs.qsWide = wide } }
+        item { SettingRow(Icons.Rounded.VolumeUp, "Volume slider", if (vol) "On" else "Off", trailing = { Switch(vol, null) }) { vol = !vol; prefs.qsVolume = vol } }
+        item { SettingRow(Icons.Rounded.Notifications, "Notifications", if (notif) "Shown in the panel (stays on the TV, nothing is sent anywhere)" else "Off",
+            trailing = { Switch(notif, null) }) { notif = !notif; prefs.qsNotifications = notif; QuickPanelActivity.ensureNotificationAccess(ctx, notif) } }
+        item { SettingRow(Icons.Rounded.Contrast, "Dim what's behind", if (dim) "On" else "Off", trailing = { Switch(dim, null) }) { dim = !dim; prefs.qsDim = dim } }
+        item { SettingRow(Icons.Rounded.Restore, "Reset tiles", "Back to the default set and order") { prefs.qsTiles = QuickTiles.defaults; msg = "Tiles reset" } }
+        item { Text("To open it from another remote button: Remote buttons → Add a button → Ghost TV quick settings panel. The remote's Settings button opens it by default.", style = Type.small) }
+        if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
     }
 }

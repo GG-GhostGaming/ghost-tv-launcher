@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <application
@@ -44,6 +45,28 @@
             android:theme="@style/Theme.GhostTV.Player"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation"
             android:screenOrientation="landscape" />
+
+        <activity
+            android:name=".QuickPanelActivity"
+            android:exported="false"
+            android:theme="@style/Theme.GhostTV.Panel"
+            android:launchMode="singleTask"
+            android:taskAffinity="online.ghostnode.tvlauncher.panel"
+            android:excludeFromRecents="true"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation"
+            android:screenOrientation="landscape" />
+
+        <service
+            android:name=".GhostNotifications"
+            android:exported="true"
+            android:label="Ghost TV quick panel"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <receiver android:name=".SleepReceiver" android:exported="false" />
 
         <service
             android:name=".VideoDream"

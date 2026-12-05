@@ -63,4 +63,28 @@ class Prefs(ctx: Context) {
     var saverClock: Boolean
         get() = p.getBoolean("saver_clock", true)
         set(v) = p.edit().putBoolean("saver_clock", v).apply()
+
+    // Quick settings panel
+    var qsTiles: List<String>
+        get() = p.getString("qs_tiles", null)?.split(',')?.filter { it.isNotBlank() } ?: QuickTiles.defaults
+        set(v) = p.edit().putString("qs_tiles", v.joinToString(",")).apply()
+    var qsLeft: Boolean
+        get() = p.getBoolean("qs_left", false)
+        set(v) = p.edit().putBoolean("qs_left", v).apply()
+    var qsWide: Boolean
+        get() = p.getBoolean("qs_wide", false)
+        set(v) = p.edit().putBoolean("qs_wide", v).apply()
+    var qsVolume: Boolean
+        get() = p.getBoolean("qs_volume", true)
+        set(v) = p.edit().putBoolean("qs_volume", v).apply()
+    var qsNotifications: Boolean
+        get() = p.getBoolean("qs_notif", true)
+        set(v) = p.edit().putBoolean("qs_notif", v).apply()
+    var qsDim: Boolean
+        get() = p.getBoolean("qs_dim", true)
+        set(v) = p.edit().putBoolean("qs_dim", v).apply()
+    /** Sleep timer: elapsedRealtime when the TV goes to standby, 0 = off. */
+    var sleepAt: Long
+        get() = p.getLong("sleep_at", 0L)
+        set(v) = p.edit().putLong("sleep_at", v).apply()
 }

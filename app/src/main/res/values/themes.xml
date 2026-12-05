@@ -9,5 +9,14 @@
     <style name="Theme.GhostTV.Player" parent="Theme.GhostTV">
         <item name="android:windowBackground">@android:color/black</item>
     </style>
+    <style name="Theme.GhostTV.Panel" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
     <color name="ghost_bg">#0E0F13</color>
 </resources>

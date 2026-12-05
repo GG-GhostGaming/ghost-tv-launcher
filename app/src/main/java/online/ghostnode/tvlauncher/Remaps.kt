@@ -8,7 +8,7 @@ import android.view.KeyEvent
  * Remote button → action mappings. Action strings:
  *   app:<package>     launch an app
  *   ghost:<tab>       open Ghost TV on Home / Apps / SmartHome / Settings
- *   sys:inputs | sys:quickpanel | sys:gemini | sys:googletv
+ *   sys:inputs | sys:quickpanel | sys:googlepanel | sys:gemini | sys:googletv
  *   block             swallow the button (do nothing)
  */
 class Remaps(ctx: Context) {
@@ -25,7 +25,8 @@ class Remaps(ctx: Context) {
             "ghost:SmartHome" to "Ghost TV: Smart Home",
             "ghost:Settings" to "Ghost TV: Settings",
             "sys:inputs" to "Inputs",
-            "sys:quickpanel" to "Google quick settings panel",
+            "sys:quickpanel" to "Ghost TV quick settings panel",
+            "sys:googlepanel" to "Google TV quick settings panel (needs Google TV on)",
             "sys:gemini" to "Gemini / Assistant",
             "sys:googletv" to "Google TV home",
             "block" to "Do nothing (block button)",
@@ -53,6 +54,7 @@ class Remaps(ctx: Context) {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                 action == "sys:inputs" -> SystemActions.openInputs(ctx)
                 action == "sys:quickpanel" -> SystemActions.openQuickPanel(ctx)
+                action == "sys:googlepanel" -> SystemActions.openGooglePanel(ctx)
                 action == "sys:gemini" -> SystemActions.openGemini(ctx)
                 action == "sys:googletv" -> SystemActions.openGoogleTv(ctx)
             }
