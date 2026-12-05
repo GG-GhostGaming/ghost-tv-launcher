@@ -131,3 +131,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Card titles use the title's logo when the server has one.
 - Player cog settings (aspect ratio, quality, speed, repeat, playback info) are saved and used for every video, across updates.
 - Build 28: rows that finish loading above "Your apps" no longer leave Continue watching scrolled off the top; no logo/title over thumb art that already has the title printed on it.
+- Build 29: previews play only while a card in the rows has focus (from the top bar the rows hid with nothing left on screen).

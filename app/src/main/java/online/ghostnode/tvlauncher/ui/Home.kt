@@ -376,8 +376,15 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
         onBackdrop(jf.backdropUrl(h))
         // Ratings, genres, picture and sound for the hero's ratings line.
         details = withContext(Dispatchers.IO) { runCatching { jf.details(h) }.getOrNull() }
-        if (!prefs.previews) return@LaunchedEffect
-        delay(2750)
+    }
+    // Preview only while a card in the rows has focus (not from the top bar, where
+    // the rows would hide with nothing left on screen to come back to).
+    var rowsFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(hero, rowsFocused) {
+        onPreview(null)
+        val h = hero ?: return@LaunchedEffect
+        if (!rowsFocused || !prefs.previews) return@LaunchedEffect
+        delay(3000)
         onPreview(withContext(Dispatchers.IO) { runCatching { jf.previewSource(h) }.getOrNull() })
     }
     // Leaving for another tab: come back with focus on the tab bar, so start from the top row.
@@ -407,6 +414,7 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
         HeroText(prefs, jf, hero, details, textAlpha, Modifier.padding(start = G.keyline, top = if (collapsed) 64.dp else G.heroTop - G.barTop - G.barH).height(heroH))
         LazyColumn(Modifier.fillMaxSize()
             .onGloballyPositioned { listTop = it.positionInParent().y.toInt() }
+            .onFocusChanged { rowsFocused = it.hasFocus }
             .graphicsLayer { translationY = shift }, state = list, contentPadding = PaddingValues(top = 8.dp, bottom = 600.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             if (!jf.signedIn) item {
                 val a by androidx.compose.animation.core.animateFloatAsState(if (previewPlaying) 0f else 1f, tween(350), label = "rowA")
