@@ -350,9 +350,10 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
         cache.rows = loaded
         val first = loaded.firstNotNullOfOrNull { (it as? HomeRow.Media)?.items?.firstOrNull() }
         if (hero == null && first != null) { hero = first; onBackdrop(jf.backdropUrl(first)) }
-        // Rows arrive above "Your apps"; the list would stay anchored to the apps row.
-        if (firstLoad) list.scrollToItem(0)
-        if (android.os.SystemClock.elapsedRealtime() < wantFirstUntil) { focusedRow = 0; focusFirst() }
+        // Rows arrive above "Your apps"; the list would stay anchored to the apps row
+        // and Continue watching would end up scrolled off the top.
+        if (firstLoad || focusedRow == 0) list.scrollToItem(0)
+        if (firstLoad || android.os.SystemClock.elapsedRealtime() < wantFirstUntil) { focusedRow = 0; focusFirst() }
     }
 
     // Google TV scrolling: the focused row moves up to the top; past the first row
@@ -547,8 +548,9 @@ private fun MediaCard(item: Jellyfin.Item, jf: Jellyfin, modifier: Modifier, onF
                 Box(Modifier.fillMaxHeight().fillMaxWidth(item.progress).background(Color(0xFFE53935)))
             }
         }
-        // Card title: the title's logo when the server has one, else text.
-        if (LocalUi.current.cardTitles) Box(Modifier.align(Alignment.TopStart).fillMaxWidth()
+        // Card title: the title's logo when the server has one, else text. Not on
+        // thumb art, which already has the title printed on it.
+        if (LocalUi.current.cardTitles && !jf.cardShowsTitle(item)) Box(Modifier.align(Alignment.TopStart).fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color(0xAA000000), Color.Transparent))).padding(10.dp)) {
             TitleLogo(jf.logoUrl(item, 300), item.title, Type.small.copy(color = TextHi), height = 44.dp, maxWidth = 190.dp, maxLines = 1)
         }

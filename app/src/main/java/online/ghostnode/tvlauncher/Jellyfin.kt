@@ -275,6 +275,10 @@ class Jellyfin(private val prefs: Prefs) {
         else -> backdropUrl(i, w) ?: i.primaryTag?.let { "$server/Items/${i.id}/Images/Primary?maxWidth=$w&tag=$it&quality=85" }
     }
 
+    /** Does [cardUrl] pick thumb art (which has the title printed on it already)? */
+    fun cardShowsTitle(i: Item): Boolean = !(i.type == "Episode" && i.primaryTag != null) &&
+        (i.thumbTag != null || (i.parentThumbId != null && i.parentThumbTag != null))
+
     /** The title's logo (transparent PNG), the show's for an episode; null when the server has none. */
     fun logoUrl(i: Item, w: Int = 700): String? = when {
         i.logoTag != null -> "$server/Items/${i.id}/Images/Logo?maxWidth=$w&tag=${i.logoTag}&quality=90"
