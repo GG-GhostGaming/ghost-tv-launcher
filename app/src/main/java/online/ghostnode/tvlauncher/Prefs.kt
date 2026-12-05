@@ -109,6 +109,22 @@ class Prefs(ctx: Context) {
     var keepGoogleTv: Boolean
         get() = p.getBoolean("keep_google_tv", false)
         set(v) = p.edit().putBoolean("keep_google_tv", v).apply()
+    /** Screensaver starts after this many minutes without input; 0 = never (Ghost TV sets the TV's own setting). */
+    var saverAfterMin: Int
+        get() = p.getInt("saver_after_min", 0)
+        set(v) = p.edit().putInt("saver_after_min", v).apply()
+    /** TV goes to sleep after this many minutes without input; 0 = never. */
+    var sleepAfterMin: Int
+        get() = p.getInt("sleep_after_min", 0)
+        set(v) = p.edit().putInt("sleep_after_min", v).apply()
+    /** Ghost TV manages the screensaver and sleep times (off = the TV's own settings, as they were). */
+    var powerManaged: Boolean
+        get() = p.getBoolean("power_managed", true)
+        set(v) = p.edit().putBoolean("power_managed", v).apply()
+    /** The TV's own values from before Ghost TV changed them ("screen_off|sleep|saver_enabled"), for undo. */
+    var powerOriginal: String
+        get() = p.getString("power_original", "")!!
+        set(v) = p.edit().putString("power_original", v).apply()
     /** Player shows in Google Home's now playing (a silent Cast session on this TV mirrors it). */
     var googleHomeNowPlaying: Boolean
         get() = p.getBoolean("gh_now_playing", true)

@@ -49,7 +49,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Main -> "Pick a section on the right. Back returns to Home."
                     Page.Jellyfin -> "Connect to your Jellyfin server. Quick Connect lets you approve from your phone, no typing."
                     Page.HomeAssistant -> "Create a long-lived access token in Home Assistant → your profile → Security. Then pick the dashboards and devices Ghost TV may show; everything else stays hidden."
-                    Page.Screensaver -> "Put videos in /sdcard/Movies/GhostSaver or a GhostSaver folder on a USB drive, or use random Jellyfin videos."
+                    Page.Screensaver -> "Screensaver and sleep times are set here (Never = stays on). Put videos in /sdcard/Movies/GhostSaver or a GhostSaver folder on a USB drive, or use random Jellyfin videos."
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
                     Page.Appearance -> "Size, colours, focus zoom, profile picture, player colour and clock. Changes show right away."
                     Page.Diagnostics -> "Ghost TV keeps a log of what the TV is doing in /sdcard/GhostTV/logs, up to about 470 MB, oldest deleted first. It survives restarts, so freezes and surprise reboots can be traced. Nothing leaves the TV."
@@ -133,7 +133,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.Dashboard, "Quick settings panel", "Tiles, side, size, volume, notifications") { go(Page.QuickPanel) } }
         item { SettingRow(Icons.Rounded.SettingsRemote, "Remote buttons", "Remap buttons to apps or actions") { go(Page.Buttons) } }
         item { SettingRow(Icons.Rounded.Lightbulb, "Smart home", if (prefs.haUrl.isNotBlank()) "Home Assistant · ${prefs.haShown.size} devices, ${prefs.haDashboards.size} dashboards shown" else "Home Assistant not connected") { go(Page.HomeAssistant) } }
-        item { SettingRow(Icons.Rounded.Movie, "Screensaver", "Your own videos") { go(Page.Screensaver) } }
+        item { SettingRow(Icons.Rounded.Movie, "Screensaver & sleep", "When they start, and your own videos") { go(Page.Screensaver) } }
         item { SettingRow(Icons.Rounded.Palette, "Appearance", "Size, colours, focus zoom, profile picture, player") { go(Page.Appearance) } }
         item { SettingRow(Icons.Rounded.Shield, "Privacy", "Turn TV tracking services on or off") { go(Page.Privacy) } }
         item { SettingRow(Icons.Rounded.VisibilityOff, "Hidden apps", "${prefs.hidden.size} hidden") { go(Page.HiddenApps) } }
@@ -340,7 +340,26 @@ private fun SaverPage(prefs: Prefs) {
     var folder by remember { mutableStateOf(prefs.saverFolder) }
     var useJf by remember { mutableStateOf(prefs.saverUseJellyfin) }
     var clock by remember { mutableStateOf(prefs.saverClock) }
+    var managed by remember { mutableStateOf(prefs.powerManaged) }
+    var saverMin by remember { mutableStateOf(prefs.saverAfterMin) }
+    var sleepMin by remember { mutableStateOf(prefs.sleepAfterMin) }
+    fun apply() { scope.launch(Dispatchers.IO) { SystemActions.applyPower(prefs) } }
+    fun label(m: Int, none: String) = when { m == 0 -> none; m < 60 -> "$m min"; else -> "${m / 60} h" }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Ghost TV's own timers (the TV's started the screensaver at 10 min and slept at ~19).
+        item { SettingRow(Icons.Rounded.Timer, "Start screensaver after", if (managed) label(saverMin, "Never") else "The TV's own setting") {
+            val opts = listOf(0, 5, 10, 15, 30, 60)
+            saverMin = opts[(opts.indexOf(saverMin) + 1) % opts.size]; prefs.saverAfterMin = saverMin
+            managed = true; prefs.powerManaged = true; apply()
+        } }
+        item { SettingRow(Icons.Rounded.Bedtime, "Put the TV to sleep after", if (managed) label(sleepMin, "Never") + (if (sleepMin > 0) " without input" else "") else "The TV's own setting") {
+            val opts = listOf(0, 30, 60, 120, 240)
+            sleepMin = opts[(opts.indexOf(sleepMin) + 1) % opts.size]; prefs.sleepAfterMin = sleepMin
+            managed = true; prefs.powerManaged = true; apply()
+        } }
+        if (managed) item { SettingRow(Icons.Rounded.Undo, "Use the TV's own screensaver and sleep settings", "As they were before Ghost TV") {
+            managed = false; scope.launch(Dispatchers.IO) { SystemActions.restorePower(prefs) }
+        } }
         item { SettingRow(Icons.Rounded.CheckCircle, "Use Ghost TV video screensaver", "Replaces Google's Ambient mode") {
             SystemActions.setOurScreensaver { scope.launch { msg = if (it) "Ghost TV screensaver is on" else "Failed (is Shizuku running?)" } }
         } }

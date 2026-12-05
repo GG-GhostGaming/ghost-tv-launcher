@@ -21,18 +21,20 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * A small "Claude is using the TV" badge in the top-right corner, shown while Claude is
- * testing on the TV over adb, so you know the remote isn't the only one pressing buttons.
+ * A small "Claude is using the TV" badge in the top-right corner, up just while Claude
+ * presses buttons on the TV over adb, so you know not to use the remote for a moment.
+ * It chimes when it appears.
  *
- *   adb shell am broadcast -a online.ghostnode.tvlauncher.AGENT --ez on true   (show)
- *   adb shell am broadcast -a online.ghostnode.tvlauncher.AGENT --ez on false  (hide)
+ *   adb shell am broadcast -a online.ghostnode.tvlauncher.AGENT --ez on true [--ei secs N]
+ *       show (or keep showing) for N more seconds (default 8); send it again before each step
+ *   adb shell am broadcast -a online.ghostnode.tvlauncher.AGENT --ez on false   hide now
  *
- * Only the adb shell can send it (DUMP permission), not other apps. Goes away by itself
- * after 10 minutes without a new "on", so it can never get stuck on screen.
+ * Only the adb shell can send it (DUMP permission), not other apps. With no new "on" it
+ * goes away by itself after those few seconds, so it's never left up while nothing happens.
  */
 object AgentBadge {
     const val ACTION = "online.ghostnode.tvlauncher.AGENT"
-    private const val TIMEOUT_MS = 10 * 60_000L
+    private const val DEFAULT_SECS = 8
     private val main = Handler(Looper.getMainLooper())
     private var view: View? = null
     private var pulse: ObjectAnimator? = null
@@ -40,7 +42,7 @@ object AgentBadge {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (i.getBooleanExtra("on", true)) show() else hide()
+            if (i.getBooleanExtra("on", true)) show(i.getIntExtra("secs", DEFAULT_SECS).coerceIn(2, 120)) else hide()
         }
     }
 
@@ -56,9 +58,10 @@ object AgentBadge {
 
     private fun dp(c: Context, v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.resources.displayMetrics).toInt()
 
-    fun show() { main.post {
-        main.removeCallbacks(autoHide); main.postDelayed(autoHide, TIMEOUT_MS)
+    fun show(secs: Int = DEFAULT_SECS) { main.post {
+        main.removeCallbacks(autoHide); main.postDelayed(autoHide, secs * 1000L)
         if (view != null) return@post
+        chime()
         val svc = HeadsUp.service ?: return@post
         try {
             val wm = svc.getSystemService(WindowManager::class.java)
@@ -93,6 +96,35 @@ object AgentBadge {
             Log.i("GhostAgent", "badge on")
         } catch (t: Throwable) { Log.w("GhostAgent", "badge failed", t) }
     } }
+
+    /** A soft two-note chime (synthesised, so it doesn't depend on the TV's sound files). */
+    private fun chime() = kotlin.concurrent.thread {
+        runCatching {
+            val rate = 44100
+            val notes = listOf(1046.5 to 0.16, 1568.0 to 0.34)   // C6 then G6
+            val total = notes.sumOf { (it.second * rate).toInt() }
+            val pcm = ShortArray(total); var o = 0
+            notes.forEach { (f, d) ->
+                val n = (d * rate).toInt()
+                for (k in 0 until n) {
+                    val t = k.toDouble() / rate
+                    val env = Math.min(1.0, k / (0.005 * rate)) * Math.exp(-t * 7)
+                    pcm[o + k] = (Math.sin(2 * Math.PI * f * t) * env * 0.22 * Short.MAX_VALUE).toInt().toShort()
+                }
+                o += n
+            }
+            val track = android.media.AudioTrack.Builder()
+                .setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(rate)
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+                .setTransferMode(android.media.AudioTrack.MODE_STATIC).setBufferSizeInBytes(total * 2).build()
+            track.write(pcm, 0, total); track.play()
+            Thread.sleep(700); track.release()
+        }.onFailure { Log.w("GhostAgent", "chime", it) }
+    }
 
     fun hide() { main.post {
         main.removeCallbacks(autoHide)

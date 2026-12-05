@@ -20,6 +20,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -90,7 +91,16 @@ fun Modifier.focusGlow(shape: Shape, scale: Float = 1.08f, onFocus: (Boolean) ->
     this
         .onFocusChanged { focused = it.isFocused || it.hasFocus; onFocus(focused) }
         .graphicsLayer { scaleX = s; scaleY = s; this.shape = shape; clip = true }
-        .border(if (focused) BorderStroke(3.dp, Color.White) else BorderStroke(0.dp, Color.Transparent), shape)
+        .then(if (focused) Modifier.focusRing(shape) else Modifier)
+}
+
+/** Google TV's focus ring: white, slowly breathing from faint to full and back. */
+private fun Modifier.focusRing(shape: Shape): Modifier = composed {
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "ring")
+    val a by t.animateFloat(1f, 0.2f, androidx.compose.animation.core.infiniteRepeatable(
+        androidx.compose.animation.core.tween(1300, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        androidx.compose.animation.core.RepeatMode.Reverse), label = "ringA")
+    this.border(BorderStroke(3.dp, Color.White.copy(alpha = a)), shape)
 }
 
 

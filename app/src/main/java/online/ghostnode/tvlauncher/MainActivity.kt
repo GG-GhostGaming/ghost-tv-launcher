@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
         ShizukuKeeper.watch(this)
         // A Google Home now-playing session left over from before an update/crash.
         CastDecoy.sweep()
+        // Screensaver / sleep times are Ghost TV's (Settings › Screensaver).
+        kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) }
         // Start on the first item of the first row.
         tabRequest = "Home!" to System.nanoTime()
         if (savedInstanceState == null) handleIntent(intent)

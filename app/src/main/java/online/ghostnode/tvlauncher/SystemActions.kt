@@ -210,5 +210,35 @@ object SystemActions {
         "settings put secure screensaver_components com.google.android.apps.tv.dreamx/.service.Backdrop"
     ) { done(it?.code == 0) }
 
+    /**
+     * Screensaver and sleep, set from Ghost TV (the TV's own timers otherwise start the
+     * screensaver at 10 min and sleep at ~19). The TV's values are kept for "Use the TV's settings".
+     * sleep_timeout is the total time without input before sleep (-1 = never).
+     */
+    fun applyPower(prefs: Prefs) {
+        if (!prefs.powerManaged || !ShizukuShell.hasPermission()) return
+        if (prefs.powerOriginal.isBlank()) {
+            val r = ShizukuShell.exec("settings get system screen_off_timeout; settings get secure sleep_timeout; settings get secure screensaver_enabled").out
+            prefs.powerOriginal = r.trim().lines().joinToString("|") { it.trim() }
+            Log.i("GhostPower", "TV's own values: ${prefs.powerOriginal}")
+        }
+        val saver = prefs.saverAfterMin * 60_000L
+        var sleep = prefs.sleepAfterMin * 60_000L
+        if (sleep in 1..saver) sleep = saver + 60_000L
+        val screenOff = when { saver > 0 -> saver; sleep > 0 -> sleep; else -> Int.MAX_VALUE.toLong() }
+        ShizukuShell.exec("settings put secure screensaver_enabled ${if (saver > 0) 1 else 0}; " +
+            "settings put system screen_off_timeout $screenOff; settings put secure sleep_timeout ${if (sleep > 0) sleep else -1}")
+        Log.i("GhostPower", "screensaver ${prefs.saverAfterMin} min, sleep ${prefs.sleepAfterMin} min")
+    }
+
+    /** Back to the TV's own screensaver and sleep times. */
+    fun restorePower(prefs: Prefs) {
+        val o = prefs.powerOriginal.split("|")
+        prefs.powerManaged = false
+        if (o.size < 3 || !ShizukuShell.hasPermission()) return
+        ShizukuShell.exec("settings put system screen_off_timeout ${o[0]}; settings put secure sleep_timeout ${o[1]}; settings put secure screensaver_enabled ${o[2]}")
+        prefs.powerOriginal = ""
+    }
+
     fun startScreensaverNow() = shell("am start -n com.android.systemui/.Somnambulator || cmd dreams start-dreaming 2>/dev/null")
 }

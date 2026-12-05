@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -59,39 +60,124 @@ object JellyfinPopup {
 @Composable
 fun JellyfinPopupHost() {
     val r = JellyfinPopup.route ?: return
-    key(r) { PopupDialog(r) { JellyfinPopup.route = null } }
+    val ctx = LocalContext.current
+    val accent = LocalAccent.current
+    // A plain Android dialog window holding the WebView: the remote's keys go straight to the
+    // page (Jellyfin does its own D-pad navigation), with nothing of Compose in between.
+    DisposableEffect(r) {
+        val d = JellyfinPopupWindow(ctx, r, accent.toArgb()) { JellyfinPopup.route = null }
+        d.show()
+        onDispose { d.close() }
+    }
 }
 
-private const val POPUP_W = 1520f
+/** Pop-up size on the 1920×1080 screen: the page is laid out full screen and drawn at 79%. */
+private const val SCALE = 0.79f
 
 @SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun PopupDialog(route: String, onDone: () -> Unit) {
-    val ctx = LocalContext.current
-    val prefs = remember { Prefs(ctx) }
-    val server = remember { prefs.jfServer.trimEnd('/') }
-    var web by remember { mutableStateOf<WebView?>(null) }
-    var loaded by remember { mutableStateOf(false) }
-    val grid = androidx.compose.ui.platform.LocalDensity.current
+private class JellyfinPopupWindow(ctx: android.content.Context, private val route: String, private val accent: Int, private val onClosed: () -> Unit) :
+    android.app.Dialog(ctx, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen) {
 
-    // The server's id goes into the page's stored login.
-    var serverId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        serverId = withContext(Dispatchers.IO) { runCatching {
+    private val prefs = Prefs(ctx)
+    private val server = prefs.jfServer.trimEnd('/')
+    private var web: WebView? = null
+    private var closed = false
+
+    init {
+        window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.6f)
+            setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            setWindowAnimations(android.R.style.Animation_Dialog)
+        }
+        setOnDismissListener { if (!closed) { closed = true; destroyWeb(); onClosed() } }
+        buildViews(ctx)
+    }
+
+    private fun px(v: Float) = v * context.resources.displayMetrics.density
+
+    private fun buildViews(ctx: android.content.Context) {
+        val root = android.widget.FrameLayout(ctx)
+        val dm = ctx.resources.displayMetrics
+        val w = dm.widthPixels; val h = dm.heightPixels
+        val pw = (w * SCALE).toInt(); val ph = (h * SCALE).toInt()
+        val radius = px(16f)
+
+        // Frame: a soft accent glow, then a thin bright rim, around the page.
+        val glow = android.view.View(ctx).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = radius + px(10f)
+                colors = intArrayOf(withAlpha(accent, 0x55), withAlpha(accent, 0x22))
+                gradientType = android.graphics.drawable.GradientDrawable.LINEAR_GRADIENT
+                orientation = android.graphics.drawable.GradientDrawable.Orientation.TL_BR
+            }
+        }
+        root.addView(glow, android.widget.FrameLayout.LayoutParams(pw + px(20f).toInt(), ph + px(20f).toInt(), android.view.Gravity.CENTER))
+        val rim = android.view.View(ctx).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = radius + px(3f); setColor(android.graphics.Color.parseColor("#101114"))
+                setStroke(px(1.5f).toInt(), android.graphics.Color.argb(0x99, 0xFF, 0xFF, 0xFF))
+            }
+        }
+        root.addView(rim, android.widget.FrameLayout.LayoutParams(pw + px(6f).toInt(), ph + px(6f).toInt(), android.view.Gravity.CENTER))
+
+        val loading = android.widget.TextView(ctx).apply {
+            text = "Loading from your server…"; setTextColor(android.graphics.Color.argb(0xB3, 0xFF, 0xFF, 0xFF)); textSize = 16f
+        }
+        root.addView(loading, android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
+
+        // The page: laid out full screen (Jellyfin's TV layout is made for that; the WebView
+        // also sees itself fully on screen) and only drawn smaller, with rounded corners.
+        val v = WebView(ctx).apply {
+            setBackgroundColor(android.graphics.Color.parseColor("#101114"))
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            // "Xbox" in the user agent: Jellyfin's own controller/TV handling, and your server's
+            // Xbox script (is-xbox class and its fixes) for this pop-up.
+            settings.userAgentString = settings.userAgentString + " Xbox; Xbox One"
+            scaleX = SCALE; scaleY = SCALE
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: android.view.View, o: android.graphics.Outline) {
+                    o.setRoundRect(0, 0, view.width, view.height, radius / SCALE)
+                }
+            }
+            clipToOutline = true
+            alpha = 0f
+            addJavascriptInterface(object {
+                @JavascriptInterface fun play(id: String, ticks: String) = post {
+                    Log.i("GhostWeb", "page wants to play $id; handing to the player")
+                    PlayerActivity.start(context, id, ticks.toLongOrNull() ?: 0L)
+                    postDelayed({ if (url?.contains("#/video") == true) goBack() }, 400)
+                }
+            }, "GhostTV")
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView, p: Int) {
+                    if (p >= 100 && view.url?.contains("ghost-boot") == false && view.alpha == 0f) {
+                        view.animate().alpha(1f).setDuration(200).start(); loading.visibility = android.view.View.GONE
+                    }
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest) = !r.url.toString().startsWith(server)
+                override fun onPageFinished(view: WebView, url: String?) { view.evaluateJavascript(HANDOFF_JS, null) }
+            }
+            isFocusable = true; isFocusableInTouchMode = true
+        }
+        root.addView(v, android.widget.FrameLayout.LayoutParams(w, h, android.view.Gravity.CENTER))
+        web = v
+        setContentView(root)
+        boot(v)
+    }
+
+    private fun withAlpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
+
+    private fun boot(v: WebView) = kotlin.concurrent.thread {
+        val sid = runCatching {
             val c = URL("$server/System/Info/Public").openConnection() as HttpURLConnection
             c.connectTimeout = 5000; c.readTimeout = 8000
             try { JSONObject(c.inputStream.bufferedReader().readText()).optString("Id") } finally { c.disconnect() }
-        }.getOrNull().orEmpty() }
-    }
-    var booted by remember { mutableStateOf(false) }
-    LaunchedEffect(web, serverId) {
-        val w = web ?: return@LaunchedEffect; val sid = serverId ?: return@LaunchedEffect
-        if (booted) return@LaunchedEffect
-        booted = true
-        // Load only once the pop-up has its final size: a page started in a not-yet-sized
-        // window places focus for that tiny window and stays scrolled.
-        repeat(60) { if (w.width >= 1000 && w.height >= 500 && w.isAttachedToWindow) return@repeat; kotlinx.coroutines.delay(50) }
-        Log.i("GhostWeb", "pop-up web view ${w.width}x${w.height}")
+        }.getOrNull().orEmpty()
         val creds = JSONObject().put("Servers", JSONArray().put(JSONObject()
             .put("Id", sid).put("ManualAddress", server).put("LastConnectionMode", 2)
             .put("AccessToken", prefs.jfToken).put("UserId", prefs.jfUserId)
@@ -104,66 +190,21 @@ private fun PopupDialog(route: String, onDone: () -> Unit) {
             "localStorage.setItem('_deviceId2'," + JSONObject.quote(prefs.deviceId) + ");" +
             "localStorage.setItem('layout','tv');" +
             "location.replace(" + JSONObject.quote(target) + ");</script></body></html>"
-        w.loadDataWithBaseURL("$server/web/ghost-boot", boot, "text/html", "utf-8", null)
+        v.post { if (!closed) { v.loadDataWithBaseURL("$server/web/ghost-boot", boot, "text/html", "utf-8", null); v.requestFocus() } }
     }
-    DisposableEffect(Unit) { onDispose { web?.let { it.stopLoading(); it.destroy() }; web = null } }
 
-    fun back() { val w = web; if (w != null && w.canGoBack()) w.goBack() else onDone() }
-
-    androidx.compose.ui.window.Dialog(onDismissRequest = { back() },
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-      CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides grid) {
-        Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
-            // Jellyfin's TV layout is made for a full screen: the page is laid out full screen
-            // (and stays fully on screen as far as the WebView knows; a clipped WebView scrolls
-            // focus into the uncovered part only) and is only drawn smaller, 79%, with rounded corners.
-            val scale = POPUP_W / 1920f
-            Box(Modifier.fillMaxSize()) {
-                AndroidView(modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = scale; scaleY = scale; clip = true; shape = RoundedCornerShape((28 / scale).dp)
-                }, factory = { c ->
-                    WebView(c).apply {
-                        setBackgroundColor(android.graphics.Color.parseColor("#101114"))
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        isFocusable = true; isFocusableInTouchMode = true
-                        addJavascriptInterface(object {
-                            @JavascriptInterface fun play(id: String, ticks: String) = post {
-                                Log.i("GhostWeb", "page wants to play $id; handing to the player")
-                                PlayerActivity.start(c, id, ticks.toLongOrNull() ?: 0L)
-                                // Off the page's video screen, so the pop-up is back on the details.
-                                postDelayed({ if (url?.contains("#/video") == true) goBack() }, 400)
-                            }
-                        }, "GhostTV")
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView, p: Int) { if (p >= 100 && view.url?.contains("ghost-boot") == false) loaded = true }
-                        }
-                        webViewClient = object : WebViewClient() {
-                            // Only your server inside the pop-up.
-                            override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest) = !r.url.toString().startsWith(server)
-                            override fun onPageFinished(view: WebView, url: String?) {
-                                view.evaluateJavascript(HANDOFF_JS, null)
-                                // Opening, the page ends up scrolled to the focused Play button (header, poster
-                                // and title out of view): back to the top once it has drawn.
-                                if (url?.contains("ghost-boot") == false) listOf(600L, 1500L).forEach { d ->
-                                    view.postDelayed({ view.evaluateJavascript(TO_TOP_JS, null) }, d)
-                                }
-                            }
-                        }
-                        // Back inside the page first; the pop-up closes once there's nowhere left to go.
-                        setOnKeyListener { _, code, e ->
-                            if (code == KeyEvent.KEYCODE_BACK) { if (e.action == KeyEvent.ACTION_UP) back(); true } else false
-                        }
-                        web = this
-                        post { requestFocus() }
-                    }
-                })
-                if (!loaded) Box(Modifier.align(Alignment.Center).size(POPUP_W.dp, (1080 * scale).dp).clip(RoundedCornerShape(28.dp))
-                    .background(Color(0xFF101114)), contentAlignment = Alignment.Center) { Text("Loading from your server…", style = Type.body) }
-            }
+    // Back steps back inside the page first; the pop-up closes once there's nowhere left to go.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP) { val w = web; if (w != null && w.canGoBack()) w.goBack() else close() }
+            return true
         }
-      }
+        return super.dispatchKeyEvent(event)
     }
+
+    fun close() { if (closed) return; closed = true; destroyWeb(); runCatching { dismiss() }; onClosed() }
+
+    private fun destroyWeb() { web?.let { it.stopLoading(); (it.parent as? android.view.ViewGroup)?.removeView(it); it.destroy() }; web = null }
 }
 
 /**
@@ -171,13 +212,6 @@ private fun PopupDialog(route: String, onDone: () -> Unit) {
  * page tells the server it started playing (POST /Sessions/Playing, with item and position),
  * that goes to the native player and the page's video is stopped.
  */
-private const val TO_TOP_JS = """
-(function(){
-  window.scrollTo(0, 0);
-  document.querySelectorAll('*').forEach(function(e){ if (e.scrollTop > 0) e.scrollTop = 0; });
-})();
-"""
-
 private const val HANDOFF_JS = """
 (function(){
   if (window.__ghostHandoff) return; window.__ghostHandoff = 1;
