@@ -199,6 +199,7 @@ class PlayerActivity : ComponentActivity() {
                     android.app.PendingIntent.FLAG_IMMUTABLE))
                 .build()
         }.onFailure { Log.w(TAG, "media session", it) }.getOrNull()
+        mediaSession?.let { CastConnect.attach(this, it) }
 
         accent = Color(prefs.playerAccent)
         setContent { GhostTheme(accent, prefs.uiScale / 100f) { PlayerScreen() } }
@@ -244,6 +245,7 @@ class PlayerActivity : ComponentActivity() {
         val pos = player.currentPosition * 10_000
         thread { jf.reportStopped(itemId, pos, session) }
         Log.i(TAG, "release at ${player.currentPosition}ms")
+        CastConnect.detach()
         mediaSession?.release(); mediaSession = null
         player.release()
         Log.i(TAG, "released")

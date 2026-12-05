@@ -140,3 +140,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Google Home's TV "now playing" card for Google TV comes from Google TV's own Home app (launcherx), which is disabled; see the notes in the conversation/README before enabling it.
 - The adb test hook `play_id` no longer replays when Home is recreated.
 - Build 32: Settings › "Google Home integration". On: Google TV's app stays enabled behind Ghost TV, so its core services answer the Google Home app's now playing / remote again; Ghost TV stays Home (key service takes the Home button and bounces Google TV's home screen, also after boot). Off: Google TV disabled as before. Self-repair of the key service also runs in this mode.
+- Build 33: Cast Connect receiver (play-services-cast-tv) on the player's media session, the way TV apps appear in the Google Home app (now playing + controls). Active only while the player is open.
