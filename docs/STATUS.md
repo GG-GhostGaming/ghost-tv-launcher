@@ -57,3 +57,18 @@ connection** (Smack library) to TCL servers. It can draw over other apps
 permissions. It also shows full-screen images (`ImagePlayerActivity`). It's
 the channel TCL uses for promos/announcements. Nothing needs it; it can be
 disabled per-user like the others.
+
+
+## Quick settings panel (build 11)
+
+| Part | How | Status |
+|---|---|---|
+| Panel | `QuickPanelActivity`, translucent side sheet over any app; gear on Home, remote Settings key (KEYCODE_SETTINGS) or a remap | built, needs on-TV check |
+| Picture / Sound / Energy / CEC / Accessories | TCL pages in com.android.tv.settings by public actions (`android.settings.DISPLAY_SETTINGS`, `com.android.tv.action.VIEW_SOUND_SETTINGS`, `...ENERGY_SAVING`, `...CEC`, `...ACCESSORIES_CONNECTED_DEVICES`) | built |
+| Network status | ConnectivityManager + `cmd wifi status` via Shizuku for the SSID | built |
+| Volume | AudioManager STREAM_MUSIC, left/right on the slider, OK mutes | built |
+| Sleep timer | exact alarm (USE_EXACT_ALARM) -> SleepReceiver -> `input keyevent KEYCODE_SLEEP` via Shizuku | built |
+| Notifications | `GhostNotifications` listener, granted with `cmd notification allow_listener` via Shizuku; local only | built |
+| Customisation | hold OK / Edit tiles: move, remove, add (fixed tiles, any app, Home Assistant entities); Settings -> Quick settings panel: side, size, volume, notifications, dim, reset | built |
+
+Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switching Bluetooth off would disconnect the remote.
