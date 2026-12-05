@@ -15,6 +15,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -210,7 +212,12 @@ private fun TopBar(prefs: Prefs, jf: Jellyfin, tab: Tab, homeTabFocus: FocusRequ
     val accent = LocalAccent.current
     val notes by GhostNotifications.list.collectAsState()
     val icons = remember(UiState.version) { prefs.topIcons }
-    Row(Modifier.fillMaxWidth().padding(start = G.keyline, end = G.keyline, top = G.barTop).height(G.barH),
+    // Coming up from the rows, focus lands on the tab that's already selected, never on
+    // whichever pill happens to be above the card you were on (that switched tabs).
+    val tabReqs = remember { Tab.entries.associateWith { if (it == Tab.Home) homeTabFocus else FocusRequester() } }
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    Row(Modifier.fillMaxWidth().padding(start = G.keyline, end = G.keyline, top = G.barTop).height(G.barH)
+        .focusProperties { enter = { tabReqs[tab] ?: FocusRequester.Default } }.focusGroup(),
         verticalAlignment = Alignment.CenterVertically) {
         // Avatar (80) → Ghost TV settings (the profile chooser lives in the disabled Google TV app)
         Avatar(prefs, jf, 80.dp, Modifier.focusGlow(CircleShape, 1.08f).clickable { onOpenSettings() })
@@ -219,7 +226,7 @@ private fun TopBar(prefs: Prefs, jf: Jellyfin, tab: Tab, homeTabFocus: FocusRequ
         Row(Modifier.height(G.barH).clip(RoundedCornerShape(50)).background(Surface2).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Tab.entries.forEach { t ->
                 PillButton(label = t.label, selected = tab == t, icon = if (t == Tab.Gemini) Icons.Rounded.AutoAwesome else null,
-                    modifier = if (t == Tab.Home) Modifier.focusRequester(homeTabFocus) else Modifier,
+                    modifier = Modifier.focusRequester(tabReqs.getValue(t)),
                     onFocus = { if (it) onTab(t) }) { onTab(t) }
             }
         }
@@ -439,8 +446,11 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
                     val rowMod = Modifier.graphicsLayer { alpha = a }.onFocusChanged { if (it.hasFocus) focusedRow = idx }
                     val first = if (idx == 0) firstReq else null
                     when (r) {
-                        is HomeRow.Media -> MediaRow(r.title, r.items, jf, rowMod, first, resetKey, onFocus = { hero = it }) { item ->
-                            PlayerActivity.start(ctx, item.id, item.positionTicks)
+                        is HomeRow.Media -> MediaRow(r.title, r.items, jf, rowMod, first, resetKey, onFocus = { hero = it },
+                            onHold = { item -> JellyfinWebActivity.details(ctx, item.id) }) { item ->
+                            // Series, collections...: nothing to play, so their page on your server.
+                            if (item.type in JellyfinWebActivity.BROWSE_TYPES) JellyfinWebActivity.details(ctx, item.id)
+                            else PlayerActivity.start(ctx, item.id, item.positionTicks)
                         }
                         is HomeRow.Libraries -> LibraryRow(r.libs, jf, rowMod, first, resetKey) { hero = null; onPreview(null) }
                         HomeRow.AppsRow_ -> Box(rowMod) {
@@ -498,8 +508,8 @@ private fun LibraryRow(libs: List<Jellyfin.Library>, jf: Jellyfin, modifier: Mod
                 Box(Modifier.size(G.cardW, G.cardH).then(if (first != null && l == libs.first()) Modifier.focusRequester(first) else Modifier)
                     .focusGlow(shape, 1.1f) { if (it) onFocus() }.background(Surface2)
                     .clickable(interactionSource = null, indication = null) {
-                        // No library browser yet: open the Jellyfin app if it's installed.
-                        ctx.packageManager.getLeanbackLaunchIntentForPackage("org.jellyfin.androidtv")?.let { ctx.startActivity(it) }
+                        // The library's page on your server.
+                        JellyfinWebActivity.library(ctx, l.id, l.type)
                     }) {
                     AsyncImage(model = ImageRequest.Builder(ctx).data(jf.libraryImageUrl(l)).size(400, 225).crossfade(200).build(),
                         contentDescription = l.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -532,7 +542,7 @@ private fun RowTitle(text: String) =
 
 @Composable
 private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, modifier: Modifier, first: FocusRequester?, resetKey: Long,
-                     onFocus: (Jellyfin.Item) -> Unit, onClick: (Jellyfin.Item) -> Unit) {
+                     onFocus: (Jellyfin.Item) -> Unit, onHold: (Jellyfin.Item) -> Unit = {}, onClick: (Jellyfin.Item) -> Unit) {
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(resetKey) { if (resetKey != 0L) rowState.scrollToItem(0) }
     Column(modifier) {
@@ -540,7 +550,7 @@ private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, mo
         // Vertical padding leaves room for the focus zoom so nothing gets clipped.
         LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
             items(items, key = { it.id }) { item ->
-                MediaCard(item, jf, if (first != null && item === items.first()) Modifier.focusRequester(first) else Modifier, onFocus, onClick)
+                MediaCard(item, jf, (if (first != null && item === items.first()) Modifier.focusRequester(first) else Modifier).onHoldOk { onHold(item) }, onFocus, onClick)
             }
         }
     }

@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
         // Testing over adb: am start -n online.ghostnode.tvlauncher/.MainActivity --es play_id <jellyfin item id> [--el play_ticks N]
         // Used once: removed so a recreated activity doesn't start it again.
         intent?.getStringExtra("play_id")?.let { intent.removeExtra("play_id"); PlayerActivity.start(this, it, intent.getLongExtra("play_ticks", 0)) }
+        intent?.getStringExtra("web_id")?.let { intent.removeExtra("web_id"); JellyfinWebActivity.details(this, it) }
         intent?.getStringExtra("settings_page")?.let { settingsPage = it to System.nanoTime() }
         intent?.getStringExtra("tab")?.let { t ->
             if (t == "Settings") showSettings = true else { showSettings = false; tabRequest = t to System.nanoTime() }

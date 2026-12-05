@@ -50,6 +50,15 @@
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation"
             android:screenOrientation="landscape" />
 
+        <!-- Jellyfin's web pages (series, collections...), in their own process: killed on exit. -->
+        <activity
+            android:name=".JellyfinWebActivity"
+            android:exported="false"
+            android:process=":web"
+            android:theme="@style/Theme.GhostTV.Player"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation"
+            android:screenOrientation="landscape" />
+
         <activity
             android:name=".QuickPanelActivity"
             android:exported="false"
