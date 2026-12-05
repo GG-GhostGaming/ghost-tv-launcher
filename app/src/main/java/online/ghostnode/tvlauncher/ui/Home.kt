@@ -92,7 +92,7 @@ private class HomeCache {
 
 /** Root of the launcher UI. */
 @Composable
-fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onOpenSettings: () -> Unit) {
+fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onOpenSettings: () -> Unit, onOpenSettingsPage: (String) -> Unit = { onOpenSettings() }) {
     val ctx = LocalContext.current
     val jf = remember { Jellyfin(prefs) }
     val homeCache = remember { HomeCache() }
@@ -151,7 +151,7 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
                         onCollapsed = { collapsed = it }, onBackdrop = { backdrop = it }, onPreview = { preview = it; if (it == null) playing = false },
                         onAppsChanged = { appsVersion++ }, onOpenSettings = onOpenSettings)
                     Tab.Apps -> AppsTab(prefs, apps, onAppsChanged = { appsVersion++ })
-                    Tab.SmartHome -> SmartHomeTab(prefs, onOpenSettings)
+                    Tab.SmartHome -> SmartHomeTab(prefs, onOpenSettings, onManage = { onOpenSettingsPage("HomeAssistant") })
                 }
             }
         }

@@ -157,3 +157,11 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 41 (trial): episodes' Cast subtitle ends in "· Ghost TV" too (phone notification shows the receiver's registered name, "Default Media Receiver", which only a registered receiver can change).
 - Build 42: Ghost TV stops its own left-over Cast session on start (after an update or crash closed the player); never touches anyone else's cast.
 - Build 43: the left-over session check also runs when the key service reconnects (after an update the Cast screen ended up in front until Home was pressed).
+
+## Build 44: Home Assistant, managed
+- Access list: every Home Assistant entity (new ones too) is hidden until turned on in Settings › Smart home; per device: Smart Home tab + quick panel, tab only, quick panel only, or hidden. The old "starred" list is dropped (all hidden at first).
+- Settings › Smart home: devices grouped by room (HA areas), collapsible, show/hide all per room, filter all/shown/hidden; dashboards list (from HA's WebSocket API) with on/off; "Opens on" (devices or a dashboard); group-by-room switch.
+- Smart Home tab: buttons along the top for Devices, each turned-on dashboard, and Manage (jumps to the settings page). Devices grouped by room, with state summaries (brightness %, temperatures, open/closed, sensors); optimistic toggles; hold OK for a detail panel (brightness, target temperature, cover position, media volume/skip).
+- Dashboards open inside Ghost TV signed in with the token (Home Assistant's external auth, like its own app), no sidebar; only your Home Assistant's pages load there and only they get the token; freed when you leave. Back returns to the buttons.
+- Sensors, binary sensors, weather and people can be shown too (read-only); automations, input buttons, vacuums, sirens, humidifiers are controllable.
+- Quick panel: only devices allowed in the panel can be added or show; a panel tile for a device you hide stays saved for when you allow it again.

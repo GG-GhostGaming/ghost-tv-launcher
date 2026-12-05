@@ -167,7 +167,7 @@ object QuickTiles {
                 val eid = id.removePrefix("ha:")
                 Thread {
                     try {
-                        val e = ha.states().firstOrNull { it.id == eid }
+                        val e = ha.states(withAreas = false)?.firstOrNull { it.id == eid }
                             ?: HomeAssistant.Entity(eid, eid, "", eid.substringBefore('.'))
                         ha.press(e)
                     } catch (t: Throwable) { Log.w(TAG, id, t) }

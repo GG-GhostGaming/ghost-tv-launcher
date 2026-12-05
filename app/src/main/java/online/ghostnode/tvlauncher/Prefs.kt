@@ -49,9 +49,34 @@ class Prefs(ctx: Context) {
     var haToken: String
         get() = p.getString("ha_token", "")!!
         set(v) = p.edit().putString("ha_token", v).apply()
-    var haEntities: List<String>
-        get() = p.getString("ha_entities", "")!!.split(',').filter { it.isNotBlank() }
-        set(v) = p.edit().putString("ha_entities", v.joinToString(",")).apply()
+    /**
+     * Which Home Assistant entities Ghost TV may show, and where: entity id -> HA_TAB / HA_PANEL bits.
+     * Anything not listed (all new ones too) is hidden.
+     */
+    var haShown: Map<String, Int>
+        get() = p.getString("ha_shown", "")!!.split(',').mapNotNull { e ->
+            val k = e.substringBeforeLast('='); val v = e.substringAfterLast('=').toIntOrNull()
+            if (k.isBlank() || v == null || v == 0) null else k to v
+        }.toMap()
+        set(v) = p.edit().putString("ha_shown", v.filterValues { it != 0 }.entries.joinToString(",") { "${it.key}=${it.value}" }).apply()
+    fun haWhere(id: String) = haShown[id] ?: 0
+    fun haOnTab(id: String) = haWhere(id) and HA_TAB != 0
+    fun haOnPanel(id: String) = haWhere(id) and HA_PANEL != 0
+    /** Home Assistant dashboards (url paths) shown on the Smart Home tab, in order. */
+    var haDashboards: List<String>
+        get() = p.getString("ha_dashboards", "")!!.split(',').filter { it.isNotBlank() }
+        set(v) = p.edit().putString("ha_dashboards", v.joinToString(",")).apply()
+    /** Dashboard titles, so the tab can label them without asking Home Assistant. */
+    var haDashboardTitles: Map<String, String>
+        get() = p.getString("ha_dash_titles", "")!!.split('\n').filter { '\t' in it }.associate { it.substringBefore('\t') to it.substringAfter('\t') }
+        set(v) = p.edit().putString("ha_dash_titles", v.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
+    /** What the Smart Home tab opens on: "" = Ghost TV's device tiles, else a dashboard path. */
+    var haStartView: String
+        get() = p.getString("ha_start_view", "")!!
+        set(v) = p.edit().putString("ha_start_view", v).apply()
+    var haGroupRooms: Boolean
+        get() = p.getBoolean("ha_group_rooms", true)
+        set(v) = p.edit().putBoolean("ha_group_rooms", v).apply()
 
     // Screensaver
     var saverFolder: String
@@ -177,4 +202,9 @@ class Prefs(ctx: Context) {
     var sleepAt: Long
         get() = p.getLong("sleep_at", 0L)
         set(v) = p.edit().putLong("sleep_at", v).apply()
+
+    companion object {
+        const val HA_TAB = 1
+        const val HA_PANEL = 2
+    }
 }

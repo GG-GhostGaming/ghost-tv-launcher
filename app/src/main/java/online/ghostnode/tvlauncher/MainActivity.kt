@@ -63,7 +63,8 @@ class MainActivity : ComponentActivity() {
                 else {
                     // Back on Home does nothing (a launcher has nowhere to go back to).
                     BackHandler { }
-                    HomeRoot(prefs, refreshKey, tabRequest, onOpenSettings = { showSettings = true })
+                    HomeRoot(prefs, refreshKey, tabRequest, onOpenSettings = { showSettings = true },
+                        onOpenSettingsPage = { settingsPage = it to System.nanoTime(); showSettings = true })
                 }
             }
         }

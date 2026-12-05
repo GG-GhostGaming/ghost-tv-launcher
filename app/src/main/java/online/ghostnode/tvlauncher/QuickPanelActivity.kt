@@ -144,8 +144,11 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
     val accent = LocalAccent.current
     val cols = if (prefs.qsWide) 3 else 2
 
-    val tiles = remember { mutableStateListOf<String>().apply { addAll(prefs.qsTiles) } }
-    fun save() { prefs.qsTiles = tiles.toList() }
+    // Home Assistant tiles show only while that device is allowed in the panel (Settings › Smart home);
+    // the others are kept (in place) for when it's allowed again.
+    val hiddenHa = remember { prefs.qsTiles.filter { it.startsWith("ha:") && !prefs.haOnPanel(it.removePrefix("ha:")) } }
+    val tiles = remember { mutableStateListOf<String>().apply { addAll(prefs.qsTiles - hiddenHa.toSet()) } }
+    fun save() { prefs.qsTiles = tiles.toList() + hiddenHa }
     var editing by remember { mutableStateOf(false) }
     var lifted by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<StatusBarNotification?>(null) }
@@ -183,7 +186,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
     }
     LaunchedEffect(editing) {
         if (haClient.configured && (editing || tiles.any { it.startsWith("ha:") }))
-            ha = withContext(Dispatchers.IO) { haClient.states().associateBy { it.id } }
+            ha = withContext(Dispatchers.IO) { haClient.states(withAreas = false).orEmpty().filter { prefs.haOnPanel(it.id) }.associateBy { it.id } }
     }
     LaunchedEffect(Unit) { delay(240); runCatching { firstReq.requestFocus() } }
     LaunchedEffect(focusTarget) { focusTarget?.let { delay(16); runCatching { req(it.first).requestFocus() } } }
@@ -218,7 +221,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
         id.startsWith("qs:") -> appTiles[id] ?: TileInfo(id.substringAfterLast('.'), Icons.Rounded.Extension, null, null, null)
         id.startsWith("ha:") -> {
             val e = ha[id.removePrefix("ha:")]
-            TileInfo(e?.name ?: id.removePrefix("ha:"), Icons.Rounded.Lightbulb, null, e?.state?.replaceFirstChar { it.uppercase() },
+            TileInfo(e?.name ?: id.removePrefix("ha:"), e?.let { online.ghostnode.tvlauncher.ui.iconFor(it) } ?: Icons.Rounded.Lightbulb, null, e?.summary,
                 e?.let { it.isOn })
         }
         else -> QuickTiles.def(id)?.let { d ->
@@ -439,7 +442,7 @@ private fun AddTiles(tiles: List<String>, cols: Int, apps: Map<String, AppEntry>
         QuickTiles.all.filter { it.id !in tiles }.forEach { add(Triple(it.id, TileInfo(it.label, it.icon, null, it.hint, null), "Tiles")) }
         // Tiles that installed apps offer, like a phone's "Add tiles" list.
         appTiles.filter { it.key !in tiles }.forEach { (id, info) -> add(Triple(id, info, "From your apps")) }
-        if (haOn) ha.values.filter { "ha:${it.id}" !in tiles }.forEach { add(Triple("ha:${it.id}", TileInfo(it.name, Icons.Rounded.Lightbulb, null, it.domain, null), "Smart home")) }
+        if (haOn) ha.values.filter { "ha:${it.id}" !in tiles }.forEach { add(Triple("ha:${it.id}", TileInfo(it.name, online.ghostnode.tvlauncher.ui.iconFor(it), null, it.summary, null), "Smart home")) }
         apps.values.sortedBy { it.label.lowercase() }.filter { "app:${it.pkg}" !in tiles }
             .forEach { add(Triple("app:${it.pkg}", TileInfo(it.label, null, it.icon, null, null), "Apps")) }
     }

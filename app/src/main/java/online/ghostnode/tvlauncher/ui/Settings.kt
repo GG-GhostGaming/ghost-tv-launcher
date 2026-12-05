@@ -48,7 +48,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                 Text(when (page) {
                     Page.Main -> "Pick a section on the right. Back returns to Home."
                     Page.Jellyfin -> "Connect to your Jellyfin server. Quick Connect lets you approve from your phone, no typing."
-                    Page.HomeAssistant -> "Create a long-lived access token in Home Assistant → your profile → Security."
+                    Page.HomeAssistant -> "Create a long-lived access token in Home Assistant → your profile → Security. Then pick the dashboards and devices Ghost TV may show; everything else stays hidden."
                     Page.Screensaver -> "Put videos in /sdcard/Movies/GhostSaver or a GhostSaver folder on a USB drive, or use random Jellyfin videos."
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
                     Page.Appearance -> "Size, colours, focus zoom, profile picture, player colour and clock. Changes show right away."
@@ -132,7 +132,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.ViewAgenda, "Home screen", "Row order, top bar buttons, welcome text, previews") { go(Page.HomeScreen) } }
         item { SettingRow(Icons.Rounded.Dashboard, "Quick settings panel", "Tiles, side, size, volume, notifications") { go(Page.QuickPanel) } }
         item { SettingRow(Icons.Rounded.SettingsRemote, "Remote buttons", "Remap buttons to apps or actions") { go(Page.Buttons) } }
-        item { SettingRow(Icons.Rounded.Lightbulb, "Smart home", if (prefs.haUrl.isNotBlank()) "Home Assistant · ${prefs.haUrl}" else "Home Assistant not connected") { go(Page.HomeAssistant) } }
+        item { SettingRow(Icons.Rounded.Lightbulb, "Smart home", if (prefs.haUrl.isNotBlank()) "Home Assistant · ${prefs.haShown.size} devices, ${prefs.haDashboards.size} dashboards shown" else "Home Assistant not connected") { go(Page.HomeAssistant) } }
         item { SettingRow(Icons.Rounded.Movie, "Screensaver", "Your own videos") { go(Page.Screensaver) } }
         item { SettingRow(Icons.Rounded.Palette, "Appearance", "Size, colours, focus zoom, profile picture, player") { go(Page.Appearance) } }
         item { SettingRow(Icons.Rounded.Shield, "Privacy", "Turn TV tracking services on or off") { go(Page.Privacy) } }
@@ -214,28 +214,108 @@ private fun HaPage(prefs: Prefs, done: () -> Unit) {
     var url by remember { mutableStateOf(prefs.haUrl.ifBlank { "http://homeassistant.local:8123" }) }
     var token by remember { mutableStateOf(prefs.haToken) }
     var msg by remember { mutableStateOf("") }
-    var all by remember { mutableStateOf<List<HomeAssistant.Entity>>(emptyList()) }
-    var fav by remember { mutableStateOf(prefs.haEntities.toSet()) }
-    LaunchedEffect(ha.configured) { if (ha.configured) all = withContext(Dispatchers.IO) { ha.states() } }
+    var all by remember { mutableStateOf<List<HomeAssistant.Entity>?>(null) }
+    var dashes by remember { mutableStateOf<List<HomeAssistant.Dashboard>?>(null) }
+    var shown by remember { mutableStateOf(prefs.haShown) }
+    var dashOn by remember { mutableStateOf(prefs.haDashboards) }
+    var start by remember { mutableStateOf(prefs.haStartView) }
+    var rooms by remember { mutableStateOf(prefs.haGroupRooms) }
+    var filter by remember { mutableIntStateOf(0) }             // 0 all, 1 shown, 2 hidden
+    var open by remember { mutableStateOf<Set<String>>(emptySet()) } // expanded rooms
+    var connected by remember { mutableStateOf(ha.configured) }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    suspend fun load() {
+        all = withContext(Dispatchers.IO) { ha.states() } ?: run { msg = "Couldn't reach Home Assistant at ${prefs.haUrl}"; null }
+        dashes = withContext(Dispatchers.IO) { ha.dashboards() }
+        dashes?.let { d -> prefs.haDashboardTitles = d.associate { it.path to it.title } }
+    }
+    LaunchedEffect(connected) { if (connected) load() }
+    fun setWhere(id: String, w: Int) { shown = if (w == 0) shown - id else shown + (id to w); prefs.haShown = shown }
+    fun whereLabel(w: Int) = when (w) { 0 -> "Hidden"; Prefs.HA_TAB -> "Smart Home tab"; Prefs.HA_PANEL -> "Quick panel"; else -> "Tab + panel" }
+    // Hidden -> tab + panel -> tab only -> panel only -> hidden
+    fun next(w: Int) = when (w) { 0 -> 3; 3 -> Prefs.HA_TAB; Prefs.HA_TAB -> Prefs.HA_PANEL; else -> 0 }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 60.dp)) {
         item { Field("Home Assistant address", url) { url = it } }
         item { Field("Long-lived access token", token, password = true) { token = it } }
         item {
-            SettingRow(Icons.Rounded.Link, "Test and save") {
+            SettingRow(Icons.Rounded.Link, if (connected) "Connected · test again or save changes" else "Test and save") {
                 scope.launch {
                     msg = "Testing…"
                     val ok = withContext(Dispatchers.IO) { ha.test(url, token) }
-                    if (ok) { prefs.haUrl = url; prefs.haToken = token; all = withContext(Dispatchers.IO) { ha.states() }; msg = "Connected: pick which devices show on the Smart Home tab (none picked = show all)" }
+                    if (ok) { prefs.haUrl = url; prefs.haToken = token; connected = true; msg = "Connected"; load() }
                     else msg = "Couldn't connect: check the address and token"
                 }
             }
         }
         if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
-        items(all, key = { it.id }) { e ->
-            SettingRow(if (e.id in fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, e.name, e.id) {
-                fav = if (e.id in fav) fav - e.id else fav + e.id
-                prefs.haEntities = fav.toList()
+        if (!connected) return@LazyColumn
+
+        // ---- Smart Home tab ----
+        item { Text("Smart Home tab", style = Type.rowTitle, modifier = Modifier.padding(top = 12.dp)) }
+        item {
+            val views = listOf("") + dashOn
+            val titles = dashes?.associate { it.path to it.title } ?: prefs.haDashboardTitles
+            SettingRow(Icons.Rounded.Start, "Opens on", if (start == "") "Devices (Ghost TV tiles)" else "Dashboard: ${titles[start] ?: start}") {
+                start = views[(views.indexOf(start) + 1) % views.size]; prefs.haStartView = start
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.MeetingRoom, "Group devices by room", if (rooms) "Rooms from Home Assistant's areas" else "One list, A to Z",
+                trailing = { Switch(rooms, null) }) { rooms = !rooms; prefs.haGroupRooms = rooms }
+        }
+
+        // ---- Dashboards ----
+        item { Text("Dashboards", style = Type.rowTitle, modifier = Modifier.padding(top = 12.dp)) }
+        item { Text("Turned-on dashboards get a button at the top of the Smart Home tab. What's on them is set up in Home Assistant.", style = Type.small) }
+        when (val d = dashes) {
+            null -> item { Text("Loading dashboards…", style = Type.small) }
+            else -> items(d, key = { "d:" + it.path }) { db ->
+                val on = db.path in dashOn
+                SettingRow(Icons.Rounded.Dashboard, db.title, "/${db.path}", trailing = { Switch(on, null) }) {
+                    dashOn = if (on) dashOn - db.path else dashOn + db.path; prefs.haDashboards = dashOn
+                    if (on && start == db.path) { start = ""; prefs.haStartView = "" }
+                }
+            }
+        }
+
+        // ---- Devices ----
+        item { Text("Devices", style = Type.rowTitle, modifier = Modifier.padding(top = 12.dp)) }
+        item { Text("Everything starts hidden, new devices too. Select a device to change where it shows: Smart Home tab + quick panel, tab only, quick panel only, or hidden. A room opens when you select it.", style = Type.small) }
+        item {
+            SettingRow(Icons.Rounded.FilterList, "Show", listOf("All devices", "Only shown ones", "Only hidden ones")[filter] + " · ${shown.size} shown") {
+                filter = (filter + 1) % 3
+            }
+        }
+        val list = all
+        if (list == null) item { Text("Loading devices…", style = Type.small) }
+        else {
+            val filtered = list.filter { when (filter) { 1 -> it.id in shown; 2 -> it.id !in shown; else -> true } }
+            filtered.groupBy { it.area ?: "No room" }.forEach { (room, ents) ->
+                val isOpen = room in open || filter == 1
+                val nShown = ents.count { it.id in shown }
+                item(key = "r:$room") {
+                    SettingRow(if (isOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, room, "${ents.size} devices · $nShown shown") {
+                        open = if (room in open) open - room else open + room
+                    }
+                }
+                if (isOpen) {
+                    item(key = "a:$room") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(start = 40.dp)) {
+                            Box(Modifier.weight(1f)) { SettingRow(Icons.Rounded.Visibility, "Show all in $room") { ents.forEach { if (it.id !in shown) setWhere(it.id, 3) } } }
+                            Box(Modifier.weight(1f)) { SettingRow(Icons.Rounded.VisibilityOff, "Hide all in $room") { ents.forEach { setWhere(it.id, 0) } } }
+                        }
+                    }
+                    items(ents, key = { "e:" + it.id }) { e ->
+                        val w = shown[e.id] ?: 0
+                        Box(Modifier.padding(start = 40.dp)) {
+                            SettingRow(online.ghostnode.tvlauncher.ui.iconFor(e), e.name, "${e.id} · ${e.summary}",
+                                trailing = { Text(whereLabel(w), style = Type.label.copy(color = if (w == 0) TextMid else LocalAccent.current)) }) {
+                                setWhere(e.id, next(w))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
