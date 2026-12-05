@@ -85,6 +85,10 @@ private fun PopupDialog(route: String, onDone: () -> Unit) {
     }
     LaunchedEffect(web, serverId) {
         val w = web ?: return@LaunchedEffect; val sid = serverId ?: return@LaunchedEffect
+        // Load only once the pop-up has its final size: a page started in a not-yet-sized
+        // window places focus for that tiny window and stays scrolled.
+        repeat(60) { if (w.width >= 1000 && w.height >= 500 && w.isAttachedToWindow) return@repeat; kotlinx.coroutines.delay(50) }
+        Log.i("GhostWeb", "pop-up web view ${w.width}x${w.height}")
         val creds = JSONObject().put("Servers", JSONArray().put(JSONObject()
             .put("Id", sid).put("ManualAddress", server).put("LastConnectionMode", 2)
             .put("AccessToken", prefs.jfToken).put("UserId", prefs.jfUserId)
@@ -134,7 +138,10 @@ private fun PopupDialog(route: String, onDone: () -> Unit) {
                         webViewClient = object : WebViewClient() {
                             // Only your server inside the pop-up.
                             override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest) = !r.url.toString().startsWith(server)
-                            override fun onPageFinished(view: WebView, url: String?) { view.evaluateJavascript(HANDOFF_JS, null) }
+                            override fun onPageFinished(view: WebView, url: String?) {
+                                view.evaluateJavascript(HANDOFF_JS, null)
+                                view.evaluateJavascript("innerWidth+'x'+innerHeight+' dpr '+devicePixelRatio") { Log.i("GhostWeb", "page viewport $it") }
+                            }
                         }
                         // Back inside the page first; the pop-up closes once there's nowhere left to go.
                         setOnKeyListener { _, code, e ->
