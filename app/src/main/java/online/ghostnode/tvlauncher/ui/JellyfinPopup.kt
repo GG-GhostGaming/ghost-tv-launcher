@@ -83,8 +83,11 @@ private fun PopupDialog(route: String, onDone: () -> Unit) {
             try { JSONObject(c.inputStream.bufferedReader().readText()).optString("Id") } finally { c.disconnect() }
         }.getOrNull().orEmpty() }
     }
+    var booted by remember { mutableStateOf(false) }
     LaunchedEffect(web, serverId) {
         val w = web ?: return@LaunchedEffect; val sid = serverId ?: return@LaunchedEffect
+        if (booted) return@LaunchedEffect
+        booted = true
         // Load only once the pop-up has its final size: a page started in a not-yet-sized
         // window places focus for that tiny window and stays scrolled.
         repeat(60) { if (w.width >= 1000 && w.height >= 500 && w.isAttachedToWindow) return@repeat; kotlinx.coroutines.delay(50) }
@@ -140,7 +143,11 @@ private fun PopupDialog(route: String, onDone: () -> Unit) {
                             override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest) = !r.url.toString().startsWith(server)
                             override fun onPageFinished(view: WebView, url: String?) {
                                 view.evaluateJavascript(HANDOFF_JS, null)
-                                view.evaluateJavascript("innerWidth+'x'+innerHeight+' dpr '+devicePixelRatio") { Log.i("GhostWeb", "page viewport $it") }
+                                // Opening, the page ends up scrolled to the focused Play button (header, poster
+                                // and title out of view): back to the top once it has drawn.
+                                if (url?.contains("ghost-boot") == false) listOf(600L, 1500L).forEach { d ->
+                                    view.postDelayed({ view.evaluateJavascript(TO_TOP_JS, null) }, d)
+                                }
                             }
                         }
                         // Back inside the page first; the pop-up closes once there's nowhere left to go.
@@ -164,6 +171,13 @@ private fun PopupDialog(route: String, onDone: () -> Unit) {
  * page tells the server it started playing (POST /Sessions/Playing, with item and position),
  * that goes to the native player and the page's video is stopped.
  */
+private const val TO_TOP_JS = """
+(function(){
+  window.scrollTo(0, 0);
+  document.querySelectorAll('*').forEach(function(e){ if (e.scrollTop > 0) e.scrollTop = 0; });
+})();
+"""
+
 private const val HANDOFF_JS = """
 (function(){
   if (window.__ghostHandoff) return; window.__ghostHandoff = 1;
