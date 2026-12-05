@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -61,6 +62,8 @@ fun JellyfinPopupHost() {
     key(r) { PopupDialog(r) { JellyfinPopup.route = null } }
 }
 
+private const val POPUP_W = 1520f
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun PopupDialog(route: String, onDone: () -> Unit) {
@@ -104,8 +107,11 @@ private fun PopupDialog(route: String, onDone: () -> Unit) {
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
       CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides grid) {
         Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(1520.dp, 860.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xFF101114))) {
-                AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
+            // Jellyfin's TV layout is made for a full screen: the page lays out at full-screen
+            // size and the picture is scaled down into the pop-up (16:9, 79%).
+            val scale = POPUP_W / 1920f
+            Box(Modifier.size(POPUP_W.dp, (1080 * scale).dp).clip(RoundedCornerShape(28.dp)).background(Color(0xFF101114)), contentAlignment = Alignment.Center) {
+                AndroidView(modifier = Modifier.requiredSize(1920.dp, 1080.dp).graphicsLayer { scaleX = scale; scaleY = scale }, factory = { c ->
                     WebView(c).apply {
                         setBackgroundColor(android.graphics.Color.parseColor("#101114"))
                         settings.javaScriptEnabled = true
