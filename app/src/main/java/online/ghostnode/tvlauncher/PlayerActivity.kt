@@ -207,6 +207,8 @@ class PlayerActivity : ComponentActivity() {
         Log.i(TAG, "release at ${player.currentPosition}ms")
         player.release()
         Log.i(TAG, "released")
+        // Home previews wait a moment after the player lets go of the decoder too.
+        online.ghostnode.tvlauncher.ui.PreviewGate.releasedAt = android.os.SystemClock.elapsedRealtime()
         super.onDestroy()
     }
 

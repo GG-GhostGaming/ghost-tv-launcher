@@ -111,7 +111,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
     LaunchedEffect(Unit) { delay(50); runCatching { focus.requestFocus() } }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
-        item { ShizukuStatusRow() }
+        item { Column { ShizukuStatusRow() } }
         item {
             Box(Modifier.focusRequester(focus)) {
                 SettingRow(Icons.Rounded.Home, if (homeOn) "Ghost TV is your Home screen" else "Make Ghost TV my Home screen",
@@ -282,6 +282,9 @@ private fun PrivacyPage() {
 @Composable
 private fun ShizukuStatusRow() {
     val ctx = LocalContext.current
+    val prefs = remember { Prefs(ctx) }
+    var hasKey by remember { mutableStateOf(prefs.shizukuKey.isNotBlank()) }
+    var note by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(ShizukuShell.isRunning()) }
     var granted by remember { mutableStateOf(ShizukuShell.hasPermission()) }
     LaunchedEffect(Unit) { while (true) { running = ShizukuShell.isRunning(); granted = ShizukuShell.hasPermission(); delay(2000) } }
@@ -298,6 +301,23 @@ private fun ShizukuStatusRow() {
             ctx.packageManager.getLeanbackLaunchIntentForPackage(it) ?: ctx.packageManager.getLaunchIntentForPackage(it)
         }?.let { ctx.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
+    Spacer(Modifier.height(12.dp))
+    SettingRow(Icons.Rounded.Key, if (hasKey) "Shizuku+ start key saved" else "Paste Shizuku+ start key",
+        if (hasKey) "Ghost TV starts Shizuku+ by itself after a restart. Select to paste a new key"
+        else "In Shizuku+, open Intents, press the copy icon next to auth, then select this") {
+        val clip = ctx.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
+        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+            .removePrefix("auth:").trim()
+        if (text.length < 16) note = "Clipboard doesn't hold a key. Copy the auth value in Shizuku+ › Intents first."
+        else { prefs.shizukuKey = text; hasKey = true; note = "Saved. Ghost TV will use it to start Shizuku+ when it isn't running." }
+    }
+    if (hasKey) {
+        Spacer(Modifier.height(12.dp))
+        SettingRow(Icons.Rounded.PlayArrow, "Start Shizuku now", "Sends Shizuku+'s start command") {
+            note = if (ShizukuKeeper.startNow(ctx)) "Start sent. The status above turns green in a few seconds." else "Couldn't send"
+        }
+    }
+    if (note.isNotBlank()) Text(note, style = Type.body.copy(color = LocalAccent.current))
 }
 
 @Composable

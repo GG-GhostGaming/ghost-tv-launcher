@@ -139,6 +139,11 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("preview_light", true)
         set(v) = p.edit().putBoolean("preview_light", v).apply()
 
+    /** Shizuku+ start key ("auth" extra from Shizuku+ › Intents). Stays on the TV. */
+    var shizukuKey: String
+        get() = p.getString("shizuku_key", "")!!
+        set(v) = p.edit().putString("shizuku_key", v.trim()).apply()
+
     /** Sleep timer: elapsedRealtime when the TV goes to standby, 0 = off. */
     var sleepAt: Long
         get() = p.getLong("sleep_at", 0L)

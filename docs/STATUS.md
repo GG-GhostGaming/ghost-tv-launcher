@@ -102,3 +102,9 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Reproduced 2026-12-04 23:14: preview playing → open player → reset 1.2 s after the player's HEVC decoder started (log: preview decoder `[0000000b] release` followed by more flush-in/flush-out on it, then new decoder `[0000000c]`, then the log stops during the video-plane switch).
 - Previews now default to a server-converted 720p H.264 HLS stream (Settings › Home screen › Preview quality), one ExoPlayer per preview, released (blocking) on ON_PAUSE before the player activity exists; `PreviewGate` makes the player wait 2 s after a preview release.
 - This server rejects `?api_key=` on most endpoints including HLS (401); `/stream?static=true` still works. HLS now authenticates with the `Authorization: MediaBrowser … Token=` header (preview and the player's transcode fallback). `StartTimeTicks`/`BreakOnNonKeyFrames` on master.m3u8 made segment requests 400, so the player seeks instead.
+
+## Build 23: Shizuku after restarts
+
+- Root cause of Shizuku+ not restarting: TCL's TclAppBoot rejected `af.shizuku.plus.api/...BootCompleteReceiver` (`AUTO_START: ignore`, "callee_does't_have_OP_AUTO_START_permission"). Fixed on the TV with `appops set af.shizuku.plus.api AUTO_START allow` (and for Ghost TV). Undo: `appops set <pkg> AUTO_START ignore`.
+- Fallback: `ShizukuKeeper` (boot receiver, MainActivity, HomeKeyService) sends Shizuku+'s `af.shizuku.plus.api.START` broadcast with the `auth` extra every 30 s for up to 10 min until Shizuku answers. The key is pasted from the clipboard in Settings (user copies it in Shizuku+ › Intents); it is never in the repo.
+- The player also sets PreviewGate on release, so Home previews wait after leaving the player.

@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
         prefs = Prefs(this)
         accent = prefs.accent
         Shizuku.addBinderReceivedListenerSticky(shizukuReady)
+        ShizukuKeeper.watch(this)
         handleIntent(intent)
 
         setContent {
