@@ -18,6 +18,27 @@ object PlayerRoom {
     var active by mutableStateOf(false)
     var room by mutableStateOf(FULL)
 
-    fun claim(r: Room) { if (active) room = r }
+    /** Returns the claimed room, to hand back to [release]. */
+    fun claim(r: Room): Room { if (active) room = r; return r }
+    /** Give the screen back, unless another overlay has claimed it since [mine]. */
+    fun release(mine: Room) { if (room === mine) room = FULL }
     fun release() { room = FULL }
+}
+
+/**
+ * Quick settings and the app switcher: only one on screen at a time. Opening one
+ * closes the other (with its own closing animation).
+ */
+object Overlays {
+    private var closeCurrent: (() -> Unit)? = null
+    private var owner: Any? = null
+
+    /** [who] is now showing; the previous overlay, if any, is asked to close. */
+    fun shown(who: Any, close: () -> Unit) {
+        val prev = closeCurrent.takeIf { owner !== who }
+        owner = who; closeCurrent = close
+        prev?.invoke()
+    }
+
+    fun gone(who: Any) { if (owner === who) { owner = null; closeCurrent = null } }
 }

@@ -74,6 +74,8 @@ class QuickPanelActivity : ComponentActivity() {
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
         val prefs = Prefs(this)
         if (prefs.qsNotifications) ensureNotificationAccess(this, true)
+        // Only one overlay at a time: this closes the app switcher if it's up.
+        Overlays.shown(this) { closing = true }
         setContent {
             GhostTheme(Color(prefs.accent), prefs.uiScale / 100f, online.ghostnode.tvlauncher.ui.UiState.opts(prefs)) {
                 QuickPanel(prefs, closing, onClose = { closing = true }, onClosed = { finishQuiet() }, onLaunched = { finishQuiet() })
@@ -86,6 +88,8 @@ class QuickPanelActivity : ComponentActivity() {
 
     /** Anything else came to the front: don't linger behind it. */
     override fun onStop() { super.onStop(); if (!isFinishing) finishQuiet() }
+
+    override fun onDestroy() { Overlays.gone(this); super.onDestroy() }
 
     private fun finishQuiet() {
         if (isFinishing) return
@@ -122,16 +126,17 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
     val left = prefs.qsLeft
     // Over Ghost TV's player: no dimming; the video moves aside into the space left beside the panel.
     val overPlayer = remember { PlayerRoom.active }
+    var mine by remember { mutableStateOf<PlayerRoom.Room?>(null) }
     val scrim by animateFloatAsState(if (shown && prefs.qsDim && !overPlayer) 0.6f else 0f, tween(200), label = "scrim")
     LaunchedEffect(shown) {
         if (!overPlayer) return@LaunchedEffect
         // Panel 544 (or 790) wide, 48 from the edge; keep 32 clear of it and 48 from the other edge.
         val covered = ((if (prefs.qsWide) 790f else 544f) + 48f + 32f) / 1920f
         val edge = 48f / 1920f
-        if (shown) PlayerRoom.claim(if (left) PlayerRoom.Room(l = covered, r = edge) else PlayerRoom.Room(l = edge, r = covered))
-        else PlayerRoom.release()
+        if (shown) mine = PlayerRoom.claim(if (left) PlayerRoom.Room(l = covered, r = edge) else PlayerRoom.Room(l = edge, r = covered))
+        else mine?.let { PlayerRoom.release(it) }
     }
-    DisposableEffect(Unit) { onDispose { if (overPlayer) PlayerRoom.release() } }
+    DisposableEffect(Unit) { onDispose { mine?.let { PlayerRoom.release(it) } } }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim))) {
         AnimatedVisibility(

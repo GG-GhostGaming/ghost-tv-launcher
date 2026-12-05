@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -45,20 +46,25 @@ import online.ghostnode.tvlauncher.ui.*
  * (it leaves Recents and stops). "Close all" at the top right.
  */
 class AppSwitcherActivity : ComponentActivity() {
+    private var closing by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
         val prefs = Prefs(this)
+        // Only one overlay at a time: this closes quick settings if they're up.
+        Overlays.shown(this) { closing = true }
         setContent {
             GhostTheme(Color(prefs.accent), prefs.uiScale / 100f, UiState.opts(prefs)) {
-                Switcher(onDone = { finishQuiet() })
+                Switcher(closing, onDone = { closing = true }, onClosed = { finishQuiet() })
             }
         }
     }
 
     /** Pressed again while showing: close, like a toggle. */
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); finishQuiet() }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); closing = true }
     override fun onStop() { super.onStop(); if (!isFinishing) finishQuiet() }
+    override fun onDestroy() { Overlays.gone(this); super.onDestroy() }
 
     private fun finishQuiet() {
         if (isFinishing) return
@@ -72,7 +78,7 @@ class AppSwitcherActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Switcher(onDone: () -> Unit) {
+private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf<List<RunningApps.App>?>(null) }
@@ -113,14 +119,23 @@ private fun Switcher(onDone: () -> Unit) {
     // Over Ghost TV's player: the video keeps playing in the top part of the screen,
     // undimmed, and the switcher takes only the bottom.
     val overPlayer = remember { PlayerRoom.active }
-    DisposableEffect(Unit) {
-        if (overPlayer) PlayerRoom.claim(PlayerRoom.Room(t = 0.04f, b = 0.45f))
-        onDispose { if (overPlayer) PlayerRoom.release() }
+    // Fades in with the cards rising a little; closing plays it backwards, then finishes.
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    LaunchedEffect(closing) { if (closing) { shown = false; delay(230); onClosed() } }
+    val p by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f,
+        androidx.compose.animation.core.tween(if (shown) 260 else 200, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "in")
+    val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
+    var mine by remember { mutableStateOf<PlayerRoom.Room?>(null) }
+    LaunchedEffect(shown) {
+        if (!overPlayer) return@LaunchedEffect
+        if (shown) mine = PlayerRoom.claim(PlayerRoom.Room(t = 0.04f, b = 0.45f)) else mine?.let { PlayerRoom.release(it) }
     }
-    Box(Modifier.fillMaxSize().then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
+    DisposableEffect(Unit) { onDispose { mine?.let { PlayerRoom.release(it) } } }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = p }.then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
         Column((if (overPlayer) Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.43f)
                 .background(Brush.verticalGradient(listOf(Color(0xCC0B0C10), Color(0xF20B0C10)))).padding(top = 22.dp)
-            else Modifier.fillMaxSize().padding(top = 70.dp))) {
+            else Modifier.fillMaxSize().padding(top = 70.dp)).graphicsLayer { translationY = (1f - p) * rise }) {
             Row(Modifier.padding(horizontal = 96.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Recent apps", style = Type.heroTitle.copy(fontSize = Type.heroTitle.fontSize * 0.7f))

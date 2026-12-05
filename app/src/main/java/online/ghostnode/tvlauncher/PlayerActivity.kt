@@ -564,7 +564,9 @@ class PlayerActivity : ComponentActivity() {
         // Quick settings / app switcher up: shrink the picture into the space they leave.
         val room = PlayerRoom.room
         LaunchedEffect(room) { if (room != PlayerRoom.FULL) osd = false }
-        val roomAnim = tween<Float>(240)
+        // Moved and scaled as a whole (no relayout, so the video surface isn't resized
+        // every frame): smooth on this TV, where the surface follows view transforms.
+        val roomAnim = tween<Float>(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)
         val rl by animateFloatAsState(room.l, roomAnim, label = "rl"); val rt by animateFloatAsState(room.t, roomAnim, label = "rt")
         val rr by animateFloatAsState(room.r, roomAnim, label = "rr"); val rb by animateFloatAsState(room.b, roomAnim, label = "rb")
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
@@ -573,7 +575,14 @@ class PlayerActivity : ComponentActivity() {
                 player = this@PlayerActivity.player
             } }, update = { v ->
                 v.resizeMode = when (aspect) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
-            }, modifier = Modifier.fillMaxSize().padding(start = maxWidth * rl, top = maxHeight * rt, end = maxWidth * rr, bottom = maxHeight * rb))
+                // Fit the whole frame into the free area, centred in it.
+                val w = v.width.toFloat(); val h = v.height.toFloat()
+                val sc = minOf(1f - rl - rr, 1f - rt - rb).coerceIn(0.1f, 1f)
+                v.pivotX = w / 2; v.pivotY = h / 2
+                v.scaleX = sc; v.scaleY = sc
+                v.translationX = w * (rl + (1f - rl - rr) / 2f) - w / 2
+                v.translationY = h * (rt + (1f - rt - rb) / 2f) - h / 2
+            }, modifier = Modifier.fillMaxSize())
             if (showInfo) PlaybackInfo(item, Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 150.dp))
 
             seekFlash?.let { s ->
