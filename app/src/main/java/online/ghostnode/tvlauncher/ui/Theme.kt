@@ -36,6 +36,18 @@ val TextLo = Color(0x80E8EAED)
 
 val LocalAccent = compositionLocalOf { Color(0xFF8AB4F8) }
 
+/** Look-and-feel options from Settings › Appearance. */
+data class UiOpts(val zoom: Float = 1f, val cardTitles: Boolean = true, val bgStyle: Int = 0)
+val LocalUi = compositionLocalOf { UiOpts() }
+
+/** Bumped by Settings whenever an appearance option changes, so the UI re-reads Prefs. */
+object UiState {
+    var version by mutableStateOf(0)
+    fun bump() { version++ }
+    fun opts(p: online.ghostnode.tvlauncher.Prefs) =
+        UiOpts(zoom = listOf(0f, 0.5f, 1f, 1.6f)[p.focusZoom.coerceIn(0, 3)], cardTitles = p.cardTitles, bgStyle = p.bgStyle)
+}
+
 object Type {
     val heroTitle = TextStyle(fontSize = 52.sp, fontWeight = FontWeight.Medium, color = TextHi, lineHeight = 58.sp)
     val heroSub = TextStyle(fontSize = 20.sp, color = TextHi)
@@ -48,7 +60,7 @@ object Type {
 }
 
 @Composable
-fun GhostTheme(accent: Color, content: @Composable () -> Unit) {
+fun GhostTheme(accent: Color, scale: Float = 1f, ui: UiOpts = UiOpts(), content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(primary = accent, background = Bg, surface = Color(0xFF1B1C21), onSurface = TextHi),
     ) {
@@ -56,9 +68,10 @@ fun GhostTheme(accent: Color, content: @Composable () -> Unit) {
         // density (this G10 reports xhdpi, i.e. only 960 dp wide).
         val w = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp *
             androidx.compose.ui.platform.LocalDensity.current.density
-        val d = androidx.compose.ui.unit.Density(w / 1920f, 1f)
+        val d = androidx.compose.ui.unit.Density(w / 1920f * scale.coerceIn(0.7f, 1.3f), 1f)
         androidx.compose.runtime.CompositionLocalProvider(
             LocalAccent provides accent,
+            LocalUi provides ui,
             androidx.compose.ui.platform.LocalDensity provides d,
             content = content,
         )
@@ -72,7 +85,8 @@ fun GhostTheme(accent: Color, content: @Composable () -> Unit) {
  */
 fun Modifier.focusGlow(shape: Shape, scale: Float = 1.08f, onFocus: (Boolean) -> Unit = {}): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
-    val s by animateFloatAsState(if (focused) scale else 1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow), label = "zoom")
+    val z = LocalUi.current.zoom
+    val s by animateFloatAsState(if (focused) 1f + (scale - 1f) * z else 1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow), label = "zoom")
     this
         .onFocusChanged { focused = it.isFocused || it.hasFocus; onFocus(focused) }
         .graphicsLayer { scaleX = s; scaleY = s; this.shape = shape; clip = true }

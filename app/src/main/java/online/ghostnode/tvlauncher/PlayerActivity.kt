@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -122,7 +123,8 @@ class PlayerActivity : ComponentActivity() {
         player.playWhenReady = true
         thread { jf.reportStart(itemId, startMs * 10_000, method, session) }
 
-        setContent { GhostTheme(JF_BLUE) { PlayerScreen() } }
+        accent = Color(prefs.playerAccent)
+        setContent { GhostTheme(accent, prefs.uiScale / 100f) { PlayerScreen() } }
     }
 
     // ---- Remote keys while the OSD is hidden (Jellyfin web behaviour) ----------
@@ -166,26 +168,46 @@ class PlayerActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    // ---- UI ----------------------------------------------------------------------
+    // ---- UI: laid out like the Jellyfin web player ---------------------------------
+
+    private var accent = JF_BLUE
+    private var sleepAtMs by mutableLongStateOf(0L)   // wall clock; 0 = off; -1 = end of this video
+
+    private fun playOther(i: Jellyfin.Item) {
+        start(this, i.id, if (i.played) 0 else i.positionTicks)
+        finish()
+    }
 
     @Composable
     private fun PlayerScreen() {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
         var item by remember { mutableStateOf<Jellyfin.Item?>(null) }
+        var adj by remember { mutableStateOf<Pair<Jellyfin.Item?, Jellyfin.Item?>>(null to null) }
+        var fav by remember { mutableStateOf(false) }
         var pos by remember { mutableLongStateOf(0L) }
         var dur by remember { mutableLongStateOf(0L) }
         var buf by remember { mutableLongStateOf(0L) }
         var playing by remember { mutableStateOf(true) }
-        var trackDialog by remember { mutableStateOf<Int?>(null) } // C.TRACK_TYPE_AUDIO / TEXT
+        var speed by remember { mutableFloatStateOf(1f) }
+        var trackDialog by remember { mutableStateOf<Int?>(null) } // C.TRACK_TYPE_AUDIO / TEXT, or -1 = settings
+        var seekFocused by remember { mutableStateOf(false) }
+        var thumbs by remember { mutableStateOf(true) }
         val playFocus = remember { FocusRequester() }
 
-        LaunchedEffect(Unit) { item = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { jf.item(itemId) } }
-        // Progress ticker + report to Jellyfin every 10 s
+        LaunchedEffect(Unit) {
+            val i = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { jf.item(itemId) }
+            item = i; fav = i?.favorite == true
+            if (i?.type == "Episode") adj = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { jf.adjacent(i) }.getOrDefault(null to null) }
+        }
+        // Progress ticker + report to Jellyfin every 10 s; sleep timer.
         LaunchedEffect(Unit) {
             var n = 0
             while (true) {
                 pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); buf = player.bufferedPosition
                 playing = player.isPlaying
                 if (++n % 20 == 0) { val p = pos * 10_000; val paused = !playing; thread { jf.reportProgress(itemId, p, paused, session) } }
+                val sa = sleepAtMs
+                if ((sa > 0 && System.currentTimeMillis() >= sa) || (sa == -1L && dur > 0 && dur - pos < 1500)) { player.pause(); finish() }
                 delay(500)
             }
         }
@@ -204,6 +226,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
 
+        val chapters = item?.chapters.orEmpty()
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(factory = { c -> PlayerView(c).apply {
                 useController = false
@@ -212,56 +235,116 @@ class PlayerActivity : ComponentActivity() {
             } }, modifier = Modifier.fillMaxSize())
 
             seekFlash?.let { s ->
-                Text(s, style = TextStyle(color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Medium),
-                    modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(Color(0x99000000)).padding(horizontal = 28.dp, vertical = 14.dp))
+                Text(s, style = TextStyle(color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Medium),
+                    modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(Color(0x99000000)).padding(horizontal = 32.dp, vertical = 16.dp))
             }
 
             AnimatedVisibility(osd, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
-                    // Top bar: back + title (Jellyfin web .videoOsdHeader)
-                    Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                        .padding(horizontal = 48.dp, vertical = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Header: back arrow + "Series - S1:E1 - Name (year)", like .videoOsdHeader
+                    Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent)))
+                        .padding(start = 40.dp, end = 40.dp, top = 28.dp, bottom = 60.dp), verticalAlignment = Alignment.CenterVertically) {
                         OsdButton(Icons.Rounded.ArrowBack, "Back") { finish() }
                         Spacer(Modifier.width(16.dp))
-                        Column {
-                            Text(item?.title ?: "", style = TextStyle(color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Medium))
-                            if (item?.type == "Episode") Text(item!!.subtitle, style = TextStyle(color = Color(0xCCFFFFFF), fontSize = 18.sp))
-                        }
+                        Text(item?.let { titleLine(it) } ?: "", style = TextStyle(color = Color.White, fontSize = 34.sp), maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+                        Text(clock, style = osdText.copy(color = Color(0xCCFFFFFF)))
                     }
-                    // Bottom: slider + controls (Jellyfin web .videoOsdBottom)
+                    // Bottom: gradient from rgba(0,0,0,.8) to clear at 50%, like .videoOsdBottom
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-                        .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 36.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(fmt(pos), style = osdText)
-                            Spacer(Modifier.width(16.dp))
-                            SeekBar(pos, buf, dur, Modifier.weight(1f)) { ms -> player.seekTo(ms) }
-                            Spacer(Modifier.width(16.dp))
-                            Text(fmt(dur), style = osdText)
+                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.5f to Color(0x99000000), 1f to Color(0xCC000000)))
+                        .padding(start = 40.dp, end = 40.dp, top = 120.dp, bottom = 28.dp)) {
+                        // Trickplay thumbnail over the seek position while the bar is focused
+                        val it0 = item
+                        if (seekFocused && thumbs && it0?.trickplay != null && dur > 0) {
+                            BoxWithConstraints(Modifier.fillMaxWidth().height(200.dp)) {
+                                val w = 356.dp
+                                val x = (maxWidth - w) * (pos.toFloat() / dur).coerceIn(0f, 1f)
+                                Column(Modifier.offset(x = x).width(w), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    TrickThumb(it0, pos, Modifier.width(w).height(200.dp - 40.dp))
+                                    val ch = chapters.lastOrNull { c -> c.startMs <= pos }
+                                    Text(listOfNotNull(ch?.name, fmt(pos)).joinToString(" · "), style = osdText, maxLines = 1)
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
                         }
-                        Spacer(Modifier.height(18.dp))
+                        // Time left, slider, remaining time right ("-30:56")
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            OsdButton(Icons.Rounded.Replay10, "Rewind") { seekBy(-10_000) }
+                            Text(fmt(pos), style = osdText, modifier = Modifier.widthIn(min = 110.dp))
+                            Spacer(Modifier.width(14.dp))
+                            SeekBar(pos, buf, dur, chapters, Modifier.weight(1f), onFocus = { seekFocused = it }) { ms -> player.seekTo(ms) }
+                            Spacer(Modifier.width(14.dp))
+                            Text("-" + fmt((dur - pos).coerceAtLeast(0)), style = osdText, modifier = Modifier.widthIn(min = 110.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val (prev, next) = adj
+                            if (prev != null) OsdButton(Icons.Rounded.SkipPrevious, "Previous episode") { playOther(prev) }
+                            if (chapters.size > 1) OsdButton(Icons.Rounded.FirstPage, "Previous chapter") {
+                                val c = chapters.lastOrNull { it.startMs < pos - 3000 }; player.seekTo(c?.startMs ?: 0)
+                            }
+                            OsdButton(Icons.Rounded.FastRewind, "Rewind") { seekBy(-10_000) }
                             Box(Modifier.focusRequester(playFocus)) {
                                 OsdButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/pause", big = true) { togglePlay() }
                             }
-                            OsdButton(Icons.Rounded.Forward30, "Fast forward") { seekBy(30_000) }
-                            Spacer(Modifier.weight(1f))
-                            val ends = if (dur > 0) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(System.currentTimeMillis() + (dur - pos))) else ""
+                            OsdButton(Icons.Rounded.FastForward, "Fast forward") { seekBy(30_000) }
+                            if (chapters.size > 1) OsdButton(Icons.Rounded.LastPage, "Next chapter") {
+                                chapters.firstOrNull { it.startMs > pos + 1000 }?.let { player.seekTo(it.startMs) }
+                            }
+                            if (next != null) OsdButton(Icons.Rounded.SkipNext, "Next episode") { playOther(next) }
+                            Spacer(Modifier.width(18.dp))
+                            item?.rating?.let { r ->
+                                Icon(Icons.Rounded.Star, null, tint = Color(0xFFF2B01E), modifier = Modifier.size(30.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("%.1f".format(r), style = osdText)
+                                Spacer(Modifier.width(18.dp))
+                            }
+                            val ends = if (dur > 0) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(System.currentTimeMillis() + ((dur - pos) / speed).toLong())) else ""
                             if (ends.isNotBlank()) Text("Ends at $ends", style = osdText.copy(color = Color(0xB3FFFFFF)))
-                            Spacer(Modifier.width(20.dp))
-                            OsdButton(Icons.Rounded.Audiotrack, "Audio") { trackDialog = C.TRACK_TYPE_AUDIO }
+                            Spacer(Modifier.weight(1f))
+                            val sa = sleepAtMs
+                            val sleepLabel = when { sa == -1L -> "End"; sa > 0 -> "${((sa - System.currentTimeMillis()) / 60_000 + 1).coerceAtLeast(1)}m"; else -> null }
+                            Box(contentAlignment = Alignment.BottomCenter) {
+                                OsdButton(if (sa != 0L) Icons.Rounded.Bedtime else Icons.Rounded.BedtimeOff, "Sleep timer") {
+                                    // Off → 15 → 30 → 60 → 90 min → end of this video → off
+                                    val steps = listOf(15, 30, 60, 90)
+                                    val left = if (sa > 0) ((sa - System.currentTimeMillis()) / 60_000).toInt() else -1
+                                    sleepAtMs = when {
+                                        sa == -1L -> 0L
+                                        sa == 0L -> System.currentTimeMillis() + 15 * 60_000L
+                                        else -> steps.firstOrNull { it > left + 1 }?.let { System.currentTimeMillis() + it * 60_000L } ?: -1L
+                                    }
+                                }
+                                if (sleepLabel != null) Text(sleepLabel, style = osdText.copy(fontSize = 15.sp, color = accent))
+                            }
+                            OsdButton(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Add to favorites", tint = if (fav) accent else Color.White) {
+                                val f = !fav; fav = f; thread { jf.setFavorite(itemId, f) }
+                            }
+                            if (item?.trickplay != null) OsdButton(if (thumbs) Icons.Rounded.Image else Icons.Rounded.HideImage, "Episode preview") { thumbs = !thumbs }
                             OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { trackDialog = C.TRACK_TYPE_TEXT }
+                            OsdButton(Icons.Rounded.Audiotrack, "Audio") { trackDialog = C.TRACK_TYPE_AUDIO }
+                            OsdButton(Icons.Rounded.Settings, "Settings") { trackDialog = -1 }
                         }
                     }
                 }
             }
 
-            trackDialog?.let { type -> TrackPicker(type) { trackDialog = null } }
+            trackDialog?.let { type ->
+                if (type == -1) SpeedPicker(speed) { sp -> if (sp != null) { speed = sp; player.setPlaybackSpeed(sp) }; trackDialog = null }
+                else TrackPicker(type) { trackDialog = null }
+            }
         }
     }
 
-    private val osdText = TextStyle(color = Color.White, fontSize = 18.sp)
+    private fun titleLine(i: Jellyfin.Item): String = when {
+        i.type == "Episode" && i.seriesName != null ->
+            listOfNotNull(i.seriesName, if (i.season != null && i.episode != null) "S${i.season}:E${i.episode}" else null, i.name).joinToString(" - ")
+        else -> i.name + (i.year?.let { " ($it)" } ?: "")
+    }
+
+    private val osdText = TextStyle(color = Color.White, fontSize = 26.sp)
 
     private fun fmt(ms: Long): String {
         val s = ms / 1000; val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
@@ -269,24 +352,51 @@ class PlayerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun OsdButton(icon: ImageVector, desc: String, big: Boolean = false, onClick: () -> Unit) {
+    private fun OsdButton(icon: ImageVector, desc: String, big: Boolean = false, tint: Color = Color.White, onClick: () -> Unit) {
         var focused by remember { mutableStateOf(false) }
-        val size = if (big) 72.dp else 56.dp
-        Box(Modifier.padding(horizontal = 6.dp).size(size).clip(CircleShape)
-            .background(if (focused) JF_BLUE else Color.Transparent)
+        val size = if (big) 84.dp else 68.dp
+        Box(Modifier.padding(horizontal = 4.dp).size(size).clip(CircleShape)
+            .background(if (focused) accent else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = null, indication = null) { lastInput = System.currentTimeMillis(); onClick() },
             contentAlignment = Alignment.Center) {
-            Icon(icon, desc, tint = Color.White, modifier = Modifier.size(if (big) 46.dp else 32.dp))
+            Icon(icon, desc, tint = if (focused) Color.White else tint, modifier = Modifier.size(if (big) 56.dp else 38.dp))
         }
     }
 
+    /** Jellyfin trickplay frame for [posMs]: crops one tile out of the sprite sheet. */
     @Composable
-    private fun SeekBar(pos: Long, buf: Long, dur: Long, modifier: Modifier, onSeek: (Long) -> Unit) {
+    private fun TrickThumb(item: Jellyfin.Item, posMs: Long, modifier: Modifier) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val t = item.trickplay ?: return
+        val per = t.tileW * t.tileH
+        val frame = ((posMs / t.intervalMs).toInt()).coerceIn(0, (t.count - 1).coerceAtLeast(0))
+        val sheetNo = frame / per
+        var sheet by remember { mutableStateOf<Pair<Int, androidx.compose.ui.graphics.ImageBitmap>?>(null) }
+        LaunchedEffect(sheetNo) {
+            val url = jf.trickplaySheetUrl(item, sheetNo) ?: return@LaunchedEffect
+            val res = ctx.imageLoaderShared().execute(coil.request.ImageRequest.Builder(ctx).data(url).allowHardware(false).build())
+            ((res as? coil.request.SuccessResult)?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.asImageBitmap()?.let { sheet = sheetNo to it }
+        }
+        Box(modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black)) {
+            val sh = sheet ?: return@Box
+            val f = frame % per
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                drawImage(sh.second, srcOffset = androidx.compose.ui.unit.IntOffset((f % t.tileW) * t.width, (f / t.tileW) * t.height),
+                    srcSize = androidx.compose.ui.unit.IntSize(t.width, t.height),
+                    dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()))
+            }
+        }
+    }
+
+    private fun Context.imageLoaderShared() = coil.Coil.imageLoader(this)
+
+    @Composable
+    private fun SeekBar(pos: Long, buf: Long, dur: Long, chapters: List<Jellyfin.Chapter>, modifier: Modifier, onFocus: (Boolean) -> Unit, onSeek: (Long) -> Unit) {
         var focused by remember { mutableStateOf(false) }
         val frac = if (dur > 0) pos.toFloat() / dur else 0f
         val bfrac = if (dur > 0) buf.toFloat() / dur else 0f
-        Box(modifier.height(28.dp).onFocusChanged { focused = it.isFocused }
+        BoxWithConstraints(modifier.height(36.dp).onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 lastInput = System.currentTimeMillis()
@@ -296,12 +406,33 @@ class PlayerActivity : ComponentActivity() {
                     else -> false
                 }
             }.focusable(), contentAlignment = Alignment.CenterStart) {
-            val h = if (focused) 8.dp else 5.dp
-            Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(4.dp)).background(Color(0x40FFFFFF)))
-            Box(Modifier.fillMaxWidth(bfrac.coerceIn(0f, 1f)).height(h).clip(RoundedCornerShape(4.dp)).background(Color(0x66FFFFFF)))
-            Box(Modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).height(h).clip(RoundedCornerShape(4.dp)).background(JF_BLUE))
-            if (focused) Box(Modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).wrapContentWidth(Alignment.End)) {
-                Box(Modifier.size(20.dp).clip(CircleShape).background(Color.White))
+            val h = if (focused) 10.dp else 6.dp
+            // Track rgba(255,255,255,.4), buffered lighter, progress in the theme colour
+            Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(5.dp)).background(Color(0x66FFFFFF)))
+            Box(Modifier.fillMaxWidth(bfrac.coerceIn(0f, 1f)).height(h).clip(RoundedCornerShape(5.dp)).background(Color(0x40FFFFFF)))
+            Box(Modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).height(h).clip(RoundedCornerShape(5.dp)).background(accent))
+            // Chapter markers
+            if (dur > 0) chapters.filter { it.startMs > 0 }.forEach { c ->
+                Box(Modifier.offset(x = maxWidth * (c.startMs.toFloat() / dur).coerceIn(0f, 1f)).width(3.dp).height(h + 6.dp).background(Color(0xCCFFFFFF)))
+            }
+            Box(Modifier.offset(x = maxWidth * frac.coerceIn(0f, 1f) - (if (focused) 13.dp else 9.dp))
+                .size(if (focused) 26.dp else 18.dp).clip(CircleShape).background(if (focused) Color.White else accent))
+        }
+    }
+
+    @Composable
+    private fun SpeedPicker(current: Float, onDone: (Float?) -> Unit) {
+        val first = remember { FocusRequester() }
+        LaunchedEffect(Unit) { delay(50); runCatching { first.requestFocus() } }
+        Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
+            LazyColumn(Modifier.width(520.dp).fillMaxHeight().background(Color(0xF0101010)).padding(28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Text("Playback speed", style = osdText.copy(fontSize = 30.sp)) }
+                items(listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)) { sp ->
+                    Box(if (sp == current) Modifier.focusRequester(first) else Modifier) {
+                        TrackRow(if (sp == 1f) "Normal" else "${sp}x", sp == current) { onDone(sp) }
+                    }
+                }
             }
         }
     }
@@ -348,7 +479,7 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun TrackRow(label: String, selected: Boolean, onClick: () -> Unit) {
         var focused by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (focused) JF_BLUE else Color.Transparent)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (focused) accent else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = null, indication = null, onClick = onClick).padding(14.dp),
             verticalAlignment = Alignment.CenterVertically) {

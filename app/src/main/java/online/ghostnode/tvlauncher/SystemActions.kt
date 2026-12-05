@@ -63,6 +63,18 @@ object SystemActions {
         else start(ctx, Intent(Intent.ACTION_ASSIST))
     }
 
+    /** Typed question for Gemini: the same GLOBAL_SEARCH path Google TV's search box uses. */
+    fun askGemini(ctx: Context, query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) { openGemini(ctx); return }
+        val tries = listOf(
+            Intent("android.search.action.GLOBAL_SEARCH").putExtra(android.app.SearchManager.QUERY, q),
+            Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, q),
+            Intent(Intent.ACTION_SEARCH).putExtra(android.app.SearchManager.QUERY, q),
+        )
+        if (tries.none { resolves(ctx, it) && start(ctx, it) }) openGemini(ctx)
+    }
+
     fun openPlayStore(ctx: Context) {
         val i = ctx.packageManager.getLeanbackLaunchIntentForPackage("com.android.vending")
             ?: ctx.packageManager.getLaunchIntentForPackage("com.android.vending")

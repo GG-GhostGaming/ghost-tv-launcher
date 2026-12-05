@@ -26,6 +26,9 @@ class Jellyfin(private val prefs: Prefs) {
         val parentThumbId: String?, val parentThumbTag: String?,
         val trickplay: Trickplay?,
         val localTrailers: Int = 0,
+        val rating: Float? = null,
+        val favorite: Boolean = false,
+        val chapters: List<Chapter> = emptyList(),
     ) {
         val title: String get() = seriesName ?: name
         val subtitle: String get() = when {
@@ -37,6 +40,9 @@ class Jellyfin(private val prefs: Prefs) {
     }
 
     data class Server(val name: String, val address: String)
+    data class Chapter(val name: String, val startMs: Long)
+    /** A library ("view") on the server: Movies, Shows, ... */
+    data class Library(val id: String, val name: String, val type: String, val primaryTag: String?)
 
     val server get() = prefs.jfServer
     val signedIn get() = prefs.jfServer.isNotBlank() && prefs.jfToken.isNotBlank() && prefs.jfUserId.isNotBlank()
@@ -128,7 +134,7 @@ class Jellyfin(private val prefs: Prefs) {
 
     // ---- Content -----------------------------------------------------------
 
-    private val fields = "Overview,ProductionYear,Trickplay,PrimaryImageAspectRatio,LocalTrailerCount"
+    private val fields = "Overview,ProductionYear,Trickplay,PrimaryImageAspectRatio,LocalTrailerCount,CommunityRating"
 
     private fun parse(o: JSONObject): Item {
         val ud = o.optJSONObject("UserData")
@@ -160,6 +166,10 @@ class Jellyfin(private val prefs: Prefs) {
             parentThumbTag = o.optString("ParentThumbImageTag").ifBlank { null },
             trickplay = tp,
             localTrailers = o.optInt("LocalTrailerCount"),
+            rating = o.optDouble("CommunityRating", Double.NaN).takeIf { !it.isNaN() }?.toFloat(),
+            favorite = ud?.optBoolean("IsFavorite") ?: false,
+            chapters = o.optJSONArray("Chapters")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }
+                .map { Chapter(it.optString("Name"), it.optLong("StartPositionTicks") / 10_000) } } ?: emptyList(),
         )
     }
 
@@ -173,6 +183,31 @@ class Jellyfin(private val prefs: Prefs) {
     fun nextUp() = items(call("GET", "/Shows/NextUp?UserId=${prefs.jfUserId}&Limit=20&Fields=$fields&EnableResumable=false"))
     fun latestMovies() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Latest?Limit=20&IncludeItemTypes=Movie&Fields=$fields"))
     fun latestShows() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Latest?Limit=20&IncludeItemTypes=Episode&GroupItems=true&Fields=$fields"))
+    /** Recently added, all types (episodes grouped by show), newest first. */
+    fun recentlyAdded() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Latest?Limit=24&GroupItems=true&Fields=$fields"))
+    fun favorites() = items(call("GET", "/Users/${prefs.jfUserId}/Items?Recursive=true&Filters=IsFavorite&IncludeItemTypes=Movie,Series,Episode&SortBy=DateCreated&SortOrder=Descending&Limit=24&Fields=$fields"))
+    fun libraries(): List<Library> {
+        val o = JSONObject(call("GET", "/Users/${prefs.jfUserId}/Views") ?: return emptyList())
+        val a = o.optJSONArray("Items") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map {
+            Library(it.optString("Id"), it.optString("Name"), it.optString("CollectionType"), it.optJSONObject("ImageTags")?.optString("Primary")?.ifBlank { null })
+        }
+    }
+    fun libraryImageUrl(l: Library, w: Int = 400) = l.primaryTag?.let { "$server/Items/${l.id}/Images/Primary?maxWidth=$w&tag=$it&quality=85" }
+    fun userImageUrl(w: Int = 256) = "$server/Users/${prefs.jfUserId}/Images/Primary?maxWidth=$w&quality=90"
+
+    /** Previous and next episode around [i] (null when none or not an episode). */
+    fun adjacent(i: Item): Pair<Item?, Item?> {
+        val sid = i.seriesId ?: return null to null
+        val list = items(call("GET", "/Shows/$sid/Episodes?UserId=${prefs.jfUserId}&AdjacentTo=${i.id}&Fields=$fields"))
+        val idx = list.indexOfFirst { it.id == i.id }
+        if (idx < 0) return null to null
+        return list.getOrNull(idx - 1) to list.getOrNull(idx + 1)
+    }
+
+    fun setFavorite(id: String, fav: Boolean) =
+        call(if (fav) "POST" else "DELETE", "/Users/${prefs.jfUserId}/FavoriteItems/$id") != null
+
     fun randomVideos(limit: Int = 30) = items(call("GET",
         "/Users/${prefs.jfUserId}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&SortBy=Random&Limit=$limit&Fields=$fields"))
     fun search(q: String) = items(call("GET",
@@ -207,6 +242,12 @@ class Jellyfin(private val prefs: Prefs) {
 
     // ---- Playback ------------------------------------------------------------
 
+    /**
+     * Home-screen preview stream. No DeviceId and no PlaySessionId, and nothing is
+     * ever reported to /Sessions, so previews never touch watch progress.
+     */
+    fun previewStreamUrl(id: String) = "$server/Videos/$id/stream?static=true&api_key=${prefs.jfToken}"
+
     fun directStreamUrl(id: String) = "$server/Videos/$id/stream?static=true&api_key=${prefs.jfToken}&DeviceId=${prefs.deviceId}"
 
     fun hlsUrl(id: String, session: String) =
@@ -236,11 +277,11 @@ class Jellyfin(private val prefs: Prefs) {
         val owner = if (i.type == "Episode") i.seriesId else i.id
         if (owner != null) {
             val trailers = items(call("GET", "/Users/${prefs.jfUserId}/Items/$owner/LocalTrailers"))
-            trailers.firstOrNull()?.let { return directStreamUrl(it.id) to 0L }
+            trailers.firstOrNull()?.let { return previewStreamUrl(it.id) to 0L }
         }
         val start = if (i.positionTicks > 0) i.positionTicks / 10_000 else i.runTimeTicks / 10_000 / 10
-        return directStreamUrl(i.id) to start
+        return previewStreamUrl(i.id) to start
     }
 
-    fun item(id: String): Item? = call("GET", "/Users/${prefs.jfUserId}/Items/$id?Fields=$fields")?.let { parse(JSONObject(it)) }
+    fun item(id: String): Item? = call("GET", "/Users/${prefs.jfUserId}/Items/$id?Fields=$fields,Chapters")?.let { parse(JSONObject(it)) }
 }

@@ -72,3 +72,15 @@ disabled per-user like the others.
 | Customisation | hold OK / Edit tiles: move, remove, add (fixed tiles, any app, Home Assistant entities); Settings -> Quick settings panel: side, size, volume, notifications, dim, reset | built |
 
 Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switching Bluetooth off would disconnect the remote.
+
+## Home, Gemini, player (build 18)
+
+- Hold Home: a 500 ms timer starts on key-down (the remote sends no Home repeats), so the panel opens while the button is still held.
+- Home rows and top-bar buttons: order and on/off in Settings › Home screen. Default rows: Continue watching, Recently added, Next up, Your apps, Favorites, My media.
+- Google TV scrolling: the focused row moves to the top and the top bar slides away below the first row.
+- Previews: `previewStreamUrl` has no DeviceId/PlaySessionId and nothing is reported, so previews don't change watch progress. The hero text and scrims fade while a preview plays.
+- Settings › Appearance: screen size (80–120%), focus zoom, card titles, background, profile picture source, player colour. Live Shizuku status at the top of Settings.
+- Profile picture: `Android/data/online.ghostnode.tvlauncher/files/avatar.png` on the TV (not in the repo), else the Jellyfin user picture.
+- Gemini tab: search box sends `GLOBAL_SEARCH` with `SearchManager.QUERY`; suggestion cards are written from Jellyfin items.
+- Quick panel "From your apps" tiles: `QS_TILE` services, pressed with `cmd statusbar add-tile/click-tile` via Shizuku. Not yet tested on the TV.
+- Player: Jellyfin web layout (title line, red seek bar with chapter marks and trickplay thumbnail, remaining time, prev/next episode and chapter, rating, sleep timer, favourite, subtitles, audio, speed).

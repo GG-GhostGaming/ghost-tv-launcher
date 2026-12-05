@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 
-private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, Buttons, QuickPanel }
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, Buttons, QuickPanel, HomeScreen }
 
 @Composable
 fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAccent: (Long) -> Unit, onClose: () -> Unit) {
@@ -51,7 +51,8 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.HomeAssistant -> "Create a long-lived access token in Home Assistant → your profile → Security."
                     Page.Screensaver -> "Put videos in /sdcard/Movies/GhostSaver or a GhostSaver folder on a USB drive, or use random Jellyfin videos."
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
-                    Page.Appearance -> "Accent color and clock."
+                    Page.Appearance -> "Size, colours, focus zoom, profile picture, player colour and clock. Changes show right away."
+                    Page.HomeScreen -> "Turn Home rows and top-bar buttons on or off and move them up or down. The welcome text shows when nothing is selected."
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
                     Page.QuickPanel -> "The panel that opens from the gear on Home, by holding Home, or with the remote's Settings button. In the panel, hold OK on any tile (or pick Edit tiles) to add, remove and reorder tiles."
                     Page.Buttons -> "Pick \"Add a button\", press the remote button you want to change, then choose what it should do. Needs the Ghost TV accessibility service (turned on with Home)."
@@ -69,6 +70,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.HiddenApps -> HiddenAppsPage(prefs)
                     Page.Buttons -> ButtonsPage()
                     Page.QuickPanel -> QuickPanelPage(prefs)
+                    Page.HomeScreen -> HomeScreenPage(prefs)
                 }
             }
         }
@@ -105,6 +107,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
     LaunchedEffect(Unit) { delay(50); runCatching { focus.requestFocus() } }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item { ShizukuStatusRow() }
         item {
             Box(Modifier.focusRequester(focus)) {
                 SettingRow(Icons.Rounded.Home, if (homeOn) "Ghost TV is your Home screen" else "Make Ghost TV my Home screen",
@@ -115,11 +118,12 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
             }
         }
         item { SettingRow(Icons.Rounded.VideoLibrary, "Jellyfin", if (prefs.jfToken.isNotBlank()) "Signed in as ${prefs.jfUserName} · ${prefs.jfServer}" else "Not connected") { go(Page.Jellyfin) } }
+        item { SettingRow(Icons.Rounded.ViewAgenda, "Home screen", "Row order, top bar buttons, welcome text, previews") { go(Page.HomeScreen) } }
         item { SettingRow(Icons.Rounded.Dashboard, "Quick settings panel", "Tiles, side, size, volume, notifications") { go(Page.QuickPanel) } }
         item { SettingRow(Icons.Rounded.SettingsRemote, "Remote buttons", "Remap buttons to apps or actions") { go(Page.Buttons) } }
         item { SettingRow(Icons.Rounded.Lightbulb, "Smart home", if (prefs.haUrl.isNotBlank()) "Home Assistant · ${prefs.haUrl}" else "Home Assistant not connected") { go(Page.HomeAssistant) } }
         item { SettingRow(Icons.Rounded.Movie, "Screensaver", "Your own videos") { go(Page.Screensaver) } }
-        item { SettingRow(Icons.Rounded.Palette, "Appearance", "Accent color, clock") { go(Page.Appearance) } }
+        item { SettingRow(Icons.Rounded.Palette, "Appearance", "Size, colours, focus zoom, profile picture, player") { go(Page.Appearance) } }
         item { SettingRow(Icons.Rounded.Shield, "Privacy", "Turn TV tracking services on or off") { go(Page.Privacy) } }
         item { SettingRow(Icons.Rounded.VisibilityOff, "Hidden apps", "${prefs.hidden.size} hidden") { go(Page.HiddenApps) } }
         item { SettingRow(Icons.Rounded.SystemUpdate, "Check for updates", "Version $version · checks automatically every 20 min") {
@@ -128,7 +132,6 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         if (!homeOn) item { SettingRow(Icons.Rounded.Tv, "Open Google TV home", "The stock launcher is still here if you need it") { SystemActions.openGoogleTv(ctx) } }
         item { SettingRow(Icons.Rounded.Settings, "Android TV settings") { SystemActions.openSettings(ctx) } }
         if (status.isNotBlank()) item { Text(status, style = Type.body.copy(color = LocalAccent.current)) }
-        item { Text("Shizuku: ${if (shizuku) "connected" else "not connected"}", style = Type.small) }
     }
 }
 
@@ -270,21 +273,161 @@ private fun PrivacyPage() {
     }
 }
 
+/** Live Shizuku state, checked every 2 seconds. */
+@Composable
+private fun ShizukuStatusRow() {
+    val ctx = LocalContext.current
+    var running by remember { mutableStateOf(ShizukuShell.isRunning()) }
+    var granted by remember { mutableStateOf(ShizukuShell.hasPermission()) }
+    LaunchedEffect(Unit) { while (true) { running = ShizukuShell.isRunning(); granted = ShizukuShell.hasPermission(); delay(2000) } }
+    val (title, sub, color) = when {
+        granted -> Triple("Shizuku: connected", "Ghost TV can run its system actions, updates and tiles", Color(0xFF81C995))
+        running -> Triple("Shizuku: running, not allowed yet", "Select to ask for permission", Color(0xFFFDD663))
+        else -> Triple("Shizuku: not running", "Select to open Shizuku and start it. Updates, Home button and tiles wait for it", Color(0xFFF28B82))
+    }
+    SettingRow(Icons.Rounded.Circle, title, sub, trailing = {
+        Box(Modifier.size(20.dp).clip(CircleShape).background(color))
+    }) {
+        if (running && !granted) ShizukuShell.requestPermissionIfNeeded()
+        else listOf("af.shizuku.plus.api", "moe.shizuku.privileged.api").firstNotNullOfOrNull {
+            ctx.packageManager.getLeanbackLaunchIntentForPackage(it) ?: ctx.packageManager.getLaunchIntentForPackage(it)
+        }?.let { ctx.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+}
+
 @Composable
 private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit) {
     val colors = listOf(0xFF8AB4F8, 0xFFA142F4, 0xFFF28B82, 0xFFFDD663, 0xFF81C995, 0xFF78D9EC, 0xFFFF8BCB, 0xFFFFFFFF)
+    val playerColors = listOf(0xFFFF0000, 0xFF00A4DC, 0xFFAA5CC3, 0xFF81C995, 0xFFFDD663, 0xFFFFFFFF)
     var clock by remember { mutableStateOf(prefs.clock24h) }
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Text("Accent color", style = Type.rowTitle)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(8.dp)) {
-            items(colors) { c ->
-                Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.15f).background(Color(c))
-                    .then(if (prefs.accent == c) Modifier.border(4.dp, Color.Black, CircleShape) else Modifier)
-                    .clickable { prefs.accent = c; onAccent(c) })
+    var scale by remember { mutableIntStateOf(prefs.uiScale) }
+    var zoom by remember { mutableIntStateOf(prefs.focusZoom) }
+    var titles by remember { mutableStateOf(prefs.cardTitles) }
+    var bg by remember { mutableIntStateOf(prefs.bgStyle) }
+    var avatar by remember { mutableIntStateOf(prefs.avatarSource) }
+    var player by remember { mutableLongStateOf(prefs.playerAccent) }
+    var accent by remember { mutableLongStateOf(prefs.accent) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item { Text("Accent color", style = Type.rowTitle) }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(8.dp)) {
+                items(colors) { c ->
+                    Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.15f).background(Color(c))
+                        .then(if (accent == c) Modifier.border(4.dp, Color.Black, CircleShape) else Modifier)
+                        .clickable { prefs.accent = c; accent = c; onAccent(c) })
+                }
             }
         }
-        SettingRow(Icons.Rounded.Schedule, "24-hour clock", if (clock) "On" else "Off", trailing = { Switch(clock, null) }) {
-            clock = !clock; prefs.clock24h = clock
+        item {
+            SettingRow(Icons.Rounded.ZoomOutMap, "Screen size", "$scale% · select to change (100% = Google TV size)") {
+                scale = if (scale >= 120) 80 else scale + 5; prefs.uiScale = scale; UiState.bump()
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.CenterFocusStrong, "Focus zoom", listOf("None", "Subtle", "Normal", "Large")[zoom]) {
+                zoom = (zoom + 1) % 4; prefs.focusZoom = zoom; UiState.bump()
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.Title, "Titles on cards", if (titles) "On" else "Off", trailing = { Switch(titles, null) }) {
+                titles = !titles; prefs.cardTitles = titles; UiState.bump()
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.Wallpaper, "Background", listOf("Accent glow", "Dark", "Black")[bg] + " · when nothing is selected") {
+                bg = (bg + 1) % 3; prefs.bgStyle = bg; UiState.bump()
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.AccountCircle, "Profile picture", listOf(
+                "Google account photo (Android/data/online.ghostnode.tvlauncher/files/avatar.png)",
+                "Jellyfin user picture", "First letter of your name")[avatar]) {
+                avatar = (avatar + 1) % 3; prefs.avatarSource = avatar; UiState.bump()
+            }
+        }
+        item { Text("Player colour", style = Type.rowTitle) }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(8.dp)) {
+                items(playerColors) { c ->
+                    Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.15f).background(Color(c))
+                        .then(if (player == c) Modifier.border(4.dp, Color.Black, CircleShape) else Modifier)
+                        .clickable { prefs.playerAccent = c; player = c })
+                }
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.Schedule, "24-hour clock", if (clock) "On" else "Off", trailing = { Switch(clock, null) }) {
+                clock = !clock; prefs.clock24h = clock; UiState.bump()
+            }
+        }
+    }
+}
+
+/** A list of on/off entries that can be moved up and down. [order] holds the enabled ids in order. */
+@Composable
+private fun OrderList(all: List<online.ghostnode.tvlauncher.HomeLayout.Entry>, order: List<String>, onChange: (List<String>) -> Unit) {
+    val shown = order.mapNotNull { id -> all.firstOrNull { it.id == id } } + all.filter { it.id !in order }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        shown.forEach { e ->
+            val on = e.id in order
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    SettingRow(e.icon, e.label, if (on) "Shown · position ${order.indexOf(e.id) + 1}" else "Hidden", trailing = { Switch(on, null) }) {
+                        onChange(if (on) order - e.id else order + e.id)
+                    }
+                }
+                if (on) {
+                    Spacer(Modifier.width(10.dp))
+                    MoveButton(Icons.Rounded.KeyboardArrowUp, "Move up") {
+                        val i = order.indexOf(e.id); if (i > 0) onChange(order.toMutableList().apply { add(i - 1, removeAt(i)) })
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    MoveButton(Icons.Rounded.KeyboardArrowDown, "Move down") {
+                        val i = order.indexOf(e.id); if (i < order.lastIndex) onChange(order.toMutableList().apply { add(i + 1, removeAt(i)) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoveButton(icon: ImageVector, desc: String, onClick: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.1f) { f = it }.background(if (f) Color.White else Surface2)
+        .clickable(interactionSource = null, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, desc, tint = if (f) Color.Black else TextHi, modifier = Modifier.size(34.dp))
+    }
+}
+
+@Composable
+private fun HomeScreenPage(prefs: Prefs) {
+    var rows by remember { mutableStateOf(prefs.homeRows) }
+    var icons by remember { mutableStateOf(prefs.topIcons) }
+    var brand by remember { mutableStateOf(prefs.welcomeBrand) }
+    var title by remember { mutableStateOf(prefs.welcomeTitle) }
+    var sub by remember { mutableStateOf(prefs.welcomeSub) }
+    var previews by remember { mutableStateOf(prefs.previews) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item { Text("Rows", style = Type.rowTitle) }
+        item { OrderList(online.ghostnode.tvlauncher.HomeLayout.rows, rows) { rows = it; prefs.homeRows = it; UiState.bump() } }
+        item { Text("Top bar buttons", style = Type.rowTitle) }
+        item { OrderList(online.ghostnode.tvlauncher.HomeLayout.icons, icons) { icons = it; prefs.topIcons = it; UiState.bump() } }
+        item {
+            SettingRow(Icons.Rounded.SmartDisplay, "Video previews", if (previews) "Plays the selected item behind the title after a few seconds. Muted, never reported to Jellyfin" else "Off: pictures only",
+                trailing = { Switch(previews, null) }) { previews = !previews; prefs.previews = previews; UiState.bump() }
+        }
+        item { Text("Welcome text", style = Type.rowTitle) }
+        item { Field("Small line (also next to the clock)", brand) { brand = it; prefs.welcomeBrand = it; UiState.bump() } }
+        item { Field("Title", title) { title = it; prefs.welcomeTitle = it; UiState.bump() } }
+        item { Field("Subtitle", sub) { sub = it; prefs.welcomeSub = it; UiState.bump() } }
+        item {
+            SettingRow(Icons.Rounded.RestartAlt, "Reset Home screen layout", "Default rows, buttons and text") {
+                rows = online.ghostnode.tvlauncher.HomeLayout.defaultRows; icons = online.ghostnode.tvlauncher.HomeLayout.defaultIcons
+                brand = "Ghost TV"; title = "Welcome home"; sub = "Your apps and your media, no ads."
+                prefs.homeRows = rows; prefs.topIcons = icons; prefs.welcomeBrand = brand; prefs.welcomeTitle = title; prefs.welcomeSub = sub
+                UiState.bump()
+            }
         }
     }
 }

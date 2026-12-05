@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import online.ghostnode.tvlauncher.ui.GhostTheme
 import online.ghostnode.tvlauncher.ui.HomeRoot
 import online.ghostnode.tvlauncher.ui.SettingsScreen
+import androidx.compose.runtime.remember
 import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
@@ -45,7 +46,8 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
 
         setContent {
-            GhostTheme(Color(accent)) {
+            val v = online.ghostnode.tvlauncher.ui.UiState.version
+            GhostTheme(Color(accent), remember(v) { prefs.uiScale / 100f }, remember(v) { online.ghostnode.tvlauncher.ui.UiState.opts(prefs) }) {
                 if (showSettings) SettingsScreen(prefs, settingsPage, onAccent = { accent = it }, onClose = { showSettings = false; refreshKey++ })
                 else {
                     // Back on Home does nothing (a launcher has nowhere to go back to).

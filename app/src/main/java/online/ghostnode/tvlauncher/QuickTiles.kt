@@ -20,7 +20,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * and set of tiles follow Google TV's panel. The TV's own settings pages are
  * opened by their public intent actions (found with dumpsys on the G10).
  *
- * Tile ids: fixed ids below, plus "app:<package>" and "ha:<entity_id>".
+ * Tile ids: fixed ids below, plus "app:<package>", "ha:<entity_id>" and
+ * "qs:<component>" for quick settings tiles that installed apps offer (the
+ * same list a phone shows under "Add tiles").
  */
 object QuickTiles {
     private const val TAG = "GhostPanel"
@@ -54,6 +56,31 @@ object QuickTiles {
         "bluetooth", "accessibility", "sleep", "power")
 
     fun def(id: String): Def? = byId[id]
+
+    // ---- Tiles from installed apps (android.service.quicksettings.TileService) ----
+
+    class AppTile(val component: String, val label: String, val icon: android.graphics.drawable.Drawable?)
+
+    fun appTiles(ctx: Context): List<AppTile> = try {
+        val pm = ctx.packageManager
+        pm.queryIntentServices(Intent("android.service.quicksettings.action.QS_TILE"), 0)
+            .filter { it.serviceInfo.packageName != ctx.packageName }
+            .map { r ->
+                val si = r.serviceInfo
+                AppTile(ComponentName(si.packageName, si.name).flattenToShortString(),
+                    r.loadLabel(pm).toString().ifBlank { si.packageName }, runCatching { r.loadIcon(pm) }.getOrNull())
+            }
+            .sortedBy { it.label.lowercase() }
+    } catch (t: Throwable) { Log.w(TAG, "tile services", t); emptyList() }
+
+    /**
+     * Presses an app's tile. The TV's SystemUI hosts tiles even without a
+     * visible panel; `cmd statusbar` (shell user, via Shizuku) adds the tile to
+     * SystemUI's list if needed and clicks it, so the app's TileService runs
+     * exactly as it would from a phone's panel.
+     */
+    private fun clickAppTile(component: String) =
+        shell("cmd statusbar add-tile $component >/dev/null 2>&1; cmd statusbar click-tile $component")
 
     // ---- Sleep timer ---------------------------------------------------------
 
@@ -133,6 +160,7 @@ object QuickTiles {
     fun run(ctx: Context, prefs: Prefs, id: String): Boolean {
         when {
             id.startsWith("app:") -> { Remaps.perform(ctx, id); return true }
+            id.startsWith("qs:") -> { clickAppTile(id.removePrefix("qs:")); return false }
             id.startsWith("ha:") -> {
                 val ha = HomeAssistant(prefs)
                 val eid = id.removePrefix("ha:")

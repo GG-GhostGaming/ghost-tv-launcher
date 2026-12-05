@@ -74,7 +74,7 @@ class QuickPanelActivity : ComponentActivity() {
         val prefs = Prefs(this)
         if (prefs.qsNotifications) ensureNotificationAccess(this, true)
         setContent {
-            GhostTheme(Color(prefs.accent)) {
+            GhostTheme(Color(prefs.accent), prefs.uiScale / 100f, online.ghostnode.tvlauncher.ui.UiState.opts(prefs)) {
                 QuickPanel(prefs, closing, onClose = { closing = true }, onClosed = { finishQuiet() }, onLaunched = { finishQuiet() })
             }
         }
@@ -158,6 +158,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
     var btOn by remember { mutableStateOf(QuickTiles.bluetoothOn(ctx)) }
     var sleep by remember { mutableIntStateOf(QuickTiles.sleepLeft(prefs)) }
     var apps by remember { mutableStateOf<Map<String, AppEntry>>(emptyMap()) }
+    var appTiles by remember { mutableStateOf<Map<String, TileInfo>>(emptyMap()) }
     var ha by remember { mutableStateOf<Map<String, HomeAssistant.Entity>>(emptyMap()) }
     var restartArmed by remember { mutableLongStateOf(0L) }
     val haClient = remember { HomeAssistant(prefs) }
@@ -167,6 +168,17 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
     LaunchedEffect(editing) {
         if (editing || tiles.any { it.startsWith("app:") })
             apps = withContext(Dispatchers.Default) { Apps.load(ctx).associateBy { it.pkg } }
+    }
+    LaunchedEffect(editing) {
+        if (editing || tiles.any { it.startsWith("qs:") })
+            appTiles = withContext(Dispatchers.Default) {
+                QuickTiles.appTiles(ctx).associate { t ->
+                    "qs:${t.component}" to TileInfo(t.label, if (t.icon == null) Icons.Rounded.Extension else null,
+                        t.icon?.let { d -> runCatching { d.toBitmap(96, 96).asImageBitmap() }.getOrNull() },
+                        ctx.packageManager.let { pm -> runCatching { pm.getApplicationLabel(pm.getApplicationInfo(t.component.substringBefore('/'), 0)).toString() }.getOrNull() },
+                        null, mono = true)
+                }
+            }
     }
     LaunchedEffect(editing) {
         if (haClient.configured && (editing || tiles.any { it.startsWith("ha:") }))
@@ -201,6 +213,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
     fun tileInfo(id: String): TileInfo? = when {
         id.startsWith("app:") -> apps[id.removePrefix("app:")]?.let { TileInfo(it.label, null, it.icon, null, null) }
             ?: TileInfo(id.removePrefix("app:").substringAfterLast('.'), Icons.Rounded.Apps, null, null, null)
+        id.startsWith("qs:") -> appTiles[id] ?: TileInfo(id.substringAfterLast('.'), Icons.Rounded.Extension, null, null, null)
         id.startsWith("ha:") -> {
             val e = ha[id.removePrefix("ha:")]
             TileInfo(e?.name ?: id.removePrefix("ha:"), Icons.Rounded.Lightbulb, null, e?.state?.replaceFirstChar { it.uppercase() },
@@ -269,7 +282,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
             }
         }
 
-        if (editing) AddTiles(tiles, cols, apps, ha, haClient.configured) { id ->
+        if (editing) AddTiles(tiles, cols, apps, appTiles, ha, haClient.configured) { id ->
             tiles.add(id); save()
         }
 
@@ -291,7 +304,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
     }
 }
 
-private data class TileInfo(val label: String, val icon: ImageVector?, val image: ImageBitmap?, val sub: String?, val on: Boolean?)
+private data class TileInfo(val label: String, val icon: ImageVector?, val image: ImageBitmap?, val sub: String?, val on: Boolean?, val mono: Boolean = false)
 
 @Composable
 private fun Header(prefs: Prefs, net: String, sleep: Int, settingsFocus: FocusRequester, onSettings: () -> Unit, onGhost: () -> Unit) {
@@ -346,6 +359,7 @@ private fun Tile(info: TileInfo, lifted: Boolean, editing: Boolean, modifier: Mo
         .combinedClickable(interactionSource = null, indication = null, onLongClick = onLong, onClick = onClick)
         .padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         when {
+            info.image != null && info.mono -> Icon(androidx.compose.ui.graphics.painter.BitmapPainter(info.image), null, tint = fg, modifier = Modifier.size(40.dp))
             info.image != null -> Image(info.image, null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
             info.icon != null -> Icon(info.icon, null, tint = if (info.on == true && !focused && !lifted) accent else fg, modifier = Modifier.size(40.dp))
         }
@@ -412,9 +426,11 @@ private fun Chip(icon: ImageVector, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AddTiles(tiles: List<String>, cols: Int, apps: Map<String, AppEntry>, ha: Map<String, HomeAssistant.Entity>, haOn: Boolean, add: (String) -> Unit) {
+private fun AddTiles(tiles: List<String>, cols: Int, apps: Map<String, AppEntry>, appTiles: Map<String, TileInfo>, ha: Map<String, HomeAssistant.Entity>, haOn: Boolean, add: (String) -> Unit) {
     val options = buildList {
         QuickTiles.all.filter { it.id !in tiles }.forEach { add(Triple(it.id, TileInfo(it.label, it.icon, null, it.hint, null), "Tiles")) }
+        // Tiles that installed apps offer, like a phone's "Add tiles" list.
+        appTiles.filter { it.key !in tiles }.forEach { (id, info) -> add(Triple(id, info, "From your apps")) }
         if (haOn) ha.values.filter { "ha:${it.id}" !in tiles }.forEach { add(Triple("ha:${it.id}", TileInfo(it.name, Icons.Rounded.Lightbulb, null, it.domain, null), "Smart home")) }
         apps.values.sortedBy { it.label.lowercase() }.filter { "app:${it.pkg}" !in tiles }
             .forEach { add(Triple("app:${it.pkg}", TileInfo(it.label, null, it.icon, null, null), "Apps")) }

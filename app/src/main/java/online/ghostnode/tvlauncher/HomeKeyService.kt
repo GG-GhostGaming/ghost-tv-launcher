@@ -81,17 +81,20 @@ class HomeKeyService : AccessibilityService() {
         if (code == KeyEvent.KEYCODE_HOME) {
             when (e.action) {
                 KeyEvent.ACTION_DOWN -> {
-                    if (e.repeatCount == 0) { homeDownAt = e.eventTime; homeLongFired = false }
-                    else if (!homeLongFired && (e.isLongPress || e.eventTime - homeDownAt >= LONG_MS)) {
-                        homeLongFired = true; SystemActions.openQuickPanel(this)
+                    // The remote sends no key repeats for Home, so a timer decides "held":
+                    // the panel opens while the button is still down, like Google TV.
+                    if (e.repeatCount == 0 && !homeDown) {
+                        homeDown = true; homeLongFired = false
+                        handler.removeCallbacks(homeHold)
+                        handler.postDelayed(homeHold, LONG_MS)
                     }
                 }
                 KeyEvent.ACTION_UP -> {
+                    handler.removeCallbacks(homeHold)
                     if (!homeLongFired) {
-                        if (e.eventTime - homeDownAt >= LONG_MS) SystemActions.openQuickPanel(this)
-                        else if (action != null) Remaps.perform(this, action) else openHome()
+                        if (action != null) Remaps.perform(this, action) else openHome()
                     }
-                    homeLongFired = false
+                    homeDown = false; homeLongFired = false
                 }
             }
             return true
@@ -103,8 +106,12 @@ class HomeKeyService : AccessibilityService() {
         return true
     }
 
-    private var homeDownAt = 0L
-    private var homeLongFired = false
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var homeDown = false
+    @Volatile private var homeLongFired = false
+    private val homeHold = Runnable {
+        if (homeDown && !homeLongFired) { homeLongFired = true; SystemActions.openQuickPanel(this) }
+    }
 
     private fun openHome() {
         startActivity(Intent(this, MainActivity::class.java)

@@ -75,7 +75,7 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("qs_wide", false)
         set(v) = p.edit().putBoolean("qs_wide", v).apply()
     var qsVolume: Boolean
-        get() = p.getBoolean("qs_volume", false)
+        get() = p.getBoolean("qs_volume", true)
         set(v) = p.edit().putBoolean("qs_volume", v).apply()
     var qsNotifications: Boolean
         get() = p.getBoolean("qs_notif", true)
@@ -83,6 +83,52 @@ class Prefs(ctx: Context) {
     var qsDim: Boolean
         get() = p.getBoolean("qs_dim", true)
         set(v) = p.edit().putBoolean("qs_dim", v).apply()
+    // Home screen layout
+    /** Home rows in order. Ids: resume, latest, nextup, apps, favorites, libraries, movies, episodes. */
+    var homeRows: List<String>
+        get() = p.getString("home_rows", null)?.split(',')?.filter { it.isNotBlank() } ?: HomeLayout.defaultRows
+        set(v) = p.edit().putString("home_rows", v.joinToString(",")).apply()
+    /** Top bar icons in order. Ids: inputs, playstore, screensaver, ghost, quickpanel. */
+    var topIcons: List<String>
+        get() = p.getString("top_icons", null)?.split(',')?.filter { it.isNotBlank() } ?: HomeLayout.defaultIcons
+        set(v) = p.edit().putString("top_icons", v.joinToString(",")).apply()
+    var welcomeBrand: String
+        get() = p.getString("welcome_brand", "Ghost TV")!!
+        set(v) = p.edit().putString("welcome_brand", v).apply()
+    var welcomeTitle: String
+        get() = p.getString("welcome_title", "Welcome home")!!
+        set(v) = p.edit().putString("welcome_title", v).apply()
+    var welcomeSub: String
+        get() = p.getString("welcome_sub", "Your apps and your media, no ads.")!!
+        set(v) = p.edit().putString("welcome_sub", v).apply()
+    /** Whole-UI scale in percent (100 = Google TV size). */
+    var uiScale: Int
+        get() = p.getInt("ui_scale", 100)
+        set(v) = p.edit().putInt("ui_scale", v).apply()
+    /** Focus zoom: 0 none, 1 subtle, 2 normal, 3 large. */
+    var focusZoom: Int
+        get() = p.getInt("focus_zoom", 2)
+        set(v) = p.edit().putInt("focus_zoom", v).apply()
+    var cardTitles: Boolean
+        get() = p.getBoolean("card_titles", true)
+        set(v) = p.edit().putBoolean("card_titles", v).apply()
+    /** Background when nothing is focused: 0 accent glow, 1 plain dark, 2 black. */
+    var bgStyle: Int
+        get() = p.getInt("bg_style", 0)
+        set(v) = p.edit().putInt("bg_style", v).apply()
+    /** Avatar: 0 Google photo (captured), 1 Jellyfin user picture, 2 initial letter. */
+    var avatarSource: Int
+        get() = p.getInt("avatar_src", 0)
+        set(v) = p.edit().putInt("avatar_src", v).apply()
+    /** Player accent, Jellyfin web theme colour (red on this server). */
+    var playerAccent: Long
+        get() = p.getLong("player_accent", 0xFFFF0000)
+        set(v) = p.edit().putLong("player_accent", v).apply()
+    /** Home previews: play trailers/video behind the hero after resting on an item. */
+    var previews: Boolean
+        get() = p.getBoolean("previews", true)
+        set(v) = p.edit().putBoolean("previews", v).apply()
+
     /** Sleep timer: elapsedRealtime when the TV goes to standby, 0 = off. */
     var sleepAt: Long
         get() = p.getLong("sleep_at", 0L)

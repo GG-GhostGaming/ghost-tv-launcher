@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -63,7 +64,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Tab(val label: String) { Home("Home"), Apps("Apps"), SmartHome("Smart Home") }
+enum class Tab(val label: String) { Gemini("Gemini"), Home("Home"), Apps("Apps"), SmartHome("Smart Home") }
 
 /** Google TV's layout grid (1920 x 1080 design pixels), measured from the stock launcher. */
 private object G {
@@ -84,6 +85,8 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
     var tab by remember { mutableStateOf(Tab.Home) }
     var backdrop by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    var collapsed by remember { mutableStateOf(false) }
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     var appsVersion by remember { mutableIntStateOf(0) }
     val homeTabFocus = remember { FocusRequester() }
@@ -92,15 +95,18 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
         val n = tabRequest?.first ?: return@LaunchedEffect
         if (n == "Home!") {
             // Home button: Home tab, back at the top, focus on the Home tab.
-            tab = Tab.Home; toTop = tabRequest.second
+            tab = Tab.Home; toTop = tabRequest.second; collapsed = false
             delay(60); runCatching { homeTabFocus.requestFocus() }
         } else Tab.entries.firstOrNull { it.name == n }?.let { tab = it }
     }
+    LaunchedEffect(tab) { if (tab != Tab.Home) { collapsed = false; preview = null } }
 
     LaunchedEffect(refreshKey, appsVersion) {
         apps = withContext(Dispatchers.Default) { Apps.ordered(Apps.load(ctx), prefs) }
     }
 
+    // Scrims lighten while a preview plays, like Google TV's billboard.
+    val scrim by androidx.compose.animation.core.animateFloatAsState(if (playing && preview != null) 0.55f else 1f, tween(600), label = "scrim")
     Box(Modifier.fillMaxSize().background(Bg)) {
         // Backdrop: crossfades between items as focus moves. Downsampled to 1280 px.
         Crossfade(backdrop, animationSpec = tween(450), label = "backdrop") { url ->
@@ -109,16 +115,24 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
                 contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             ) else DefaultBackdrop()
         }
-        HeroVideo(preview)
+        if (prefs.previews) HeroVideo(preview, onPlaying = { playing = it })
         // Scrims so text stays readable (cheap gradients instead of blur).
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.92f), 0.55f to Bg.copy(alpha = 0.35f), 1f to Color.Transparent)))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = scrim }.background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.92f), 0.55f to Bg.copy(alpha = 0.35f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Bg)))
 
         Column(Modifier.fillMaxSize()) {
-            TopBar(prefs, tab, homeTabFocus, onTab = { tab = it })
+            // Google TV: the top bar slides away once you move below the first row.
+            androidx.compose.animation.AnimatedVisibility(!collapsed,
+                enter = androidx.compose.animation.expandVertically(tween(260)) + fadeIn(tween(260)),
+                exit = androidx.compose.animation.shrinkVertically(tween(260)) + fadeOut(tween(180))) {
+                TopBar(prefs, jf, tab, homeTabFocus, onTab = { tab = it }, onOpenSettings = onOpenSettings)
+            }
             AnimatedContent(tab, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) }, label = "tab") { t ->
                 when (t) {
-                    Tab.Home -> HomeTab(prefs, jf, apps, toTop, onBackdrop = { backdrop = it }, onPreview = { preview = it }, onAppsChanged = { appsVersion++ }, onOpenSettings = onOpenSettings)
+                    Tab.Gemini -> GeminiTab(prefs, jf)
+                    Tab.Home -> HomeTab(prefs, jf, apps, toTop, playing && preview != null, collapsed,
+                        onCollapsed = { collapsed = it }, onBackdrop = { backdrop = it }, onPreview = { preview = it; if (it == null) playing = false },
+                        onAppsChanged = { appsVersion++ }, onOpenSettings = onOpenSettings)
                     Tab.Apps -> AppsTab(prefs, apps, onAppsChanged = { appsVersion++ })
                     Tab.SmartHome -> SmartHomeTab(prefs, onOpenSettings)
                 }
@@ -130,42 +144,80 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
 @Composable
 private fun DefaultBackdrop() {
     val a = LocalAccent.current
-    Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(a.copy(alpha = 0.35f), Bg), center = Offset(1500f, 200f), radius = 1400f)))
+    when (LocalUi.current.bgStyle) {
+        1 -> Box(Modifier.fillMaxSize().background(Bg))
+        2 -> Box(Modifier.fillMaxSize().background(Color.Black))
+        else -> Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(a.copy(alpha = 0.35f), Bg), center = Offset(1500f, 200f), radius = 1400f)))
+    }
 }
 
 // ---- Top bar (Google TV geometry) ---------------------------------------------
 
+/**
+ * Profile picture. Google TV shows the Google account photo; Ghost TV can't read
+ * the account, so the photo is a file on the TV (Android/data/<pkg>/files/avatar.png),
+ * else the Jellyfin user picture, else the first letter of the name.
+ */
 @Composable
-private fun TopBar(prefs: Prefs, tab: Tab, homeTabFocus: FocusRequester, onTab: (Tab) -> Unit) {
+fun Avatar(prefs: Prefs, jf: Jellyfin, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val accent = LocalAccent.current
+    val file = remember { ctx.getExternalFilesDir(null)?.let { java.io.File(it, "avatar.png") } }
+    val src = prefs.avatarSource
+    val model: Any? = when {
+        src == 0 && file?.exists() == true -> file
+        src <= 1 && jf.signedIn -> jf.userImageUrl()
+        else -> null
+    }
+    var failed by remember(model) { mutableStateOf(false) }
+    Box(modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
+        val initial = prefs.jfUserName.firstOrNull()?.uppercase() ?: "G"
+        Text(initial, style = Type.tab.copy(color = Color.Black, fontSize = (size.value * 0.42f).sp))
+        if (model != null && !failed) AsyncImage(model = ImageRequest.Builder(ctx).data(model).size(256).build(), contentDescription = null,
+            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { failed = true })
+    }
+}
+
+@Composable
+private fun TopBar(prefs: Prefs, jf: Jellyfin, tab: Tab, homeTabFocus: FocusRequester, onTab: (Tab) -> Unit, onOpenSettings: () -> Unit) {
     val ctx = LocalContext.current
     val accent = LocalAccent.current
     val notes by GhostNotifications.list.collectAsState()
+    val icons = remember(UiState.version) { prefs.topIcons }
     Row(Modifier.fillMaxWidth().padding(start = G.keyline, end = G.keyline, top = G.barTop).height(G.barH),
         verticalAlignment = Alignment.CenterVertically) {
-        // Avatar (80) → profiles (falls back to Settings while Google TV is off)
-        val initial = prefs.jfUserName.firstOrNull()?.uppercase() ?: "G"
-        Box(Modifier.size(80.dp).focusGlow(CircleShape, 1.08f).background(accent.copy(alpha = 0.85f))
-            .clickable { SystemActions.openProfiles(ctx) }, contentAlignment = Alignment.Center) {
-            Text(initial, style = Type.tab.copy(color = Color.Black, fontSize = 34.sp))
-        }
+        // Avatar (80) → Ghost TV settings (the profile chooser lives in the disabled Google TV app)
+        Avatar(prefs, jf, 80.dp, Modifier.focusGlow(CircleShape, 1.08f).clickable { onOpenSettings() })
         Spacer(Modifier.width(24.dp))
         // Tabs pill: 88 tall, 8 padding, 72-tall items
         Row(Modifier.height(G.barH).clip(RoundedCornerShape(50)).background(Surface2).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PillButton(icon = Icons.Rounded.AutoAwesome, label = "Gemini", selected = false) { SystemActions.openGemini(ctx) }
             Tab.entries.forEach { t ->
-                PillButton(label = t.label, selected = tab == t, modifier = if (t == Tab.Home) Modifier.focusRequester(homeTabFocus) else Modifier,
+                PillButton(label = t.label, selected = tab == t, icon = if (t == Tab.Gemini) Icons.Rounded.AutoAwesome else null,
+                    modifier = if (t == Tab.Home) Modifier.focusRequester(homeTabFocus) else Modifier,
                     onFocus = { if (it) onTab(t) }) { onTab(t) }
             }
         }
-        Spacer(Modifier.width(24.dp))
-        // Icon pill: Screensaver, Quick settings (with notification count), like Google TV
-        Row(Modifier.height(G.barH).clip(RoundedCornerShape(50)).background(Surface2).padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            PillIcon(Icons.Rounded.Wallpaper, "Screensaver") { SystemActions.startScreensaverNow() }
-            Box {
-                PillIcon(Icons.Rounded.Settings, "Quick settings") { SystemActions.openQuickPanel(ctx) }
-                if (notes.isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).size(28.dp).clip(CircleShape).background(accent),
-                    contentAlignment = Alignment.Center) { Text("${notes.size}", style = Type.small.copy(color = Color.Black, fontSize = 16.sp)) }
+        if (icons.isNotEmpty()) {
+            Spacer(Modifier.width(24.dp))
+            // Icon pill, customisable in Settings › Home screen
+            Row(Modifier.height(G.barH).clip(RoundedCornerShape(50)).background(Surface2).padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                icons.forEach { id ->
+                    val e = HomeLayout.icon(id) ?: return@forEach
+                    Box {
+                        PillIcon(e.icon, e.label) {
+                            when (id) {
+                                "inputs" -> SystemActions.openInputs(ctx)
+                                "playstore" -> SystemActions.openPlayStore(ctx)
+                                "screensaver" -> SystemActions.startScreensaverNow()
+                                "ghost" -> onOpenSettings()
+                                "quickpanel" -> SystemActions.openQuickPanel(ctx)
+                            }
+                        }
+                        if (id == "quickpanel" && notes.isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).size(28.dp).clip(CircleShape).background(accent),
+                            contentAlignment = Alignment.Center) { Text("${notes.size}", style = Type.small.copy(color = Color.Black, fontSize = 16.sp)) }
+                    }
+                }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -205,87 +257,154 @@ private fun Clock(prefs: Prefs) {
         Spacer(Modifier.width(20.dp))
         Box(Modifier.width(4.dp).height(24.dp).background(TextMid))
         Spacer(Modifier.width(20.dp))
-        Text("Ghost TV", style = Type.clock.copy(fontSize = 36.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+        Text(prefs.welcomeBrand.ifBlank { "Ghost TV" }, style = Type.clock.copy(fontSize = 36.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
     }
 }
 
 // ---- Home tab -----------------------------------------------------------------
 
-private data class Row_(val title: String, val items: List<Jellyfin.Item>)
+/** One Home row: Jellyfin items, Jellyfin libraries, or the apps row. */
+private sealed class HomeRow(val id: String, val title: String) {
+    class Media(id: String, title: String, val items: List<Jellyfin.Item>) : HomeRow(id, title)
+    class Libraries(val libs: List<Jellyfin.Library>) : HomeRow("libraries", "My media")
+    object AppsRow_ : HomeRow("apps", "Your apps")
+}
+
+private fun loadRow(jf: Jellyfin, id: String): HomeRow? = runCatching {
+    val title = HomeLayout.row(id)?.label ?: return null
+    when (id) {
+        "apps" -> HomeRow.AppsRow_
+        "libraries" -> if (jf.signedIn) HomeRow.Libraries(jf.libraries()).takeIf { it.libs.isNotEmpty() } else null
+        else -> {
+            if (!jf.signedIn) return null
+            val items = when (id) {
+                "resume" -> jf.resume()
+                "latest" -> jf.recentlyAdded()
+                "nextup" -> jf.nextUp()
+                "favorites" -> jf.favorites()
+                "movies" -> jf.latestMovies()
+                "episodes" -> jf.latestShows()
+                else -> emptyList()
+            }
+            if (items.isEmpty()) null else HomeRow.Media(id, title, items)
+        }
+    }
+}.getOrNull()
 
 @Composable
-private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Long, onBackdrop: (String?) -> Unit, onPreview: (Pair<String, Long>?) -> Unit, onAppsChanged: () -> Unit, onOpenSettings: () -> Unit) {
+private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Long, previewPlaying: Boolean, collapsed: Boolean,
+                    onCollapsed: (Boolean) -> Unit, onBackdrop: (String?) -> Unit, onPreview: (Pair<String, Long>?) -> Unit,
+                    onAppsChanged: () -> Unit, onOpenSettings: () -> Unit) {
     val ctx = LocalContext.current
-    var rows by remember { mutableStateOf<List<Row_>?>(null) }
+    val order = remember(UiState.version) { prefs.homeRows }
+    // Until Jellyfin answers, show just the apps row (if it's in the layout).
+    var rows by remember { mutableStateOf<List<HomeRow>>(if ("apps" in order) listOf(HomeRow.AppsRow_) else emptyList()) }
     var hero by remember { mutableStateOf<Jellyfin.Item?>(null) }
+    var focusedRow by remember { mutableIntStateOf(0) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(toTop) { if (toTop != 0L) list.scrollToItem(0) }
+    LaunchedEffect(toTop) { if (toTop != 0L) { focusedRow = 0; list.scrollToItem(0) } }
 
-    LaunchedEffect(jf.signedIn) {
-        if (!jf.signedIn) { rows = emptyList(); return@LaunchedEffect }
-        rows = withContext(Dispatchers.IO) {
-            listOf(
-                Row_("Continue watching", jf.resume()),
-                Row_("Next up", jf.nextUp()),
-                Row_("Latest movies", jf.latestMovies()),
-                Row_("Latest episodes", jf.latestShows()),
-            ).filter { it.items.isNotEmpty() }
-        }
-        val first = rows?.firstOrNull()?.items?.firstOrNull()
+    LaunchedEffect(jf.signedIn, order) {
+        rows = withContext(Dispatchers.IO) { order.mapNotNull { loadRow(jf, it) } }
+        val first = rows.firstNotNullOfOrNull { (it as? HomeRow.Media)?.items?.firstOrNull() }
         if (hero == null && first != null) { hero = first; onBackdrop(jf.backdropUrl(first)) }
         // Rows arrive above "Your apps"; the list would stay anchored to the apps row.
         list.scrollToItem(0)
     }
 
+    // Google TV scrolling: the focused row moves up to the top; past the first row
+    // the top bar slides away.
+    val offset = if (!jf.signedIn) 1 else 0
+    LaunchedEffect(focusedRow) {
+        onCollapsed(focusedRow > 0)
+        list.animateScrollToItem(focusedRow + if (focusedRow > 0) offset else 0)
+    }
+
     // Debounce backdrop changes so fast scrolling doesn't load every image; after a
-    // longer dwell, play the trailer (or the video itself) behind the hero text.
+    // longer dwell, play the trailer (or the video itself from where you left off)
+    // behind the hero text. Previews use a stream URL with no device/session, and
+    // never report playback, so they don't touch watch progress on the server.
     LaunchedEffect(hero) {
         onPreview(null)
         delay(250); val h = hero ?: return@LaunchedEffect
         onBackdrop(jf.backdropUrl(h))
+        if (!prefs.previews) return@LaunchedEffect
         delay(2750)
         onPreview(withContext(Dispatchers.IO) { runCatching { jf.previewSource(h) }.getOrNull() })
     }
     DisposableEffect(Unit) { onDispose { onPreview(null) } }
 
-    // The top bar ends at 152; hero from 238 to 576; rows below, two visible at rest.
+    // Hero text fades back while the preview plays (Google TV keeps only the title).
+    val textAlpha by androidx.compose.animation.core.animateFloatAsState(if (previewPlaying) 0.0f else 1f, tween(700), label = "heroText")
+    val heroH by androidx.compose.animation.core.animateDpAsState(if (collapsed) 300.dp else G.listTop - G.heroTop, tween(260), label = "heroH")
     Column(Modifier.fillMaxSize()) {
-        HeroText(hero, Modifier.padding(start = G.keyline, top = G.heroTop - G.barTop - G.barH).height(G.listTop - G.heroTop))
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 8.dp, bottom = 60.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        HeroText(prefs, hero, textAlpha, Modifier.padding(start = G.keyline, top = if (collapsed) 64.dp else G.heroTop - G.barTop - G.barH).height(heroH))
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 8.dp, bottom = 600.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             if (!jf.signedIn) item {
                 ConnectJellyfinCard(onOpenSettings)
             }
-            rows?.forEach { r ->
-                item(key = r.title) {
-                    MediaRow(r.title, r.items, jf, onFocus = { hero = it }) { item ->
-                        PlayerActivity.start(ctx, item.id, item.positionTicks)
+            rows.forEachIndexed { idx, r ->
+                item(key = r.id) {
+                    val rowMod = Modifier.onFocusChanged { if (it.hasFocus) focusedRow = idx }
+                    when (r) {
+                        is HomeRow.Media -> MediaRow(r.title, r.items, jf, rowMod, onFocus = { hero = it }) { item ->
+                            PlayerActivity.start(ctx, item.id, item.positionTicks)
+                        }
+                        is HomeRow.Libraries -> LibraryRow(r.libs, jf, rowMod) { hero = null; onPreview(null) }
+                        HomeRow.AppsRow_ -> Box(rowMod) {
+                            AppsRow(prefs, apps, onFocusApp = { hero = null; onPreview(null) }, onAppsChanged = onAppsChanged)
+                        }
                     }
                 }
             }
-            item(key = "apps") { AppsRow(prefs, apps, onFocusApp = { hero = null; onPreview(null) }, onAppsChanged = onAppsChanged) }
         }
     }
 }
 
 @Composable
-private fun HeroText(item: Jellyfin.Item?, modifier: Modifier) {
+private fun HeroText(prefs: Prefs, item: Jellyfin.Item?, bodyAlpha: Float, modifier: Modifier) {
     AnimatedContent(item, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, modifier = modifier, label = "hero") { i ->
         Column(Modifier.widthIn(max = 1000.dp)) {
             // Source line (Google TV shows the provider's logo here).
-            Text(if (i == null) "Ghost TV" else "Jellyfin", style = Type.heroSub.copy(fontSize = 28.sp, color = TextMid,
+            Text(if (i == null) prefs.welcomeBrand else "Jellyfin", style = Type.heroSub.copy(fontSize = 28.sp, color = TextMid,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
             Spacer(Modifier.height(16.dp))
             if (i == null) {
-                Text("Welcome home", style = Type.heroTitle.copy(fontSize = 76.sp, lineHeight = 91.sp))
+                Text(prefs.welcomeTitle, style = Type.heroTitle.copy(fontSize = 76.sp, lineHeight = 91.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(18.dp))
-                Text("Your apps and your media, no ads.", style = Type.heroSub.copy(fontSize = 32.sp))
+                Text(prefs.welcomeSub, style = Type.heroSub.copy(fontSize = 32.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
             } else {
                 Text(i.title, style = Type.heroTitle.copy(fontSize = 76.sp, lineHeight = 91.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(18.dp))
-                Text(i.subtitle, style = Type.heroSub.copy(fontSize = 32.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (i.overview != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(i.overview, style = Type.body.copy(fontSize = 22.sp, lineHeight = 30.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.graphicsLayer { alpha = bodyAlpha }) {
+                    Spacer(Modifier.height(18.dp))
+                    Text(i.subtitle, style = Type.heroSub.copy(fontSize = 32.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (i.overview != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(i.overview, style = Type.body.copy(fontSize = 22.sp, lineHeight = 30.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryRow(libs: List<Jellyfin.Library>, jf: Jellyfin, modifier: Modifier, onFocus: () -> Unit) {
+    val ctx = LocalContext.current
+    Column(modifier) {
+        RowTitle("My media")
+        LazyRow(contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
+            items(libs, key = { it.id }) { l ->
+                val shape = RoundedCornerShape(18.dp)
+                Box(Modifier.size(G.cardW, G.cardH).focusGlow(shape, 1.1f) { if (it) onFocus() }.background(Surface2)
+                    .clickable(interactionSource = null, indication = null) {
+                        // No library browser yet: open the Jellyfin app if it's installed.
+                        ctx.packageManager.getLeanbackLaunchIntentForPackage("org.jellyfin.androidtv")?.let { ctx.startActivity(it) }
+                    }) {
+                    AsyncImage(model = ImageRequest.Builder(ctx).data(jf.libraryImageUrl(l)).size(400, 225).crossfade(200).build(),
+                        contentDescription = l.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Text(l.name, style = Type.label.copy(fontSize = 24.sp), modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(14.dp))
                 }
             }
         }
@@ -312,8 +431,8 @@ private fun RowTitle(text: String) =
         modifier = Modifier.padding(start = G.keyline, top = 16.dp))
 
 @Composable
-private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, onFocus: (Jellyfin.Item) -> Unit, onClick: (Jellyfin.Item) -> Unit) {
-    Column {
+private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, modifier: Modifier, onFocus: (Jellyfin.Item) -> Unit, onClick: (Jellyfin.Item) -> Unit) {
+    Column(modifier) {
         RowTitle(title)
         // Vertical padding leaves room for the focus zoom so nothing gets clipped.
         LazyRow(contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
@@ -343,7 +462,7 @@ private fun MediaCard(item: Jellyfin.Item, jf: Jellyfin, onFocus: (Jellyfin.Item
                 Box(Modifier.fillMaxHeight().fillMaxWidth(item.progress).background(Color(0xFFE53935)))
             }
         }
-        Text(item.title, style = Type.small.copy(color = TextHi), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        if (LocalUi.current.cardTitles) Text(item.title, style = Type.small.copy(color = TextHi), maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.TopStart).background(Brush.verticalGradient(listOf(Color(0xAA000000), Color.Transparent))).fillMaxWidth().padding(10.dp))
     }
 }
@@ -554,7 +673,7 @@ private fun MenuPill(label: String, modifier: Modifier, onClick: () -> Unit) {
 /** Muted preview video behind the hero. One player, reused; stopped when we leave Home. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun HeroVideo(source: Pair<String, Long>?) {
+private fun HeroVideo(source: Pair<String, Long>?, onPlaying: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     var visible by remember { mutableStateOf(false) }
     val player = remember {
@@ -562,20 +681,20 @@ private fun HeroVideo(source: Pair<String, Long>?) {
             volume = 0f
             repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
             addListener(object : androidx.media3.common.Player.Listener {
-                override fun onRenderedFirstFrame() { visible = true }
+                override fun onRenderedFirstFrame() { visible = true; onPlaying(true) }
             })
         }
     }
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { player.stop(); visible = false }
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { player.stop(); visible = false; onPlaying(false) }
         }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs); player.release() }
     }
     LaunchedEffect(source) {
-        visible = false
+        visible = false; onPlaying(false)
         if (source == null) { player.stop(); player.clearMediaItems(); return@LaunchedEffect }
         player.setMediaItem(androidx.media3.common.MediaItem.fromUri(source.first), source.second)
         player.prepare(); player.play()
