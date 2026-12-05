@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -94,9 +96,9 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
     LaunchedEffect(tabRequest) {
         val n = tabRequest?.first ?: return@LaunchedEffect
         if (n == "Home!") {
-            // Home button: Home tab, back at the top, focus on the Home tab.
+            // Home button / coming back: Home tab, back at the top, focus on the
+            // first item of the first row (HomeTab does the focusing).
             tab = Tab.Home; toTop = tabRequest.second; collapsed = false
-            delay(60); runCatching { homeTabFocus.requestFocus() }
         } else Tab.entries.firstOrNull { it.name == n }?.let { tab = it }
     }
     LaunchedEffect(tab) { if (tab != Tab.Home) { collapsed = false; preview = null } }
@@ -106,7 +108,10 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
     }
 
     // Scrims lighten while a preview plays, like Google TV's billboard.
-    val scrim by androidx.compose.animation.core.animateFloatAsState(if (playing && preview != null) 0.55f else 1f, tween(600), label = "scrim")
+    // Theater: while a Home preview plays, everything but the focused row goes away
+    // and that row slides to the bottom (Google TV's billboard autoplay).
+    val theater = playing && preview != null && tab == Tab.Home
+    val scrim by androidx.compose.animation.core.animateFloatAsState(if (theater) 0.35f else 1f, tween(600), label = "scrim")
     Box(Modifier.fillMaxSize().background(Bg)) {
         // Backdrop: crossfades between items as focus moves. Downsampled to 1280 px.
         Crossfade(backdrop, animationSpec = tween(450), label = "backdrop") { url ->
@@ -122,7 +127,7 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
 
         Column(Modifier.fillMaxSize()) {
             // Google TV: the top bar slides away once you move below the first row.
-            androidx.compose.animation.AnimatedVisibility(!collapsed,
+            androidx.compose.animation.AnimatedVisibility(!collapsed && !theater,
                 enter = androidx.compose.animation.expandVertically(tween(260)) + fadeIn(tween(260)),
                 exit = androidx.compose.animation.shrinkVertically(tween(260)) + fadeOut(tween(180))) {
                 TopBar(prefs, jf, tab, homeTabFocus, onTab = { tab = it }, onOpenSettings = onOpenSettings)
@@ -130,7 +135,7 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
             AnimatedContent(tab, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) }, label = "tab") { t ->
                 when (t) {
                     Tab.Gemini -> GeminiTab(prefs, jf)
-                    Tab.Home -> HomeTab(prefs, jf, apps, toTop, playing && preview != null, collapsed,
+                    Tab.Home -> HomeTab(prefs, jf, apps, toTop, theater, collapsed,
                         onCollapsed = { collapsed = it }, onBackdrop = { backdrop = it }, onPreview = { preview = it; if (it == null) playing = false },
                         onAppsChanged = { appsVersion++ }, onOpenSettings = onOpenSettings)
                     Tab.Apps -> AppsTab(prefs, apps, onAppsChanged = { appsVersion++ })
@@ -304,7 +309,24 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Lon
     var hero by remember { mutableStateOf<Jellyfin.Item?>(null) }
     var focusedRow by remember { mutableIntStateOf(0) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(toTop) { if (toTop != 0L) { focusedRow = 0; list.scrollToItem(0) } }
+    // Home pressed / back from an app: every row back to its start, focus on the
+    // first item of the first row. Rows may still be loading, so keep trying.
+    val firstReq = remember { FocusRequester() }
+    var resetKey by remember { mutableLongStateOf(0L) }
+    var wantFirstUntil by remember { mutableLongStateOf(0L) }
+    suspend fun focusFirst() {
+        repeat(40) {
+            delay(75)
+            if (runCatching { firstReq.requestFocus() }.isSuccess) return
+        }
+    }
+    LaunchedEffect(toTop) {
+        if (toTop == 0L) return@LaunchedEffect
+        focusedRow = 0; resetKey = toTop
+        wantFirstUntil = android.os.SystemClock.elapsedRealtime() + 8000
+        list.scrollToItem(0)
+        focusFirst()
+    }
 
     LaunchedEffect(jf.signedIn, order) {
         rows = withContext(Dispatchers.IO) { order.mapNotNull { loadRow(jf, it) } }
@@ -312,6 +334,7 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Lon
         if (hero == null && first != null) { hero = first; onBackdrop(jf.backdropUrl(first)) }
         // Rows arrive above "Your apps"; the list would stay anchored to the apps row.
         list.scrollToItem(0)
+        if (android.os.SystemClock.elapsedRealtime() < wantFirstUntil) { focusedRow = 0; focusFirst() }
     }
 
     // Google TV scrolling: the focused row moves up to the top; past the first row
@@ -339,22 +362,44 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Lon
     // Hero text fades back while the preview plays (Google TV keeps only the title).
     val textAlpha by androidx.compose.animation.core.animateFloatAsState(if (previewPlaying) 0.0f else 1f, tween(700), label = "heroText")
     val heroH by androidx.compose.animation.core.animateDpAsState(if (collapsed) 300.dp else G.listTop - G.heroTop, tween(260), label = "heroH")
-    Column(Modifier.fillMaxSize()) {
+    // Back while a preview plays: stop it and bring the rows back.
+    androidx.activity.compose.BackHandler(enabled = previewPlaying) { onPreview(null) }
+    // Theater: how far the focused row has to move to sit at the bottom of the screen.
+    var screenH by remember { mutableIntStateOf(0) }
+    var listTop by remember { mutableIntStateOf(0) }
+    val bottomGap = with(androidx.compose.ui.platform.LocalDensity.current) { 36.dp.toPx() }
+    val focusedIndex = focusedRow + offset
+    val theaterShift by remember(focusedIndex) { derivedStateOf {
+        val info = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focusedIndex }
+        if (info == null || screenH == 0) 0f else (screenH - listTop - info.offset - info.size - bottomGap).coerceAtLeast(0f)
+    } }
+    val shift by androidx.compose.animation.core.animateFloatAsState(if (previewPlaying) theaterShift else 0f, tween(550), label = "theater")
+    Column(Modifier.fillMaxSize().onGloballyPositioned { screenH = it.size.height }
+        // Up from the first row while the top bar is hidden: end the preview first,
+        // which brings the bar back.
+        .onPreviewKeyEvent { e ->
+            if (previewPlaying && focusedRow == 0 && e.key == Key.DirectionUp) { if (e.type == KeyEventType.KeyDown) onPreview(null); true } else false
+        }) {
         HeroText(prefs, hero, textAlpha, Modifier.padding(start = G.keyline, top = if (collapsed) 64.dp else G.heroTop - G.barTop - G.barH).height(heroH))
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 8.dp, bottom = 600.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        LazyColumn(Modifier.fillMaxSize()
+            .onGloballyPositioned { listTop = it.positionInParent().y.toInt() }
+            .graphicsLayer { translationY = shift }, state = list, contentPadding = PaddingValues(top = 8.dp, bottom = 600.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             if (!jf.signedIn) item {
-                ConnectJellyfinCard(onOpenSettings)
+                val a by androidx.compose.animation.core.animateFloatAsState(if (previewPlaying) 0f else 1f, tween(350), label = "rowA")
+                Box(Modifier.graphicsLayer { alpha = a }) { ConnectJellyfinCard(onOpenSettings) }
             }
             rows.forEachIndexed { idx, r ->
                 item(key = r.id) {
-                    val rowMod = Modifier.onFocusChanged { if (it.hasFocus) focusedRow = idx }
+                    val a by androidx.compose.animation.core.animateFloatAsState(if (previewPlaying && idx != focusedRow) 0f else 1f, tween(350), label = "rowA")
+                    val rowMod = Modifier.graphicsLayer { alpha = a }.onFocusChanged { if (it.hasFocus) focusedRow = idx }
+                    val first = if (idx == 0) firstReq else null
                     when (r) {
-                        is HomeRow.Media -> MediaRow(r.title, r.items, jf, rowMod, onFocus = { hero = it }) { item ->
+                        is HomeRow.Media -> MediaRow(r.title, r.items, jf, rowMod, first, resetKey, onFocus = { hero = it }) { item ->
                             PlayerActivity.start(ctx, item.id, item.positionTicks)
                         }
-                        is HomeRow.Libraries -> LibraryRow(r.libs, jf, rowMod) { hero = null; onPreview(null) }
+                        is HomeRow.Libraries -> LibraryRow(r.libs, jf, rowMod, first, resetKey) { hero = null; onPreview(null) }
                         HomeRow.AppsRow_ -> Box(rowMod) {
-                            AppsRow(prefs, apps, onFocusApp = { hero = null; onPreview(null) }, onAppsChanged = onAppsChanged)
+                            AppsRow(prefs, apps, first, resetKey, onFocusApp = { hero = null; onPreview(null) }, onAppsChanged = onAppsChanged)
                         }
                     }
                 }
@@ -391,14 +436,17 @@ private fun HeroText(prefs: Prefs, item: Jellyfin.Item?, bodyAlpha: Float, modif
 }
 
 @Composable
-private fun LibraryRow(libs: List<Jellyfin.Library>, jf: Jellyfin, modifier: Modifier, onFocus: () -> Unit) {
+private fun LibraryRow(libs: List<Jellyfin.Library>, jf: Jellyfin, modifier: Modifier, first: FocusRequester?, resetKey: Long, onFocus: () -> Unit) {
     val ctx = LocalContext.current
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(resetKey) { if (resetKey != 0L) rowState.scrollToItem(0) }
     Column(modifier) {
         RowTitle("My media")
-        LazyRow(contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
+        LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
             items(libs, key = { it.id }) { l ->
                 val shape = RoundedCornerShape(18.dp)
-                Box(Modifier.size(G.cardW, G.cardH).focusGlow(shape, 1.1f) { if (it) onFocus() }.background(Surface2)
+                Box(Modifier.size(G.cardW, G.cardH).then(if (first != null && l == libs.first()) Modifier.focusRequester(first) else Modifier)
+                    .focusGlow(shape, 1.1f) { if (it) onFocus() }.background(Surface2)
                     .clickable(interactionSource = null, indication = null) {
                         // No library browser yet: open the Jellyfin app if it's installed.
                         ctx.packageManager.getLeanbackLaunchIntentForPackage("org.jellyfin.androidtv")?.let { ctx.startActivity(it) }
@@ -433,22 +481,27 @@ private fun RowTitle(text: String) =
         modifier = Modifier.padding(start = G.keyline, top = 16.dp))
 
 @Composable
-private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, modifier: Modifier, onFocus: (Jellyfin.Item) -> Unit, onClick: (Jellyfin.Item) -> Unit) {
+private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, modifier: Modifier, first: FocusRequester?, resetKey: Long,
+                     onFocus: (Jellyfin.Item) -> Unit, onClick: (Jellyfin.Item) -> Unit) {
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(resetKey) { if (resetKey != 0L) rowState.scrollToItem(0) }
     Column(modifier) {
         RowTitle(title)
         // Vertical padding leaves room for the focus zoom so nothing gets clipped.
-        LazyRow(contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
-            items(items, key = { it.id }) { item -> MediaCard(item, jf, onFocus, onClick) }
+        LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
+            items(items, key = { it.id }) { item ->
+                MediaCard(item, jf, if (first != null && item === items.first()) Modifier.focusRequester(first) else Modifier, onFocus, onClick)
+            }
         }
     }
 }
 
 @Composable
-private fun MediaCard(item: Jellyfin.Item, jf: Jellyfin, onFocus: (Jellyfin.Item) -> Unit, onClick: (Jellyfin.Item) -> Unit) {
+private fun MediaCard(item: Jellyfin.Item, jf: Jellyfin, modifier: Modifier, onFocus: (Jellyfin.Item) -> Unit, onClick: (Jellyfin.Item) -> Unit) {
     val ctx = LocalContext.current
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(18.dp)
-    Box(Modifier.size(G.cardW, G.cardH)
+    Box(Modifier.size(G.cardW, G.cardH).then(modifier)
         .focusGlow(shape, 1.1f) { focused = it; if (it) onFocus(item) }
         .background(Surface2)
         .clickable(interactionSource = null, indication = null) { onClick(item) }) {
@@ -511,7 +564,7 @@ private fun TrickplayPreview(item: Jellyfin.Item, jf: Jellyfin) {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, onFocusApp: (AppEntry) -> Unit, onAppsChanged: () -> Unit) {
+private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, first: FocusRequester?, resetKey: Long, onFocusApp: (AppEntry) -> Unit, onAppsChanged: () -> Unit) {
     val ctx = LocalContext.current
     var menuFor by remember { mutableStateOf<AppEntry?>(null) }
     var moving by remember { mutableStateOf<String?>(null) }
@@ -520,6 +573,7 @@ private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, onFocusApp: (AppEntry) -
     fun req(pkg: String) = reqs.getOrPut(pkg) { FocusRequester() }
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
     var refocus by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(resetKey) { if (resetKey != 0L) rowState.scrollToItem(0) }
     LaunchedEffect(refocus) { moving?.let { delay(30); runCatching { req(it).requestFocus() } } }
 
     fun place() {
@@ -553,7 +607,8 @@ private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, onFocusApp: (AppEntry) -
                 val isMoving = moving == a.pkg
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(G.appSize)) {
                     Box(contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(G.appSize).focusRequester(req(a.pkg)).focusGlow(CircleShape, 1.1f) { if (it) onFocusApp(a) }
+                        Box(Modifier.size(G.appSize).focusRequester(req(a.pkg))
+                            .then(if (first != null && a.pkg == order.firstOrNull()?.pkg) Modifier.focusRequester(first) else Modifier).focusGlow(CircleShape, 1.1f) { if (it) onFocusApp(a) }
                             .background(Surface1)
                             .then(if (isMoving) Modifier.border(4.dp, Color.White, CircleShape) else Modifier)
                             .onHoldOk { if (moving == null) menuFor = a }

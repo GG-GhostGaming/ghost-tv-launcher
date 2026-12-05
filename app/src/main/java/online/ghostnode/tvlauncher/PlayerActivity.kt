@@ -85,8 +85,10 @@ class PlayerActivity : ComponentActivity() {
 
     private lateinit var player: ExoPlayer
     private lateinit var jf: Jellyfin
-    private lateinit var itemId: String
-    private val session = UUID.randomUUID().toString().replace("-", "")
+    // The item playing; changes in place when the next episode starts (one player,
+    // one decoder: a second player overlapping the first has reset this TV).
+    private var itemId by mutableStateOf("")
+    private var session = UUID.randomUUID().toString().replace("-", "")
     private var method = "DirectPlay"
     private var triedHls = false
 
@@ -150,8 +152,10 @@ class PlayerActivity : ComponentActivity() {
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state != Player.STATE_ENDED) return
+                // Episode over: the next one plays (Up Next counted down to this),
+                // unless Up Next was hidden or the sleep timer is "end of this video".
                 val next = nextEpisode
-                if (repeat == 2 && next != null) playOther(next) else finish()
+                if (next != null && !upNextHidden && sleepAtMs != -1L) switchTo(next) else finish()
             }
         })
         player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.directStreamUrl(itemId))), startMs)
@@ -177,6 +181,7 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(30_000); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-10_000); return true }
         }
+        if (upNextShown && !osd) return super.dispatchKeyEvent(event)
         if (!osd && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000); return true }
@@ -231,9 +236,28 @@ class PlayerActivity : ComponentActivity() {
     }
     private var sleepAtMs by mutableLongStateOf(0L)   // wall clock; 0 = off; -1 = end of this video
 
-    private fun playOther(i: Jellyfin.Item) {
-        start(this, i.id, if (i.played) 0 else i.positionTicks)
-        finish()
+    private fun playOther(i: Jellyfin.Item) = switchTo(i)
+
+    // Up Next (Jellyfin web's upNextDialog): shown near the end of an episode.
+    private var upNextHidden by mutableStateOf(false)
+    private var upNextShown by mutableStateOf(false)
+
+    /** Plays [next] in this player: report the old one stopped, start the new one. */
+    private fun switchTo(next: Jellyfin.Item) {
+        val oldId = itemId; val oldPos = player.currentPosition * 10_000; val oldSession = session
+        thread { jf.reportStopped(oldId, oldPos, oldSession) }
+        session = UUID.randomUUID().toString().replace("-", "")
+        method = "DirectPlay"; triedHls = false; quality = 0
+        upNextHidden = false; upNextShown = false; nextEpisode = null
+        if (sleepAtMs == -1L) sleepAtMs = 0L
+        itemId = next.id
+        val startMs = if (next.played) 0L else next.positionTicks / 10_000
+        Log.i(TAG, "next item=${next.id} at ${startMs}ms")
+        player.setMediaItem(MediaItem.fromUri(Uri.parse(jf.directStreamUrl(next.id))), startMs)
+        player.prepare(); player.play()
+        val s = session
+        thread { jf.reportStart(next.id, startMs * 10_000, "DirectPlay", s) }
+        osd = true
     }
 
     @Composable
@@ -260,10 +284,16 @@ class PlayerActivity : ComponentActivity() {
             if (trackDialog == null) opener?.let { o -> delay(60); runCatching { o.requestFocus() }; opener = null }
         }
 
-        LaunchedEffect(Unit) {
-            val i = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { jf.item(itemId) }
+        var outroMs by remember { mutableStateOf<Long?>(null) }
+        LaunchedEffect(itemId) {
+            val id = itemId
+            adj = null to null; outroMs = null
+            val i = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { jf.item(id) }
             item = i; fav = i?.favorite == true
-            if (i?.type == "Episode") adj = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { jf.adjacent(i) }.getOrDefault(null to null) }
+            if (i?.type == "Episode") {
+                adj = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { jf.adjacent(i) }.getOrDefault(null to null) }
+                outroMs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { jf.outroStartMs(id) }
+            }
             nextEpisode = adj.second
         }
         // Progress ticker + report to Jellyfin every 10 s; sleep timer.
@@ -285,8 +315,16 @@ class PlayerActivity : ComponentActivity() {
         LaunchedEffect(seekFlash) { if (seekFlash != null) { delay(900); seekFlash = null } }
         LaunchedEffect(osd) { if (osd) { delay(50); runCatching { playFocus.requestFocus() } } }
 
+        // Up Next: from the credits (Outro segment) if the server knows them, else
+        // the last 30 s (40 s for episodes over 50 min), like the web player.
+        val nextUp = adj.second
+        val showAtMs = outroMs?.takeIf { dur > 0 && it < dur } ?: (dur - if (dur > 50 * 60_000) 40_000 else 30_000)
+        val upNext = nextUp != null && repeat != 1 && sleepAtMs != -1L && !upNextHidden && dur > 120_000 && pos >= showAtMs && pos < dur
+        LaunchedEffect(upNext) { upNextShown = upNext; if (upNext) osd = false }
+
         BackHandler {
             when {
+                upNext && trackDialog == null -> upNextHidden = true
                 trackDialog != null -> trackDialog = null
                 osd -> osd = false
                 else -> finish()
@@ -398,10 +436,54 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
 
+            if (upNext && nextUp != null && trackDialog == null)
+                UpNextCard(nextUp, ((dur - pos) / speed / 1000).toLong().coerceAtLeast(0), Modifier.align(Alignment.BottomEnd).padding(end = 60.dp, bottom = if (osd) 230.dp else 60.dp),
+                    onPlay = { switchTo(nextUp) }, onHide = { upNextHidden = true })
+
             trackDialog?.let { type ->
                 if (type == -1) SettingsMenu(speed, onSpeed = { sp -> speed = sp; player.setPlaybackSpeed(sp) }) { trackDialog = null }
                 else TrackPicker(type) { trackDialog = null }
             }
+        }
+    }
+
+    /** "Up Next" card, like the Jellyfin web player's: picture, episode, countdown, Start now / Hide. */
+    @Composable
+    private fun UpNextCard(next: Jellyfin.Item, secondsLeft: Long, modifier: Modifier, onPlay: () -> Unit, onHide: () -> Unit) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val startFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { delay(120); runCatching { startFocus.requestFocus() } }
+        Row(modifier.width(900.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xE6101010)).padding(22.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            coil.compose.AsyncImage(model = coil.request.ImageRequest.Builder(ctx).data(jf.cardUrl(next)).size(400, 225).build(),
+                contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.size(320.dp, 180.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF222222)))
+            Spacer(Modifier.width(26.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Up Next", style = osdText.copy(fontSize = 22.sp, color = Color(0xB3FFFFFF)))
+                Spacer(Modifier.height(4.dp))
+                val ep = if (next.season != null && next.episode != null) "S${next.season}:E${next.episode} - " else ""
+                Text(ep + next.name, style = osdText.copy(fontSize = 30.sp, fontWeight = FontWeight.Medium), maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                Text("Next episode playing in $secondsLeft second" + (if (secondsLeft == 1L) "" else "s"), style = osdText.copy(fontSize = 22.sp, color = Color(0xCCFFFFFF)))
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    UpNextButton("Start Now", Modifier.focusRequester(startFocus), onPlay)
+                    UpNextButton("Hide", Modifier, onHide)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun UpNextButton(label: String, modifier: Modifier, onClick: () -> Unit) {
+        var focused by remember { mutableStateOf(false) }
+        Box(modifier.clip(RoundedCornerShape(50)).background(if (focused) accent else Color(0x33FFFFFF))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = null, indication = null, onClick = onClick)
+            .padding(horizontal = 30.dp, vertical = 12.dp)) {
+            Text(label, style = osdText.copy(fontSize = 24.sp))
         }
     }
 

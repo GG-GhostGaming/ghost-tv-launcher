@@ -198,6 +198,12 @@ class Jellyfin(private val prefs: Prefs) {
     fun userImageUrl(w: Int = 256) = "$server/Users/${prefs.jfUserId}/Images/Primary?maxWidth=$w&quality=90"
 
     /** Previous and next episode around [i] (null when none or not an episode). */
+    /** Where the credits (Outro media segment, Jellyfin 10.10+) start, if the server knows. */
+    fun outroStartMs(id: String): Long? = runCatching {
+        val a = JSONObject(call("GET", "/MediaSegments/$id?includeSegmentTypes=Outro") ?: return null).optJSONArray("Items") ?: return null
+        (0 until a.length()).map { a.getJSONObject(it).optLong("StartTicks") / 10_000 }.filter { it > 0 }.minOrNull()
+    }.getOrNull()
+
     fun adjacent(i: Item): Pair<Item?, Item?> {
         val sid = i.seriesId ?: return null to null
         val list = items(call("GET", "/Shows/$sid/Episodes?UserId=${prefs.jfUserId}&AdjacentTo=${i.id}&Fields=$fields"))

@@ -108,3 +108,8 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Root cause of Shizuku+ not restarting: TCL's TclAppBoot rejected `af.shizuku.plus.api/...BootCompleteReceiver` (`AUTO_START: ignore`, "callee_does't_have_OP_AUTO_START_permission"). Fixed on the TV with `appops set af.shizuku.plus.api AUTO_START allow` (and for Ghost TV). Undo: `appops set <pkg> AUTO_START ignore`.
 - Fallback: `ShizukuKeeper` (boot receiver, MainActivity, HomeKeyService) sends Shizuku+'s `af.shizuku.plus.api.START` broadcast with the `auth` extra every 30 s for up to 10 min until Shizuku answers. The key is pasted from the clipboard in Settings (user copies it in Shizuku+ › Intents); it is never in the repo.
 - The player also sets PreviewGate on release, so Home previews wait after leaving the player.
+
+## Build 24: theater previews, Home focus, Up Next
+- When a Home preview starts playing, the top bar and the other rows fade out and the focused row slides to the bottom of the screen (Google TV autoplay). Moving, Back or Up from the first row ends it.
+- Home button, starting Ghost TV, and coming back from any app or the player: Home tab, every row back to its start, focus on the first item of the first row.
+- Player: "Up Next" card (picture, episode, countdown, Start Now / Hide) from the credits (Outro media segment, if the server has one) or the last 30–40 s. At the end the next episode plays in the same player, so no second decoder overlaps the first. Hide = the player closes at the end.

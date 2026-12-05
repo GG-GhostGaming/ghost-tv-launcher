@@ -46,6 +46,8 @@ class MainActivity : ComponentActivity() {
         accent = prefs.accent
         Shizuku.addBinderReceivedListenerSticky(shizukuReady)
         ShizukuKeeper.watch(this)
+        // Start on the first item of the first row.
+        tabRequest = "Home!" to System.nanoTime()
         handleIntent(intent)
 
         setContent {
@@ -89,6 +91,12 @@ class MainActivity : ComponentActivity() {
         intent?.getStringExtra("tab")?.let { t ->
             if (t == "Settings") showSettings = true else { showSettings = false; tabRequest = t to System.nanoTime() }
         }
+    }
+
+    /** Back from another app (player, an app, ...): Home again, first item of the first row. */
+    override fun onRestart() {
+        super.onRestart()
+        if (!showSettings) tabRequest = "Home!" to System.nanoTime()
     }
 
     override fun onResume() {
