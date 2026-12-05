@@ -44,6 +44,8 @@ class CastDecoy(private val listener: Listener) {
         fun remoteSeek(ms: Long)
         /** "Stop casting" in Google Home. */
         fun remoteStop()
+        /** Couldn't reach the TV's Cast service (or it dropped us). */
+        fun failed() {}
     }
 
     data class Meta(
@@ -102,7 +104,7 @@ class CastDecoy(private val listener: Listener) {
                 }
             }
             read(s.inputStream)
-        } catch (t: Throwable) { if (!closed) Log.w(TAG, "cast connection ended", t) }
+        } catch (t: Throwable) { if (!closed) { Log.w(TAG, "cast connection ended", t); listener.failed() } }
     }
 
     /** Title, artwork and length of what's playing; (re)loads the silent stream at [posMs]. */
@@ -128,6 +130,7 @@ class CastDecoy(private val listener: Listener) {
             .put("autoplay", playing).put("currentTime", posMs / 1000.0)
         ignoreUntil = SystemClock.elapsedRealtime() + 4000
         val tid = transportId
+        Log.i(TAG, "load ${m.title} ${durationMs}ms at ${posMs}ms")
         if (tid == null) pendingLoad = req else send(tid, NS_MEDIA, req.put("requestId", ++requestId))
     }
 
@@ -203,6 +206,7 @@ class CastDecoy(private val listener: Listener) {
         }
         val tid = a.optString("transportId")
         if (tid.isNotEmpty() && tid != transportId) {
+            Log.i(TAG, "cast app up")
             transportId = tid; sessionId = a.optString("sessionId")
             send(tid, NS_CONN, JSONObject().put("type", "CONNECT"))
             pendingLoad?.let { pendingLoad = null; send(tid, NS_MEDIA, it.put("requestId", ++requestId)) }
@@ -220,7 +224,7 @@ class CastDecoy(private val listener: Listener) {
         val state = s.optString("playerState")
         val t = s.optDouble("currentTime", lastTimeS)
         val now = SystemClock.elapsedRealtime()
-        if (!readySent && (state == "PLAYING" || state == "PAUSED")) { readySent = true; listener.decoyReady() }
+        if (!readySent && (state == "PLAYING" || state == "PAUSED")) { readySent = true; Log.i(TAG, "silent stream $state"); listener.decoyReady() }
         val prev = lastState
         val predicted = estimateS()
         if (now >= ignoreUntil && prev != null && state != "IDLE") {

@@ -274,17 +274,15 @@ class PlayerActivity : ComponentActivity() {
     private fun startDecoy() {
         decoyStarting = true
         DecoyCover.show()
-        // However it goes, the video starts within 6 s.
-        window.decorView.postDelayed({ decoyDone() }, 6000)
+        // However it goes, the video starts within 10 s.
+        window.decorView.postDelayed({ if (decoyStarting) { Log.w(TAG, "cast session slow, starting anyway"); toFront(); decoyDone() } }, 10_000)
         decoy = CastDecoy(object : CastDecoy.Listener {
             override fun decoyReady() = runOnUiThread {
-                if (!decoyStarting) return@runOnUiThread
                 Log.i(TAG, "cast session up, player back to front")
-                // No "user leaving" hint, so the Cast player keeps playing in the background.
-                startActivity(Intent(this@PlayerActivity, PlayerActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_USER_ACTION))
-                window.decorView.postDelayed({ decoyDone() }, 700)
+                toFront()
+                if (decoyStarting) window.decorView.postDelayed({ decoyDone() }, 700)
             }
+            override fun failed() = runOnUiThread { if (decoyStarting) { toFront(); decoyDone() }; decoy?.stop(); decoy = null }
             override fun remotePlay() = runOnUiThread { Log.i(TAG, "google home: play"); player.play() }
             override fun remotePause() = runOnUiThread { Log.i(TAG, "google home: pause"); player.pause(); osd = true }
             override fun remoteSeek(ms: Long) = runOnUiThread {
@@ -294,6 +292,14 @@ class PlayerActivity : ComponentActivity() {
             override fun remoteStop() = runOnUiThread { Log.i(TAG, "google home: stop casting"); player.pause(); osd = true; decoy?.stop(); decoy = null }
         }).also { it.start() }
         window.decorView.postDelayed(decoyTick, 10_000)
+    }
+
+    /** Back on top of the Cast player, if it's in front of us. */
+    private fun toFront() {
+        if (isFinishing || lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        // No "user leaving" hint, so the Cast player keeps playing in the background.
+        startActivity(Intent(this, PlayerActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_USER_ACTION))
     }
 
     private fun decoyDone() {
