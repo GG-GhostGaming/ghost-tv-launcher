@@ -28,7 +28,7 @@ object Updater {
         "https://api.github.com/repos/GG-GhostGaming/ghost-tv-launcher/releases/latest"
     private const val PREFS = "updater"
     private const val KEY_LAST = "last_check"
-    private const val INTERVAL_MS = 3L * 60 * 60 * 1000 // every 3 h while Home is used
+    const val INTERVAL_MS = 20L * 60 * 1000 // every 20 min while Home is on screen
 
     @Volatile private var running = false
 
@@ -70,7 +70,7 @@ object Updater {
 
         if (ShizukuShell.hasPermission()) {
             Log.i(TAG, "installing build $remote via Shizuku")
-            if (ShizukuShell.installApk(apk)) { apk.delete(); return }
+            if (ShizukuShell.installApk(apk, relaunch = ctx.packageName + "/.MainActivity")) { apk.delete(); return }
             Log.w(TAG, "Shizuku install failed, falling back to system installer")
         }
         installWithPrompt(ctx, apk)

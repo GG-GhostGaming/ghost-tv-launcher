@@ -52,9 +52,13 @@ object ShizukuShell {
         return Result(code, out.trim())
     }
 
-    /** Silent install/upgrade of [apk] as the shell user. */
-    fun installApk(apk: File): Boolean {
-        val r = exec("pm install -r -S ${apk.length()}", apk.inputStream())
+    /**
+     * Silent install/upgrade of [apk] as the shell user. The install kills our
+     * process, but the shell process keeps running, so it reopens [relaunch].
+     */
+    fun installApk(apk: File, relaunch: String? = null): Boolean {
+        val after = if (relaunch != null) " && sleep 1 && am start -n $relaunch" else ""
+        val r = exec("pm install -r -S ${apk.length()}$after", apk.inputStream())
         return r.code == 0 && r.out.contains("Success")
     }
 }

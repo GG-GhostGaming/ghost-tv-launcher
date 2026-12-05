@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.GhostTV" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:windowBackground">#101014</item>
+    <style name="Theme.GhostTV" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ghost_bg</item>
+        <item name="android:colorBackground">@color/ghost_bg</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
     </style>
+    <style name="Theme.GhostTV.Player" parent="Theme.GhostTV">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+    <color name="ghost_bg">#0E0F13</color>
 </resources>

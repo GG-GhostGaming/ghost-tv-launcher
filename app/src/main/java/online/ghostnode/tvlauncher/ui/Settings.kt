@@ -1,0 +1,293 @@
+package online.ghostnode.tvlauncher.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import online.ghostnode.tvlauncher.*
+
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps }
+
+@Composable
+fun SettingsScreen(prefs: Prefs, onAccent: (Long) -> Unit, onClose: () -> Unit) {
+    var page by remember { mutableStateOf(Page.Main) }
+    BackHandler { if (page == Page.Main) onClose() else page = Page.Main }
+    Box(Modifier.fillMaxSize().background(Bg)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 80.dp, vertical = 50.dp)) {
+            Column(Modifier.width(360.dp)) {
+                Text("Ghost TV", style = Type.heroTitle.copy(fontSize = Type.heroTitle.fontSize * 0.7f))
+                Spacer(Modifier.height(6.dp))
+                Text("Settings", style = Type.heroSub.copy(color = TextMid))
+                Spacer(Modifier.height(24.dp))
+                Text(when (page) {
+                    Page.Main -> "Pick a section on the right. Back returns to Home."
+                    Page.Jellyfin -> "Connect to your Jellyfin server. Quick Connect lets you approve from your phone, no typing."
+                    Page.HomeAssistant -> "Create a long-lived access token in Home Assistant → your profile → Security."
+                    Page.Screensaver -> "Put videos in /sdcard/Movies/GhostSaver or a GhostSaver folder on a USB drive, or use random Jellyfin videos."
+                    Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
+                    Page.Appearance -> "Accent color and clock."
+                    Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
+                }, style = Type.body)
+            }
+            Spacer(Modifier.width(60.dp))
+            Box(Modifier.weight(1f)) {
+                when (page) {
+                    Page.Main -> MainPage(prefs) { page = it }
+                    Page.Jellyfin -> JellyfinPage(prefs) { page = Page.Main }
+                    Page.HomeAssistant -> HaPage(prefs) { page = Page.Main }
+                    Page.Screensaver -> SaverPage(prefs)
+                    Page.Privacy -> PrivacyPage()
+                    Page.Appearance -> AppearancePage(prefs, onAccent)
+                    Page.HiddenApps -> HiddenAppsPage(prefs)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(icon: ImageVector, title: String, sub: String? = null, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(14.dp)
+    Row(Modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.background(if (focused) Color.White else Surface2)
+        .clickable(interactionSource = null, indication = null, onClick = onClick)
+        .padding(horizontal = 22.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        val fg = if (focused) Color.Black else TextHi
+        Icon(icon, null, tint = fg, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Type.label.copy(color = fg))
+            if (sub != null) Text(sub, style = Type.small.copy(color = if (focused) Color(0xAA000000) else TextMid))
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var homeOn by remember { mutableStateOf(SystemActions.isHomeKeyServiceOn(ctx)) }
+    var status by remember { mutableStateOf("") }
+    val shizuku = ShizukuShell.hasPermission()
+    val version = remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { delay(50); runCatching { focus.requestFocus() } }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item {
+            Box(Modifier.focusRequester(focus)) {
+                SettingRow(Icons.Rounded.Home, if (homeOn) "Ghost TV is your Home screen" else "Make Ghost TV my Home screen",
+                    if (!shizuku) "Needs Shizuku running" else if (homeOn) "Select to give Home back to Google TV" else "Home button on the remote will open Ghost TV") {
+                    if (homeOn) SystemActions.releaseHome { scope.launch { homeOn = false; status = if (it) "Home returned to Google TV" else "Failed" } }
+                    else SystemActions.takeHome { scope.launch { homeOn = it; status = if (it) "Ghost TV is now Home" else "Failed (is Shizuku running?)" } }
+                }
+            }
+        }
+        item { SettingRow(Icons.Rounded.VideoLibrary, "Jellyfin", if (prefs.jfToken.isNotBlank()) "Signed in as ${prefs.jfUserName} · ${prefs.jfServer}" else "Not connected") { go(Page.Jellyfin) } }
+        item { SettingRow(Icons.Rounded.Lightbulb, "Smart home", if (prefs.haUrl.isNotBlank()) "Home Assistant · ${prefs.haUrl}" else "Home Assistant not connected") { go(Page.HomeAssistant) } }
+        item { SettingRow(Icons.Rounded.Movie, "Screensaver", "Your own videos") { go(Page.Screensaver) } }
+        item { SettingRow(Icons.Rounded.Palette, "Appearance", "Accent color, clock") { go(Page.Appearance) } }
+        item { SettingRow(Icons.Rounded.Shield, "Privacy", "Turn TV tracking services on or off") { go(Page.Privacy) } }
+        item { SettingRow(Icons.Rounded.VisibilityOff, "Hidden apps", "${prefs.hidden.size} hidden") { go(Page.HiddenApps) } }
+        item { SettingRow(Icons.Rounded.SystemUpdate, "Check for updates", "Version $version · checks automatically every 20 min") {
+            online.ghostnode.tvlauncher.Updater.maybeCheck(ctx, force = true); status = "Checking… the app restarts by itself if there's an update"
+        } }
+        item { SettingRow(Icons.Rounded.Tv, "Open Google TV home", "The stock launcher is still here if you need it") { SystemActions.openGoogleTv(ctx) } }
+        item { SettingRow(Icons.Rounded.Settings, "Android TV settings") { SystemActions.openSettings(ctx) } }
+        if (status.isNotBlank()) item { Text(status, style = Type.body.copy(color = LocalAccent.current)) }
+        item { Text("Shizuku: ${if (shizuku) "connected" else "not connected"}", style = Type.small) }
+    }
+}
+
+@Composable
+private fun Field(label: String, value: String, password: Boolean = false, onChange: (String) -> Unit) {
+    OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true,
+        visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else KeyboardType.Uri, imeAction = ImeAction.Done),
+        modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun JellyfinPage(prefs: Prefs, done: () -> Unit) {
+    val jf = remember { Jellyfin(prefs) }
+    val scope = rememberCoroutineScope()
+    var servers by remember { mutableStateOf<List<Jellyfin.Server>?>(null) }
+    var url by remember { mutableStateOf(prefs.jfServer) }
+    var user by remember { mutableStateOf(prefs.jfUserName) }
+    var pw by remember { mutableStateOf("") }
+    var qcCode by remember { mutableStateOf<String?>(null) }
+    var msg by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) { servers = withContext(Dispatchers.IO) { jf.discover() } }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (jf.signedIn) item {
+            SettingRow(Icons.Rounded.Logout, "Sign out of ${prefs.jfUserName}", prefs.jfServer) { jf.signOut(); msg = "Signed out"; done() }
+        }
+        item { Text(if (servers == null) "Looking for servers on your network…" else "Found ${servers!!.size} server(s)", style = Type.rowTitle) }
+        items(servers ?: emptyList()) { s -> SettingRow(Icons.Rounded.Dns, s.name, s.address) { url = s.address; msg = "Selected ${s.name}" } }
+        item { Field("Server address (e.g. http://192.168.1.10:8096)", url) { url = it } }
+        item {
+            SettingRow(Icons.Rounded.PhonelinkLock, "Sign in with Quick Connect", "Approve the code from the Jellyfin app or web on your phone") {
+                scope.launch {
+                    msg = "Starting Quick Connect…"
+                    val r = withContext(Dispatchers.IO) { jf.quickConnectStart(url) }
+                    if (r == null) { msg = "Quick Connect isn't enabled on the server (Dashboard → General). Use username/password."; return@launch }
+                    qcCode = r.second; msg = "Enter code ${r.second} in Jellyfin → Settings → Quick Connect"
+                    repeat(120) {
+                        delay(2500)
+                        if (withContext(Dispatchers.IO) { jf.quickConnectPoll(url, r.first) }) { msg = "Signed in as ${prefs.jfUserName}"; qcCode = null; done(); return@launch }
+                    }
+                    msg = "Quick Connect timed out"; qcCode = null
+                }
+            }
+        }
+        qcCode?.let { c -> item { Text(c, style = Type.heroTitle.copy(color = LocalAccent.current)) } }
+        item { Field("Username", user) { user = it } }
+        item { Field("Password", pw, password = true) { pw = it } }
+        item {
+            SettingRow(Icons.Rounded.Login, "Sign in with username and password") {
+                scope.launch {
+                    msg = "Signing in…"
+                    val ok = withContext(Dispatchers.IO) { jf.login(url, user, pw) }
+                    msg = if (ok) "Signed in as ${prefs.jfUserName}" else "Sign-in failed: check address, username and password"
+                    if (ok) done()
+                }
+            }
+        }
+        if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
+    }
+}
+
+@Composable
+private fun HaPage(prefs: Prefs, done: () -> Unit) {
+    val ha = remember { HomeAssistant(prefs) }
+    val scope = rememberCoroutineScope()
+    var url by remember { mutableStateOf(prefs.haUrl.ifBlank { "http://homeassistant.local:8123" }) }
+    var token by remember { mutableStateOf(prefs.haToken) }
+    var msg by remember { mutableStateOf("") }
+    var all by remember { mutableStateOf<List<HomeAssistant.Entity>>(emptyList()) }
+    var fav by remember { mutableStateOf(prefs.haEntities.toSet()) }
+    LaunchedEffect(ha.configured) { if (ha.configured) all = withContext(Dispatchers.IO) { ha.states() } }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Field("Home Assistant address", url) { url = it } }
+        item { Field("Long-lived access token", token, password = true) { token = it } }
+        item {
+            SettingRow(Icons.Rounded.Link, "Test and save") {
+                scope.launch {
+                    msg = "Testing…"
+                    val ok = withContext(Dispatchers.IO) { ha.test(url, token) }
+                    if (ok) { prefs.haUrl = url; prefs.haToken = token; all = withContext(Dispatchers.IO) { ha.states() }; msg = "Connected: pick which devices show on the Smart Home tab (none picked = show all)" }
+                    else msg = "Couldn't connect: check the address and token"
+                }
+            }
+        }
+        if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
+        items(all, key = { it.id }) { e ->
+            SettingRow(if (e.id in fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, e.name, e.id) {
+                fav = if (e.id in fav) fav - e.id else fav + e.id
+                prefs.haEntities = fav.toList()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaverPage(prefs: Prefs) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var msg by remember { mutableStateOf("") }
+    var folder by remember { mutableStateOf(prefs.saverFolder) }
+    var useJf by remember { mutableStateOf(prefs.saverUseJellyfin) }
+    var clock by remember { mutableStateOf(prefs.saverClock) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { SettingRow(Icons.Rounded.CheckCircle, "Use Ghost TV video screensaver", "Replaces Google's Ambient mode") {
+            SystemActions.setOurScreensaver { scope.launch { msg = if (it) "Ghost TV screensaver is on" else "Failed (is Shizuku running?)" } }
+        } }
+        item { SettingRow(Icons.Rounded.Undo, "Go back to Google's screensaver") {
+            SystemActions.restoreGoogleScreensaver { scope.launch { msg = if (it) "Google screensaver restored" else "Failed" } }
+        } }
+        item { Field("Video folder on the TV", folder) { folder = it; prefs.saverFolder = it } }
+        item { SettingRow(Icons.Rounded.VideoLibrary, "Random Jellyfin videos", if (useJf) "On" else "Off",
+            trailing = { Switch(useJf, null) }) { useJf = !useJf; prefs.saverUseJellyfin = useJf } }
+        item { SettingRow(Icons.Rounded.Schedule, "Show clock", if (clock) "On" else "Off", trailing = { Switch(clock, null) }) { clock = !clock; prefs.saverClock = clock } }
+        item { SettingRow(Icons.Rounded.PlayArrow, "Preview now") { SystemActions.startScreensaverNow() } }
+        item { Text("Tip: copy videos with the Files app, or: adb push clip.mp4 /sdcard/Movies/GhostSaver/", style = Type.small) }
+        if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
+    }
+}
+
+@Composable
+private fun PrivacyPage() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var states by remember { mutableStateOf<Map<String, Boolean?>>(emptyMap()) }
+    suspend fun load() { states = withContext(Dispatchers.IO) { SystemActions.trackerStates(ctx) } }
+    LaunchedEffect(Unit) { load() }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(SystemActions.trackers, key = { it.pkg }) { t ->
+            val on = states[t.pkg]
+            SettingRow(Icons.Rounded.Shield, t.name, if (on == null) "Not installed" else t.what,
+                trailing = { if (on != null) Switch(on, null) }) {
+                if (on != null) SystemActions.setPackageEnabled(t.pkg, !on) { scope.launch { load() } }
+            }
+        }
+        item { Text("Switch ON = service running. Off = disabled for your user.", style = Type.small) }
+    }
+}
+
+@Composable
+private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit) {
+    val colors = listOf(0xFF8AB4F8, 0xFFA142F4, 0xFFF28B82, 0xFFFDD663, 0xFF81C995, 0xFF78D9EC, 0xFFFF8BCB, 0xFFFFFFFF)
+    var clock by remember { mutableStateOf(prefs.clock24h) }
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Text("Accent color", style = Type.rowTitle)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(8.dp)) {
+            items(colors) { c ->
+                Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.15f).background(Color(c))
+                    .then(if (prefs.accent == c) Modifier.border(4.dp, Color.Black, CircleShape) else Modifier)
+                    .clickable { prefs.accent = c; onAccent(c) })
+            }
+        }
+        SettingRow(Icons.Rounded.Schedule, "24-hour clock", if (clock) "On" else "Off", trailing = { Switch(clock, null) }) {
+            clock = !clock; prefs.clock24h = clock
+        }
+    }
+}
+
+@Composable
+private fun HiddenAppsPage(prefs: Prefs) {
+    var hidden by remember { mutableStateOf(prefs.hidden.toList()) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (hidden.isEmpty()) item { Text("No hidden apps. Hold OK on an app to hide it.", style = Type.body) }
+        items(hidden) { p -> SettingRow(Icons.Rounded.Visibility, p, "Select to show again") { prefs.hidden = prefs.hidden - p; hidden = prefs.hidden.toList() } }
+    }
+}

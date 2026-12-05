@@ -1,0 +1,129 @@
+package online.ghostnode.tvlauncher
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.util.Log
+import kotlin.concurrent.thread
+
+/**
+ * Everything that talks to the system or to the stock Google TV launcher.
+ * Intents found by reading launcherx's manifest (see docs/STATUS.md). Anything
+ * needing privileges goes through Shizuku (shell uid).
+ */
+object SystemActions {
+    private const val TAG = "GhostSys"
+    const val GTV = "com.google.android.apps.tv.launcherx"
+    const val SELF = "online.ghostnode.tvlauncher"
+    private const val A11Y = "$SELF/$SELF.HomeKeyService"
+
+    private fun shell(cmd: String, done: ((ShizukuShell.Result?) -> Unit)? = null) {
+        thread(isDaemon = true) {
+            val r = try { if (ShizukuShell.hasPermission()) ShizukuShell.exec(cmd) else null }
+                    catch (t: Throwable) { Log.w(TAG, cmd, t); null }
+            done?.invoke(r)
+        }
+    }
+
+    private fun start(ctx: Context, i: Intent): Boolean = try {
+        ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+    } catch (t: Throwable) { Log.w(TAG, "start failed: $i", t); false }
+
+    /** Google TV's quick-settings side panel (needs STATUS_BAR_SERVICE, so via shell). */
+    fun openQuickPanel(ctx: Context) {
+        if (ShizukuShell.hasPermission()) shell("am start -a android.app.action.OPEN_NOTIFICATION_HANDLER_PANEL")
+        else openSettings(ctx)
+    }
+
+    /** Input picker: same as pressing the remote's input key. */
+    fun openInputs(ctx: Context) {
+        if (ShizukuShell.hasPermission()) shell("input keyevent KEYCODE_TV_INPUT")
+        else openQuickPanel(ctx)
+    }
+
+    fun openSettings(ctx: Context) = start(ctx, Intent(Settings.ACTION_SETTINGS))
+
+    fun openProfiles(ctx: Context) =
+        start(ctx, Intent().setComponent(ComponentName(GTV, "$GTV.profile.chooser.ProfileChooserActivity")))
+
+    /** Gemini / Assistant. The launcherx GEMINI_CHAT intent shows nothing when
+     *  called from outside, so use the system assist path the remote button uses. */
+    fun openGemini(ctx: Context) {
+        if (ShizukuShell.hasPermission()) shell("input keyevent KEYCODE_ASSIST")
+        else start(ctx, Intent(Intent.ACTION_ASSIST))
+    }
+
+    fun openPlayStore(ctx: Context) {
+        val i = ctx.packageManager.getLeanbackLaunchIntentForPackage("com.android.vending")
+            ?: ctx.packageManager.getLaunchIntentForPackage("com.android.vending")
+        if (i != null) start(ctx, i)
+    }
+
+    fun openGoogleTv(ctx: Context) =
+        start(ctx, Intent().setComponent(ComponentName(GTV, "$GTV.home.HomeActivity")))
+
+    // ---- Home-button setup -------------------------------------------------
+
+    fun isHomeKeyServiceOn(ctx: Context): Boolean {
+        val s = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        return s.split(':').any { it.equals(A11Y, true) || it.equals("$SELF/.HomeKeyService", true) }
+    }
+
+    /** Make Ghost TV the Home app and catch the Home key. Reversible with [releaseHome]. */
+    fun takeHome(done: (Boolean) -> Unit) = shell(
+        "cmd package set-home-activity --user 0 $SELF/.MainActivity; " +
+        "cur=\$(settings get secure enabled_accessibility_services); " +
+        "case \"\$cur\" in *HomeKeyService*) ;; null|'') settings put secure enabled_accessibility_services $A11Y ;; " +
+        "*) settings put secure enabled_accessibility_services \"\$cur:$A11Y\" ;; esac; " +
+        "settings put secure accessibility_enabled 1"
+    ) { done(it?.code == 0) }
+
+    fun releaseHome(done: (Boolean) -> Unit) = shell(
+        "cmd package set-home-activity --user 0 $GTV/.home.HomeActivity; " +
+        "cur=\$(settings get secure enabled_accessibility_services); " +
+        "new=\$(echo \"\$cur\" | tr ':' '\\n' | grep -v HomeKeyService | paste -sd: -); " +
+        "settings put secure enabled_accessibility_services \"\${new:-null}\""
+    ) { done(it?.code == 0) }
+
+    // ---- Privacy toggles ---------------------------------------------------
+
+    data class Tracker(val pkg: String, val name: String, val what: String)
+
+    val trackers = listOf(
+        Tracker("tv.samba.ssm.ui", "Samba TV", "Content recognition: identifies what's on screen and reports it"),
+        Tracker("com.tcl.logkit", "TCL LogKit", "Uploads system and remote-input logs"),
+        Tracker("com.tcl.interactive", "TCL Interactive", "Interactive ads / overlays"),
+        Tracker("com.tcl.channelplus", "TCL Channel+", "Sponsored channels"),
+        Tracker("com.tcl.messagebox", "TCL Message Box", "Push promos over XMPP, full-screen pop-ups"),
+        Tracker("com.tcl.dashboard", "TCL Dashboard", "TCL promo dashboard"),
+        Tracker("com.android.adservices.api", "Android Ad Services", "Ad-targeting topics / attribution"),
+        Tracker("com.google.android.feedback", "Google Feedback", "Crash and feedback upload"),
+    )
+
+    /** Returns map pkg -> enabled (null if not installed). Blocking: call off the UI thread. */
+    fun trackerStates(ctx: Context): Map<String, Boolean?> = trackers.associate { t ->
+        t.pkg to try {
+            val st = ctx.packageManager.getApplicationEnabledSetting(t.pkg)
+            st == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT ||
+                st == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } catch (_: IllegalArgumentException) { null }
+    }
+
+    fun setPackageEnabled(pkg: String, enabled: Boolean, done: (Boolean) -> Unit) =
+        shell(if (enabled) "pm enable $pkg" else "pm disable-user --user 0 $pkg") { done(it?.code == 0) }
+
+    // ---- Screensaver -------------------------------------------------------
+
+    fun setOurScreensaver(done: (Boolean) -> Unit) = shell(
+        "settings put secure screensaver_components $SELF/.VideoDream; settings put secure screensaver_enabled 1; " +
+        "pm grant $SELF android.permission.READ_MEDIA_VIDEO 2>/dev/null; " +
+        "pm grant $SELF android.permission.READ_EXTERNAL_STORAGE 2>/dev/null; true"
+    ) { done(it?.code == 0) }
+
+    fun restoreGoogleScreensaver(done: (Boolean) -> Unit) = shell(
+        "settings put secure screensaver_components com.google.android.apps.tv.dreamx/.service.Backdrop"
+    ) { done(it?.code == 0) }
+
+    fun startScreensaverNow() = shell("am start -n com.android.systemui/.Somnambulator || cmd dreams start-dreaming 2>/dev/null")
+}

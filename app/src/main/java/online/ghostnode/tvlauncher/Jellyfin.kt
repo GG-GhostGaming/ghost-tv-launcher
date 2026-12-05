@@ -1,0 +1,229 @@
+package online.ghostnode.tvlauncher
+
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URL
+import java.net.URLEncoder
+
+/** Minimal Jellyfin REST client (no SDK: keeps the APK small and start fast). All calls block. */
+class Jellyfin(private val prefs: Prefs) {
+    companion object { private const val TAG = "GhostJellyfin" }
+
+    data class Trickplay(val width: Int, val height: Int, val tileW: Int, val tileH: Int, val count: Int, val intervalMs: Int, val sourceId: String)
+
+    data class Item(
+        val id: String, val name: String, val type: String,
+        val seriesName: String?, val overview: String?, val year: Int?,
+        val runTimeTicks: Long, val positionTicks: Long, val played: Boolean,
+        val season: Int?, val episode: Int?,
+        val primaryTag: String?, val thumbTag: String?, val backdropTag: String?,
+        val seriesId: String?, val parentBackdropId: String?, val parentBackdropTag: String?,
+        val parentThumbId: String?, val parentThumbTag: String?,
+        val trickplay: Trickplay?,
+    ) {
+        val title: String get() = seriesName ?: name
+        val subtitle: String get() = when {
+            type == "Episode" && season != null && episode != null -> "S$season:E$episode · $name"
+            year != null -> year.toString()
+            else -> type
+        }
+        val progress: Float get() = if (runTimeTicks > 0) (positionTicks.toFloat() / runTimeTicks).coerceIn(0f, 1f) else 0f
+    }
+
+    data class Server(val name: String, val address: String)
+
+    val server get() = prefs.jfServer
+    val signedIn get() = prefs.jfServer.isNotBlank() && prefs.jfToken.isNotBlank() && prefs.jfUserId.isNotBlank()
+
+    private fun authHeader(): String {
+        val base = "MediaBrowser Client=\"Ghost TV\", Device=\"TCL G10\", DeviceId=\"${prefs.deviceId}\", Version=\"0.3\""
+        return if (prefs.jfToken.isNotBlank()) "$base, Token=\"${prefs.jfToken}\"" else base
+    }
+
+    private fun call(method: String, path: String, body: JSONObject? = null, base: String = server): String? {
+        val c = URL(base + path).openConnection() as HttpURLConnection
+        c.requestMethod = method
+        c.connectTimeout = 5000; c.readTimeout = 10000
+        c.setRequestProperty("Authorization", authHeader())
+        c.setRequestProperty("Accept", "application/json")
+        try {
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+            }
+            val code = c.responseCode
+            if (code !in 200..299) { Log.w(TAG, "$method $path -> $code"); return null }
+            return c.inputStream.bufferedReader().readText()
+        } catch (t: Throwable) {
+            Log.w(TAG, "$method $path failed: ${t.message}"); return null
+        } finally { c.disconnect() }
+    }
+
+    // ---- Discovery + login -------------------------------------------------
+
+    /** UDP broadcast on port 7359, the standard Jellyfin discovery protocol. */
+    fun discover(timeoutMs: Int = 2500): List<Server> {
+        val found = LinkedHashMap<String, Server>()
+        try {
+            DatagramSocket().use { s ->
+                s.broadcast = true
+                s.soTimeout = timeoutMs
+                val msg = "Who is JellyfinServer?".toByteArray()
+                s.send(DatagramPacket(msg, msg.size, InetAddress.getByName("255.255.255.255"), 7359))
+                val buf = ByteArray(4096)
+                val end = System.currentTimeMillis() + timeoutMs
+                while (System.currentTimeMillis() < end) {
+                    val p = DatagramPacket(buf, buf.size)
+                    try { s.receive(p) } catch (_: java.net.SocketTimeoutException) { break }
+                    val o = JSONObject(String(p.data, 0, p.length))
+                    val addr = o.optString("Address").trimEnd('/')
+                    if (addr.isNotBlank()) found[addr] = Server(o.optString("Name", addr), addr)
+                }
+            }
+        } catch (t: Throwable) { Log.w(TAG, "discover failed", t) }
+        return found.values.toList()
+    }
+
+    fun ping(base: String): String? =
+        call("GET", "/System/Info/Public", base = base.trimEnd('/'))?.let { JSONObject(it).optString("ServerName", "Jellyfin") }
+
+    private fun saveAuth(base: String, json: String?): Boolean {
+        val o = JSONObject(json ?: return false)
+        val token = o.optString("AccessToken"); val user = o.optJSONObject("User") ?: return false
+        if (token.isBlank()) return false
+        prefs.jfServer = base; prefs.jfToken = token
+        prefs.jfUserId = user.optString("Id"); prefs.jfUserName = user.optString("Name")
+        return true
+    }
+
+    fun login(base: String, user: String, pw: String): Boolean {
+        prefs.jfToken = ""
+        val b = base.trimEnd('/')
+        return saveAuth(b, call("POST", "/Users/AuthenticateByName", JSONObject().put("Username", user).put("Pw", pw), base = b))
+    }
+
+    /** Quick Connect: returns (secret, code) to show on screen, or null if disabled on the server. */
+    fun quickConnectStart(base: String): Pair<String, String>? {
+        prefs.jfToken = ""
+        val o = JSONObject(call("POST", "/QuickConnect/Initiate", base = base.trimEnd('/')) ?: return null)
+        return o.optString("Secret") to o.optString("Code")
+    }
+
+    /** Poll until the user approves on another device. */
+    fun quickConnectPoll(base: String, secret: String): Boolean {
+        val b = base.trimEnd('/')
+        val st = JSONObject(call("GET", "/QuickConnect/Connect?secret=$secret", base = b) ?: return false)
+        if (!st.optBoolean("Authenticated")) return false
+        return saveAuth(b, call("POST", "/Users/AuthenticateWithQuickConnect", JSONObject().put("Secret", secret), base = b))
+    }
+
+    fun signOut() { prefs.jfToken = ""; prefs.jfUserId = "" }
+
+    // ---- Content -----------------------------------------------------------
+
+    private val fields = "Overview,ProductionYear,Trickplay,PrimaryImageAspectRatio"
+
+    private fun parse(o: JSONObject): Item {
+        val ud = o.optJSONObject("UserData")
+        val tags = o.optJSONObject("ImageTags")
+        val bd = o.optJSONArray("BackdropImageTags")
+        val pbd = o.optJSONArray("ParentBackdropImageTags")
+        var tp: Trickplay? = null
+        o.optJSONObject("Trickplay")?.let { all ->
+            val src = all.keys().asSequence().firstOrNull()
+            val byW = src?.let { all.optJSONObject(it) }
+            val w = byW?.keys()?.asSequence()?.mapNotNull { it.toIntOrNull() }?.minOrNull()
+            val t = w?.let { byW.optJSONObject(it.toString()) }
+            if (t != null) tp = Trickplay(t.optInt("Width"), t.optInt("Height"), t.optInt("TileWidth"), t.optInt("TileHeight"),
+                t.optInt("ThumbnailCount"), t.optInt("Interval", 10000), src)
+        }
+        return Item(
+            id = o.optString("Id"), name = o.optString("Name"), type = o.optString("Type"),
+            seriesName = o.optString("SeriesName").ifBlank { null }, overview = o.optString("Overview").ifBlank { null },
+            year = o.optInt("ProductionYear").takeIf { it > 0 },
+            runTimeTicks = o.optLong("RunTimeTicks"), positionTicks = ud?.optLong("PlaybackPositionTicks") ?: 0,
+            played = ud?.optBoolean("Played") ?: false,
+            season = o.optInt("ParentIndexNumber", -1).takeIf { it >= 0 }, episode = o.optInt("IndexNumber", -1).takeIf { it >= 0 },
+            primaryTag = tags?.optString("Primary")?.ifBlank { null }, thumbTag = tags?.optString("Thumb")?.ifBlank { null },
+            backdropTag = if (bd != null && bd.length() > 0) bd.getString(0) else null,
+            seriesId = o.optString("SeriesId").ifBlank { null },
+            parentBackdropId = o.optString("ParentBackdropItemId").ifBlank { null },
+            parentBackdropTag = if (pbd != null && pbd.length() > 0) pbd.getString(0) else null,
+            parentThumbId = o.optString("ParentThumbItemId").ifBlank { null },
+            parentThumbTag = o.optString("ParentThumbImageTag").ifBlank { null },
+            trickplay = tp,
+        )
+    }
+
+    private fun items(json: String?): List<Item> {
+        if (json == null) return emptyList()
+        val arr: JSONArray = if (json.trimStart().startsWith("[")) JSONArray(json) else JSONObject(json).optJSONArray("Items") ?: JSONArray()
+        return (0 until arr.length()).map { parse(arr.getJSONObject(it)) }
+    }
+
+    fun resume() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Resume?Limit=20&MediaTypes=Video&Fields=$fields&EnableImageTypes=Primary,Backdrop,Thumb"))
+    fun nextUp() = items(call("GET", "/Shows/NextUp?UserId=${prefs.jfUserId}&Limit=20&Fields=$fields&EnableResumable=false"))
+    fun latestMovies() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Latest?Limit=20&IncludeItemTypes=Movie&Fields=$fields"))
+    fun latestShows() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Latest?Limit=20&IncludeItemTypes=Episode&GroupItems=true&Fields=$fields"))
+    fun randomVideos(limit: Int = 30) = items(call("GET",
+        "/Users/${prefs.jfUserId}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&SortBy=Random&Limit=$limit&Fields=$fields"))
+    fun search(q: String) = items(call("GET",
+        "/Users/${prefs.jfUserId}/Items?Recursive=true&IncludeItemTypes=Movie,Series,Episode&Limit=40&Fields=$fields&SearchTerm=${URLEncoder.encode(q, "UTF-8")}"))
+
+    // ---- Images --------------------------------------------------------------
+
+    fun backdropUrl(i: Item, w: Int = 1280): String? = when {
+        i.backdropTag != null -> "$server/Items/${i.id}/Images/Backdrop?maxWidth=$w&tag=${i.backdropTag}&quality=80"
+        i.parentBackdropId != null && i.parentBackdropTag != null ->
+            "$server/Items/${i.parentBackdropId}/Images/Backdrop?maxWidth=$w&tag=${i.parentBackdropTag}&quality=80"
+        else -> null
+    }
+
+    /** 16:9 card image: episode still / thumb / backdrop, falling back to primary. */
+    fun cardUrl(i: Item, w: Int = 400): String? = when {
+        i.type == "Episode" && i.primaryTag != null -> "$server/Items/${i.id}/Images/Primary?maxWidth=$w&tag=${i.primaryTag}&quality=85"
+        i.thumbTag != null -> "$server/Items/${i.id}/Images/Thumb?maxWidth=$w&tag=${i.thumbTag}&quality=85"
+        i.parentThumbId != null && i.parentThumbTag != null -> "$server/Items/${i.parentThumbId}/Images/Thumb?maxWidth=$w&tag=${i.parentThumbTag}&quality=85"
+        else -> backdropUrl(i, w) ?: i.primaryTag?.let { "$server/Items/${i.id}/Images/Primary?maxWidth=$w&tag=$it&quality=85" }
+    }
+
+    fun logoUrl(i: Item): String = "$server/Items/${i.seriesId ?: i.id}/Images/Logo?maxWidth=500&quality=90"
+
+    fun trickplaySheetUrl(i: Item, sheet: Int): String? {
+        val t = i.trickplay ?: return null
+        return "$server/Videos/${i.id}/Trickplay/${t.width}/$sheet.jpg?MediaSourceId=${t.sourceId}&api_key=${prefs.jfToken}"
+    }
+
+    /** Coil needs the token on image requests for servers that require auth on images. */
+    val token get() = prefs.jfToken
+
+    // ---- Playback ------------------------------------------------------------
+
+    fun directStreamUrl(id: String) = "$server/Videos/$id/stream?static=true&api_key=${prefs.jfToken}&DeviceId=${prefs.deviceId}"
+
+    fun hlsUrl(id: String, session: String) =
+        "$server/Videos/$id/master.m3u8?api_key=${prefs.jfToken}&DeviceId=${prefs.deviceId}&MediaSourceId=$id&PlaySessionId=$session" +
+        "&VideoCodec=h264,hevc&AudioCodec=aac,ac3,eac3&TranscodingMaxAudioChannels=6&SegmentContainer=ts&MaxStreamingBitrate=60000000"
+
+    fun reportStart(id: String, posTicks: Long, method: String, session: String) {
+        call("POST", "/Sessions/Playing", JSONObject().put("ItemId", id).put("PositionTicks", posTicks)
+            .put("PlayMethod", method).put("PlaySessionId", session).put("CanSeek", true))
+    }
+
+    fun reportProgress(id: String, posTicks: Long, paused: Boolean, session: String) {
+        call("POST", "/Sessions/Playing/Progress", JSONObject().put("ItemId", id).put("PositionTicks", posTicks)
+            .put("IsPaused", paused).put("PlaySessionId", session))
+    }
+
+    fun reportStopped(id: String, posTicks: Long, session: String) {
+        call("POST", "/Sessions/Playing/Stopped", JSONObject().put("ItemId", id).put("PositionTicks", posTicks).put("PlaySessionId", session))
+    }
+
+    fun item(id: String): Item? = call("GET", "/Users/${prefs.jfUserId}/Items/$id?Fields=$fields")?.let { parse(JSONObject(it)) }
+}

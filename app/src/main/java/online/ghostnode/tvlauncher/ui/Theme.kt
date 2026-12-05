@@ -1,0 +1,78 @@
+package online.ghostnode.tvlauncher.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+val Bg = Color(0xFF0E0F13)
+val Surface1 = Color(0x33FFFFFF)
+val Surface2 = Color(0x1FFFFFFF)
+val TextHi = Color(0xFFF1F3F4)
+val TextMid = Color(0xB3E8EAED)
+val TextLo = Color(0x80E8EAED)
+
+val LocalAccent = compositionLocalOf { Color(0xFF8AB4F8) }
+
+object Type {
+    val heroTitle = TextStyle(fontSize = 52.sp, fontWeight = FontWeight.Medium, color = TextHi, lineHeight = 58.sp)
+    val heroSub = TextStyle(fontSize = 20.sp, color = TextHi)
+    val body = TextStyle(fontSize = 16.sp, color = TextMid, lineHeight = 22.sp)
+    val rowTitle = TextStyle(fontSize = 18.sp, color = TextMid, fontWeight = FontWeight.Medium)
+    val tab = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Medium)
+    val label = TextStyle(fontSize = 15.sp, color = TextHi)
+    val small = TextStyle(fontSize = 13.sp, color = TextMid)
+    val clock = TextStyle(fontSize = 26.sp, color = TextMid)
+}
+
+@Composable
+fun GhostTheme(accent: Color, content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = darkColorScheme(primary = accent, background = Bg, surface = Color(0xFF1B1C21), onSurface = TextHi),
+    ) {
+        // Lay out in a fixed 1920-wide design grid whatever the TV's reported
+        // density (this G10 reports xhdpi, i.e. only 960 dp wide).
+        val w = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp *
+            androidx.compose.ui.platform.LocalDensity.current.density
+        val d = androidx.compose.ui.unit.Density(w / 1920f, 1f)
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalAccent provides accent,
+            androidx.compose.ui.platform.LocalDensity provides d,
+            content = content,
+        )
+    }
+}
+
+/**
+ * Focus visuals used everywhere: a gentle spring zoom plus a white ring, the same
+ * feel as Google TV. Only animates scale (cheap: a graphics-layer transform,
+ * no relayout).
+ */
+fun Modifier.focusGlow(shape: Shape, scale: Float = 1.08f, onFocus: (Boolean) -> Unit = {}): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    val s by animateFloatAsState(if (focused) scale else 1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow), label = "zoom")
+    this
+        .onFocusChanged { focused = it.isFocused || it.hasFocus; onFocus(focused) }
+        .graphicsLayer { scaleX = s; scaleY = s; this.shape = shape; clip = true }
+        .border(if (focused) BorderStroke(3.dp, Color.White) else BorderStroke(0.dp, Color.Transparent), shape)
+}
+
