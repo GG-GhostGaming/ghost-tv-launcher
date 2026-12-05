@@ -1,7 +1,10 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package online.ghostnode.tvlauncher.ui
 
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -445,6 +448,11 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
             if (previewPlaying && focusedRow == 0 && e.key == Key.DirectionUp) { if (e.type == KeyEventType.KeyDown) onPreview(null); true } else false
         }) {
         HeroText(prefs, jf, hero, details, textAlpha, Modifier.padding(start = G.keyline, top = if (collapsed) 64.dp else G.heroTop - G.barTop - G.barH).height(heroH))
+        // Rows move only by our own "focused row to the top" scroll. Compose's TV default
+        // (keep the focused item at a pivot) also scrolled the list on every Left/Right
+        // and fought it: the whole screen jumped a little. Inside a row the default stays.
+        val rowSpec = LocalBringIntoViewSpec.current
+        CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
         LazyColumn(Modifier.fillMaxSize()
             .onGloballyPositioned { listTop = it.positionInParent().y.toInt() }
             .onFocusChanged { rowsFocused = it.hasFocus }
@@ -454,7 +462,7 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
                 Box(Modifier.graphicsLayer { alpha = a }) { ConnectJellyfinCard(onOpenSettings) }
             }
             rows.forEachIndexed { idx, r ->
-                item(key = r.id) {
+                item(key = r.id) { CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
                     val a by androidx.compose.animation.core.animateFloatAsState(if (previewPlaying && idx != focusedRow) 0f else 1f, tween(350), label = "rowA")
                     val rowMod = Modifier.graphicsLayer { alpha = a }.onFocusChanged { if (it.hasFocus) focusedRow = idx }
                     val first = if (idx == 0) firstReq else null
@@ -470,10 +478,17 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
                             AppsRow(prefs, apps, first, resetKey, onFocusApp = { hero = null; onPreview(null) }, onAppsChanged = onAppsChanged)
                         }
                     }
-                }
+                } }
             }
         }
+        }
     }
+}
+
+/** For the Home list: never scroll by itself to show the focused item. */
+@OptIn(ExperimentalFoundationApi::class)
+private object NoAutoScroll : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = 0f
 }
 
 @Composable
@@ -519,7 +534,7 @@ private fun LibraryRow(libs: List<Jellyfin.Library>, jf: Jellyfin, modifier: Mod
             items(libs, key = { it.id }) { l ->
                 val shape = RoundedCornerShape(18.dp)
                 Box(Modifier.size(G.cardW, G.cardH).then(if (first != null && l == libs.first()) Modifier.focusRequester(first) else Modifier)
-                    .focusGlow(shape, 1.1f) { if (it) onFocus() }.background(Surface2)
+                    .focusGlow(shape, 1.1f, edge = true) { if (it) onFocus() }.background(Surface2)
                     .clickable(interactionSource = null, indication = null) {
                         // The library's page on your server.
                         JellyfinPopup.library(l.id, l.type)
@@ -575,7 +590,7 @@ private fun MediaCard(item: Jellyfin.Item, jf: Jellyfin, modifier: Modifier, onF
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(18.dp)
     Box(Modifier.size(G.cardW, G.cardH).then(modifier)
-        .focusGlow(shape, 1.1f) { focused = it; if (it) onFocus(item) }
+        .focusGlow(shape, 1.1f, edge = true) { focused = it; if (it) onFocus(item) }
         .background(Surface2)
         .clickable(interactionSource = null, indication = null) { onClick(item) }) {
         AsyncImage(
@@ -687,7 +702,7 @@ private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, first: FocusRequester?, 
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(G.appSize)) {
                     Box(contentAlignment = Alignment.Center) {
                         Box(Modifier.size(G.appSize).focusRequester(req(a.pkg))
-                            .then(if (first != null && a.pkg == order.firstOrNull()?.pkg) Modifier.focusRequester(first) else Modifier).focusGlow(CircleShape, 1.1f) { if (it) onFocusApp(a) }
+                            .then(if (first != null && a.pkg == order.firstOrNull()?.pkg) Modifier.focusRequester(first) else Modifier).focusGlow(CircleShape, 1.1f, edge = true) { if (it) onFocusApp(a) }
                             .background(Surface1)
                             .then(if (isMoving) Modifier.border(4.dp, Color.White, CircleShape) else Modifier)
                             .onHoldOk { if (moving == null) menuFor = a }
@@ -728,7 +743,7 @@ private fun AppsTab(prefs: Prefs, apps: List<AppEntry>, onAppsChanged: () -> Uni
         items(apps, key = { it.pkg }) { a ->
             val shape = RoundedCornerShape(18.dp)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusGlow(shape)
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusGlow(shape, edge = true)
                     .background(Surface1)
                     .onHoldOk { menuFor = a }
                     .combinedClickable(interactionSource = null, indication = null, onLongClick = { menuFor = a }, onClick = { ctx.startActivity(a.launch) }),

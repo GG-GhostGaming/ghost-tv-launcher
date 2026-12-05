@@ -78,6 +78,8 @@ fun JellyfinPopupHost() {
 private const val SCALE = 0.79f
 /** Your Jellyfin web theme's accent (its lines and focus rings are pure red). */
 private val FRAME_COLOR = android.graphics.Color.parseColor("#FF0000")
+/** Frame line width, dp (3 px on this TV). */
+private const val FRAME_W = 1.5f
 private val DPAD_KEYS = setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -113,11 +115,11 @@ private class JellyfinPopupWindow(ctx: android.content.Context, private val rout
         // Frame: one border in your Jellyfin web theme's accent (red, as on the page's own lines).
         val rim = android.view.View(ctx).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = radius + px(3f); setColor(android.graphics.Color.parseColor("#101114"))
-                setStroke(px(3f).toInt(), FRAME_COLOR)
+                cornerRadius = radius + px(FRAME_W); setColor(android.graphics.Color.parseColor("#101114"))
+                setStroke(px(FRAME_W).toInt(), FRAME_COLOR)
             }
         }
-        root.addView(rim, android.widget.FrameLayout.LayoutParams(pw + px(6f).toInt(), ph + px(6f).toInt(), android.view.Gravity.CENTER))
+        root.addView(rim, android.widget.FrameLayout.LayoutParams(pw + px(2 * FRAME_W).toInt(), ph + px(2 * FRAME_W).toInt(), android.view.Gravity.CENTER))
 
         val loading = android.widget.TextView(ctx).apply {
             text = "Loading from your server…"; setTextColor(android.graphics.Color.argb(0xB3, 0xFF, 0xFF, 0xFF)); textSize = 16f

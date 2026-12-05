@@ -22,8 +22,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -88,7 +88,7 @@ fun GhostTheme(accent: Color, scale: Float = 1f, ui: UiOpts = UiOpts(), content:
  * feel as Google TV. Only animates scale (cheap: a graphics-layer transform,
  * no relayout).
  */
-fun Modifier.focusGlow(shape: Shape, scale: Float = 1.08f, onFocus: (Boolean) -> Unit = {}): Modifier = composed {
+fun Modifier.focusGlow(shape: Shape, scale: Float = 1.08f, edge: Boolean = false, onFocus: (Boolean) -> Unit = {}): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     val z = LocalUi.current.zoom
     val s by animateFloatAsState(if (focused) 1f + (scale - 1f) * z else 1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow), label = "zoom")
@@ -97,8 +97,33 @@ fun Modifier.focusGlow(shape: Shape, scale: Float = 1.08f, onFocus: (Boolean) ->
         .graphicsLayer { scaleX = s; scaleY = s }
         // The ring sits outside the item (a small gap, then the line), never over its picture.
         .then(if (focused) Modifier.focusRing(shape) else Modifier)
+        .then(if (edge) Modifier.cardEdge(shape) else Modifier)
         .clip(shape)
 }
+
+/**
+ * [shape]'s outline grown by [by] on every side, its corners grown by the same amount,
+ * so a line drawn around an item stays parallel to the item's own rounded corners.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.outset(shape: Shape, by: Float): androidx.compose.ui.graphics.Outline =
+    when (val o = shape.createOutline(size, layoutDirection, this)) {
+        is androidx.compose.ui.graphics.Outline.Rounded -> {
+            val r = o.roundRect
+            fun g(c: androidx.compose.ui.geometry.CornerRadius) = androidx.compose.ui.geometry.CornerRadius(c.x + by, c.y + by)
+            androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(r.left - by, r.top - by, r.right + by, r.bottom + by,
+                g(r.topLeftCornerRadius), g(r.topRightCornerRadius), g(r.bottomRightCornerRadius), g(r.bottomLeftCornerRadius)))
+        }
+        is androidx.compose.ui.graphics.Outline.Rectangle -> {
+            val r = o.rect
+            androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(r.left - by, r.top - by, r.right + by, r.bottom + by,
+                androidx.compose.ui.geometry.CornerRadius(by, by)))
+        }
+        else -> {
+            val big = shape.createOutline(androidx.compose.ui.geometry.Size(size.width + 2 * by, size.height + 2 * by), layoutDirection, this)
+            val p = androidx.compose.ui.graphics.Path().apply { addOutline(big); translate(androidx.compose.ui.geometry.Offset(-by, -by)) }
+            androidx.compose.ui.graphics.Outline.Generic(p)
+        }
+    }
 
 /** Google TV's focus ring: white, slowly breathing from faint to full and back. */
 private fun Modifier.focusRing(shape: Shape): Modifier = composed {
@@ -107,10 +132,21 @@ private fun Modifier.focusRing(shape: Shape): Modifier = composed {
         androidx.compose.animation.core.tween(2000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         androidx.compose.animation.core.RepeatMode.Reverse), label = "ringA")
     this.drawBehind {
-        val sw = 3.dp.toPx(); val out = 3.dp.toPx() + sw / 2
-        val o = shape.createOutline(androidx.compose.ui.geometry.Size(size.width + 2 * out, size.height + 2 * out), layoutDirection, this)
-        translate(-out, -out) { drawOutline(o, Color.White.copy(alpha = a), style = androidx.compose.ui.graphics.drawscope.Stroke(sw)) }
+        val sw = 3.dp.toPx()
+        drawOutline(outset(shape, 3.dp.toPx() + sw / 2), Color.White.copy(alpha = a), style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
     }
+}
+
+/**
+ * A permanent, barely-there edge around a card, like the cards on the Jellyfin
+ * server's web pages: a faint light line hugging the picture, then a darker band.
+ * Unnoticed most of the time; it keeps a card from melting into a backdrop of
+ * the same colour. Drawn outside the card, so nothing of the picture is covered.
+ */
+private fun Modifier.cardEdge(shape: Shape): Modifier = this.drawBehind {
+    val inner = 1.dp.toPx(); val outer = 2.dp.toPx()
+    drawOutline(outset(shape, inner + outer / 2), Color.Black.copy(alpha = 0.5f), style = androidx.compose.ui.graphics.drawscope.Stroke(outer))
+    drawOutline(outset(shape, inner / 2), Color.White.copy(alpha = 0.16f), style = androidx.compose.ui.graphics.drawscope.Stroke(inner))
 }
 
 
