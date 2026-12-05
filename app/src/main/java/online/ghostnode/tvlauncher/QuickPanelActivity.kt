@@ -110,7 +110,8 @@ class QuickPanelActivity : ComponentActivity() {
     }
 }
 
-private val PanelBg = Color(0xF51B1C21)
+private val PanelBg = Color(0xFF1E2329)
+private val TileBg = Color(0xFF2A3038)
 
 @Composable
 private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onClosed: () -> Unit, onLaunched: () -> Unit) {
@@ -118,7 +119,7 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
     LaunchedEffect(Unit) { shown = true }
     LaunchedEffect(closing) { if (closing) { shown = false; delay(200); onClosed() } }
     val left = prefs.qsLeft
-    val scrim by animateFloatAsState(if (shown && prefs.qsDim) 0.45f else 0f, tween(200), label = "scrim")
+    val scrim by animateFloatAsState(if (shown && prefs.qsDim) 0.6f else 0f, tween(200), label = "scrim")
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim))) {
         AnimatedVisibility(
@@ -127,8 +128,10 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
             enter = slideInHorizontally(tween(220)) { if (left) -it else it } + fadeIn(tween(160)),
             exit = slideOutHorizontally(tween(180)) { if (left) -it else it } + fadeOut(tween(160)),
         ) {
-            val shape = if (left) RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp) else RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
-            Box(Modifier.width(if (prefs.qsWide) 780.dp else 580.dp).fillMaxHeight().clip(shape).background(PanelBg)) {
+            // Google TV: a floating card 544 wide, 32 from top/bottom, 48 from the edge.
+            val shape = RoundedCornerShape(32.dp)
+            Box(Modifier.padding(start = if (left) 48.dp else 0.dp, end = if (left) 0.dp else 48.dp, top = 32.dp, bottom = 32.dp)
+                .width(if (prefs.qsWide) 790.dp else 544.dp).fillMaxHeight().clip(shape).background(PanelBg)) {
                 PanelContent(prefs, onClose, onLaunched)
             }
         }
@@ -139,7 +142,7 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
 private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Unit) {
     val ctx = LocalContext.current
     val accent = LocalAccent.current
-    val cols = if (prefs.qsWide) 4 else 3
+    val cols = if (prefs.qsWide) 3 else 2
 
     val tiles = remember { mutableStateListOf<String>().apply { addAll(prefs.qsTiles) } }
     fun save() { prefs.qsTiles = tiles.toList() }
@@ -148,7 +151,7 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
     val reqs = remember { HashMap<String, FocusRequester>() }
     fun req(id: String) = reqs.getOrPut(id) { FocusRequester() }
     var focusTarget by remember { mutableStateOf<Pair<String, Long>?>(null) }
-    val firstReq = remember { FocusRequester() }
+    val firstReq = remember { FocusRequester() }   // "All settings", focused first like Google TV
 
     // Live state for the tiles.
     var net by remember { mutableStateOf("…") }
@@ -206,8 +209,8 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
         else -> QuickTiles.def(id)?.let { d ->
             when (id) {
                 "sleep" -> TileInfo(d.label, d.icon, null, if (sleep > 0) "$sleep min" else "Off", sleep > 0)
-                "network" -> TileInfo(d.label, d.icon, null, net, null)
-                "bluetooth" -> TileInfo(d.label, if (btOn) d.icon else Icons.Rounded.BluetoothDisabled, null, if (btOn) "On" else "Off", null)
+                "network" -> TileInfo(d.label, if (net == "Offline") Icons.Rounded.WifiOff else d.icon, null, net.removePrefix("Wi-Fi · ").takeIf { it != "Wi-Fi" && it != "…" }, null)
+                "bluetooth" -> TileInfo(d.label, if (btOn) d.icon else Icons.Rounded.BluetoothDisabled, null, if (btOn) null else "Off", null)
                 "restart" -> TileInfo(d.label, d.icon, null,
                     if (System.currentTimeMillis() - restartArmed < 4000) "Press again" else null, if (System.currentTimeMillis() - restartArmed < 4000) true else null)
                 else -> TileInfo(d.label, d.icon, null, null, null)
@@ -215,17 +218,19 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 36.dp, vertical = 40.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)) {
 
-        Header(prefs, net, sleep)
+        Header(prefs, net, sleep, firstReq,
+            onSettings = { SystemActions.openSettings(ctx); onLaunched() },
+            onGhost = { QuickTiles.run(ctx, prefs, "ghost"); onLaunched() })
 
         if (prefs.qsVolume && !editing) VolumeRow()
 
         // ---- Tiles ----
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (editing) "Edit tiles" else "Quick settings", style = Type.rowTitle, modifier = Modifier.weight(1f))
+                if (editing) Text("Edit tiles", style = Type.rowTitle, modifier = Modifier.weight(1f))
             }
             if (editing) Text(if (lifted != null) "Move with the arrows, OK to drop" else "OK picks a tile up to move it. Hold OK to remove it.", style = Type.small)
             Column(Modifier.onPreviewKeyEvent { e ->
@@ -241,14 +246,13 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
                     if (t != i) { tiles.removeAt(i); tiles.add(t, id); save(); focusTarget = id to System.nanoTime() }
                 }
                 true
-            }, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 tiles.chunked(cols).forEachIndexed { r, row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         row.forEachIndexed { c, id ->
                             key(id) {
                                 val info = tileInfo(id) ?: TileInfo(id, Icons.Rounded.HelpOutline, null, null, null)
-                                var m = Modifier.weight(1f).focusRequester(req(id))
-                                if (r == 0 && c == 0) m = m.focusRequester(firstReq)
+                                val m = Modifier.weight(1f).focusRequester(req(id))
                                 Tile(info, lifted = lifted == id, editing = editing, modifier = m,
                                     onClick = { press(id) },
                                     onLong = {
@@ -271,8 +275,9 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
 
         if (prefs.qsNotifications && !editing) Notifications(onLaunched)
 
-        // ---- Footer ----
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // ---- Footer: wordmark left, edit / options right (Google TV: logo + help) ----
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Ghost TV", style = Type.label.copy(fontSize = 24.sp, color = TextMid), modifier = Modifier.weight(1f).padding(start = 12.dp))
             Chip(if (editing) Icons.Rounded.Check else Icons.Rounded.Edit, if (editing) "Done" else "Edit tiles") {
                 editing = !editing; lifted = null
                 if (!editing) tiles.firstOrNull()?.let { focusTarget = it to System.nanoTime() }
@@ -289,57 +294,67 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
 private data class TileInfo(val label: String, val icon: ImageVector?, val image: ImageBitmap?, val sub: String?, val on: Boolean?)
 
 @Composable
-private fun Header(prefs: Prefs, net: String, sleep: Int) {
+private fun Header(prefs: Prefs, net: String, sleep: Int, settingsFocus: FocusRequester, onSettings: () -> Unit, onGhost: () -> Unit) {
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(5_000) } }
     val time = remember(prefs.clock24h) { SimpleDateFormat(if (prefs.clock24h) "HH:mm" else "h:mm a", Locale.getDefault()) }
-    val date = remember { SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()) }
-    Row(verticalAlignment = Alignment.Bottom) {
-        Column(Modifier.weight(1f)) {
-            Text(time.format(now), style = Type.heroTitle.copy(fontSize = 46.sp))
-            Text(date.format(now), style = Type.body)
+    val date = remember { SimpleDateFormat("EEE, MMM dd", Locale.getDefault()) }
+    val accent = LocalAccent.current
+    Row(Modifier.padding(start = 6.dp, top = 12.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f).padding(top = 18.dp)) {
+            Text(date.format(now), style = Type.body.copy(fontSize = 26.sp, color = TextMid))
+            Text(time.format(now), style = Type.heroTitle.copy(fontSize = 48.sp, lineHeight = 60.sp))
+            val extra = listOfNotNull(net.takeIf { it != "…" }, if (sleep > 0) "Sleep in $sleep min" else null).joinToString("  ·  ")
+            if (extra.isNotBlank()) Text(extra, style = Type.small.copy(fontSize = 18.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Column(horizontalAlignment = Alignment.End) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (net == "Offline") Icons.Rounded.WifiOff else if (net == "Ethernet") Icons.Rounded.SettingsEthernet else Icons.Rounded.Wifi,
-                    null, tint = TextMid, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(net, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp))
+        // "All settings" gear (focused first) and the avatar (Ghost TV settings), like Google TV.
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            var f by remember { mutableStateOf(false) }
+            Box(Modifier.size(62.dp).focusRequester(settingsFocus).focusGlow(CircleShape, 1.1f) { f = it }
+                .background(if (f) Color(0xFFE3F1FF) else TileBg)
+                .clickable(interactionSource = null, indication = null, onClick = onSettings), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Settings, "All settings", tint = if (f) Color(0xFF0B1A2A) else TextHi, modifier = Modifier.size(34.dp))
             }
-            if (sleep > 0) Text("Sleep in $sleep min", style = Type.small.copy(color = LocalAccent.current))
+            Spacer(Modifier.height(4.dp))
+            Text("All settings", style = Type.small.copy(fontSize = 22.sp, color = TextHi))
+        }
+        Spacer(Modifier.width(16.dp))
+        var g by remember { mutableStateOf(false) }
+        Box(Modifier.size(56.dp).focusGlow(CircleShape, 1.1f) { g = it }.background(accent.copy(alpha = 0.85f))
+            .clickable(interactionSource = null, indication = null, onClick = onGhost), contentAlignment = Alignment.Center) {
+            Text((prefs.jfUserName.firstOrNull()?.uppercase() ?: "G"), style = Type.tab.copy(color = Color.Black, fontSize = 26.sp))
         }
     }
 }
 
+/** Google TV style tile: 108 tall, icon on the left, label beside it. */
 @Composable
 private fun Tile(info: TileInfo, lifted: Boolean, editing: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val accent = LocalAccent.current
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(28.dp)
     val bg = when {
-        focused && !lifted -> Color.White
         lifted -> accent
+        focused -> Color(0xFFE3F1FF)
         info.on == true -> accent.copy(alpha = 0.35f)
-        else -> Surface2
+        else -> TileBg
     }
-    val fg = if ((focused && !lifted) || lifted) Color.Black else TextHi
-    Column(modifier.height(128.dp).focusGlow(shape, if (lifted) 1.1f else 1.05f) { focused = it }.background(bg)
+    val fg = if (focused || lifted) Color(0xFF0B1A2A) else TextHi
+    Row(modifier.height(108.dp).focusGlow(shape, if (lifted) 1.08f else 1.04f) { focused = it }.background(bg)
         .then(if (editing && !focused) Modifier.border(1.dp, Color(0x40FFFFFF), shape) else Modifier)
         .combinedClickable(interactionSource = null, indication = null, onLongClick = onLong, onClick = onClick)
-        .padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            when {
-                info.image != null -> Image(info.image, null, Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)))
-                info.icon != null -> Icon(info.icon, null, tint = if (info.on == true && !focused && !lifted) accent else fg, modifier = Modifier.size(34.dp))
-            }
-            Spacer(Modifier.weight(1f))
-            if (editing) Icon(if (lifted) Icons.Rounded.OpenWith else Icons.Rounded.DragIndicator, null, tint = fg.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
+        .padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        when {
+            info.image != null -> Image(info.image, null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
+            info.icon != null -> Icon(info.icon, null, tint = if (info.on == true && !focused && !lifted) accent else fg, modifier = Modifier.size(40.dp))
         }
-        Column {
-            Text(info.label, style = Type.label.copy(color = fg, fontSize = 16.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (info.sub != null) Text(info.sub, style = Type.small.copy(color = if (focused || lifted) Color(0x99000000) else TextMid),
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(info.label, style = Type.label.copy(color = fg, fontSize = 26.sp), maxLines = if (info.sub == null) 2 else 1, overflow = TextOverflow.Ellipsis)
+            if (info.sub != null) Text(info.sub, style = Type.small.copy(fontSize = 17.sp, color = if (focused || lifted) Color(0x990B1A2A) else TextMid),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (editing) Icon(if (lifted) Icons.Rounded.OpenWith else Icons.Rounded.DragIndicator, null, tint = fg.copy(alpha = 0.6f), modifier = Modifier.size(22.dp))
     }
 }
 
@@ -356,7 +371,7 @@ private fun VolumeRow() {
     LaunchedEffect(Unit) { while (true) { delay(1500); sync() } }
     val shape = RoundedCornerShape(50)
     Row(Modifier.fillMaxWidth().height(64.dp).focusGlow(shape, 1.02f) { focused = it }
-        .background(if (focused) Color.White else Surface2)
+        .background(if (focused) Color(0xFFE3F1FF) else TileBg)
         .onKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown) return@onKeyEvent e.key == Key.DirectionLeft || e.key == Key.DirectionRight
             when (e.key) {
@@ -385,7 +400,7 @@ private fun VolumeRow() {
 @Composable
 private fun Chip(icon: ImageVector, label: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Row(Modifier.focusGlow(RoundedCornerShape(50), 1.05f) { focused = it }.background(if (focused) Color.White else Surface2)
+    Row(Modifier.focusGlow(RoundedCornerShape(50), 1.05f) { focused = it }.background(if (focused) Color(0xFFE3F1FF) else TileBg)
         .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         val fg = if (focused) Color.Black else TextHi
@@ -429,7 +444,7 @@ private fun Notifications(onLaunched: () -> Unit) {
     val list by GhostNotifications.list.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Notifications", style = Type.rowTitle, modifier = Modifier.weight(1f))
+            Text("Notifications", style = Type.rowTitle.copy(fontSize = 22.sp), modifier = Modifier.weight(1f).padding(start = 6.dp))
             if (list.isNotEmpty()) Chip(Icons.Rounded.ClearAll, "Clear all") { GhostNotifications.dismissAll() }
         }
         if (GhostNotifications.instance == null) Text("Turning on notification access… (needs Shizuku)", style = Type.small)
@@ -450,8 +465,8 @@ private fun NotificationRow(ctx: Context, n: StatusBarNotification, onLaunched: 
     val ex = n.notification.extras
     val title = ex.getCharSequence("android.title")?.toString() ?: appName
     val text = (ex.getCharSequence("android.bigText") ?: ex.getCharSequence("android.text"))?.toString()
-    val shape = RoundedCornerShape(18.dp)
-    Row(Modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.background(if (focused) Color.White else Surface2)
+    val shape = RoundedCornerShape(24.dp)
+    Row(Modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.background(if (focused) Color(0xFFE3F1FF) else TileBg)
         .combinedClickable(interactionSource = null, indication = null,
             onLongClick = { GhostNotifications.dismiss(n.key) },
             onClick = {
@@ -466,9 +481,9 @@ private fun NotificationRow(ctx: Context, n: StatusBarNotification, onLaunched: 
                     } catch (_: Exception) {}
                 }
             })
-        .padding(16.dp), verticalAlignment = Alignment.Top) {
-        val fg = if (focused) Color.Black else TextHi
-        if (icon != null) Image(icon, null, Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
+        .padding(horizontal = 22.dp, vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+        val fg = if (focused) Color(0xFF0B1A2A) else TextHi
+        if (icon != null) Image(icon, null, Modifier.size(64.dp).clip(CircleShape))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text("$appName · ${ago(n.postTime)}", style = Type.small.copy(color = if (focused) Color(0x99000000) else TextLo))

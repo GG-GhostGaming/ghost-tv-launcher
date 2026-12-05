@@ -53,7 +53,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
                     Page.Appearance -> "Accent color and clock."
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
-                    Page.QuickPanel -> "The panel that opens from the gear on Home or the remote's Settings button. In the panel, hold OK on any tile (or pick Edit tiles) to add, remove and reorder tiles."
+                    Page.QuickPanel -> "The panel that opens from the gear on Home, by holding Home, or with the remote's Settings button. In the panel, hold OK on any tile (or pick Edit tiles) to add, remove and reorder tiles."
                     Page.Buttons -> "Pick \"Add a button\", press the remote button you want to change, then choose what it should do. Needs the Ghost TV accessibility service (turned on with Home)."
                 }, style = Type.body)
             }
@@ -360,7 +360,7 @@ private fun QuickPanelPage(prefs: Prefs) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
         item { Box(Modifier.focusRequester(focus)) { SettingRow(Icons.Rounded.Dashboard, "Open the panel now", "Edit tiles from inside the panel") { QuickPanelActivity.open(ctx) } } }
         item { SettingRow(Icons.Rounded.SwapHoriz, "Side", if (left) "Left edge" else "Right edge (like Google TV)") { left = !left; prefs.qsLeft = left } }
-        item { SettingRow(Icons.Rounded.ViewColumn, "Size", if (wide) "Wide: 4 tiles per row" else "Compact: 3 tiles per row") { wide = !wide; prefs.qsWide = wide } }
+        item { SettingRow(Icons.Rounded.ViewColumn, "Size", if (wide) "Wide: 3 tiles per row" else "Google TV size: 2 tiles per row") { wide = !wide; prefs.qsWide = wide } }
         item { SettingRow(Icons.Rounded.VolumeUp, "Volume slider", if (vol) "On" else "Off", trailing = { Switch(vol, null) }) { vol = !vol; prefs.qsVolume = vol } }
         item { SettingRow(Icons.Rounded.Notifications, "Notifications", if (notif) "Shown in the panel (stays on the TV, nothing is sent anywhere)" else "Off",
             trailing = { Switch(notif, null) }) { notif = !notif; prefs.qsNotifications = notif; QuickPanelActivity.ensureNotificationAccess(ctx, notif) } }

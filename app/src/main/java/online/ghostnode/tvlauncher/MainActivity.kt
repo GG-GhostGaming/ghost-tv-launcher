@@ -65,7 +65,8 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         // Pressing Home while already on Home: close settings, back to the Home tab.
-        if (intent.hasCategory(Intent.CATEGORY_HOME)) { showSettings = false; tabRequest = "Home" to System.nanoTime() }
+        // Home pressed: always the Home tab, scrolled back to the top (like Google TV).
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) { showSettings = false; tabRequest = "Home!" to System.nanoTime() }
         handleIntent(intent)
     }
 

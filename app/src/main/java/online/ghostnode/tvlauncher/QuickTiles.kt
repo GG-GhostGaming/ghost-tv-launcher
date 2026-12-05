@@ -30,17 +30,17 @@ object QuickTiles {
 
     val all = listOf(
         Def("inputs", "Inputs", Icons.Rounded.Input, "HDMI and other sources"),
-        Def("picture", "Picture", Icons.Rounded.Wallpaper, "Picture mode, brightness, colour"),
-        Def("sound", "Sound", Icons.Rounded.GraphicEq, "Sound mode, speakers, eARC"),
-        Def("network", "Network", Icons.Rounded.Wifi, "Wi-Fi and Ethernet"),
-        Def("bluetooth", "Remotes & accessories", Icons.Rounded.Bluetooth, "Bluetooth devices"),
+        Def("picture", "Display", Icons.Rounded.Monitor, "Picture mode, brightness, colour"),
+        Def("sound", "Sound", Icons.Rounded.Speaker, "Sound mode, speakers, eARC"),
+        Def("network", "Wi-Fi", Icons.Rounded.Wifi, "Wi-Fi and Ethernet"),
+        Def("bluetooth", "Bluetooth", Icons.Rounded.Bluetooth, "Bluetooth devices"),
         Def("sleep", "Sleep timer", Icons.Rounded.Bedtime, "Turn the TV off later"),
         Def("screensaver", "Screensaver", Icons.Rounded.Slideshow, "Start it now"),
         Def("energy", "Energy saving", Icons.Rounded.Eco, "Power and eco modes"),
         Def("accessibility", "Accessibility", Icons.Rounded.Accessibility, "Captions, text, audio description"),
         Def("cec", "HDMI-CEC", Icons.Rounded.SettingsInputHdmi, "Control other devices"),
         Def("gemini", "Gemini", Icons.Rounded.AutoAwesome, "Assistant"),
-        Def("smarthome", "Smart home", Icons.Rounded.Lightbulb, "Ghost TV smart home tab"),
+        Def("smarthome", "Smart home", Icons.Rounded.Home, "Ghost TV smart home tab"),
         Def("power", "Turn off", Icons.Rounded.PowerSettingsNew, "Standby"),
         Def("restart", "Restart", Icons.Rounded.RestartAlt, "Press twice to restart the TV"),
         Def("settings", "Settings", Icons.Rounded.Settings, "All Android TV settings"),
@@ -48,8 +48,10 @@ object QuickTiles {
     )
     private val byId = all.associateBy { it.id }
 
-    val defaults = listOf("inputs", "picture", "sound", "network", "bluetooth", "sleep",
-        "screensaver", "accessibility", "power", "settings", "ghost")
+    /** Google TV's order (Screensaver, Inputs, Display, Sound, Wi-Fi, Google Home,
+     *  Bluetooth, Accessibility), then Ghost TV extras. */
+    val defaults = listOf("screensaver", "inputs", "picture", "sound", "network", "smarthome",
+        "bluetooth", "accessibility", "sleep", "power")
 
     fun def(id: String): Def? = byId[id]
 

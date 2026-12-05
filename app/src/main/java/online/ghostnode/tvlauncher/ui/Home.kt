@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -48,6 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.input.key.*
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -62,6 +65,17 @@ import java.util.Locale
 
 enum class Tab(val label: String) { Home("Home"), Apps("Apps"), SmartHome("Smart Home") }
 
+/** Google TV's layout grid (1920 x 1080 design pixels), measured from the stock launcher. */
+private object G {
+    val keyline = 116.dp          // left/right content edge
+    val barTop = 64.dp            // top bar y
+    val barH = 88.dp              // tab pill height
+    val heroTop = 238.dp          // first hero line
+    val listTop = 576.dp          // where the rows start
+    val cardW = 306.dp; val cardH = 172.dp; val cardGap = 40.dp
+    val appSize = 152.dp; val appGap = 30.dp
+}
+
 /** Root of the launcher UI. */
 @Composable
 fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onOpenSettings: () -> Unit) {
@@ -72,7 +86,16 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
     var preview by remember { mutableStateOf<Pair<String, Long>?>(null) }
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     var appsVersion by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tabRequest) { tabRequest?.first?.let { n -> Tab.entries.firstOrNull { it.name == n }?.let { tab = it } } }
+    val homeTabFocus = remember { FocusRequester() }
+    var toTop by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(tabRequest) {
+        val n = tabRequest?.first ?: return@LaunchedEffect
+        if (n == "Home!") {
+            // Home button: Home tab, back at the top, focus on the Home tab.
+            tab = Tab.Home; toTop = tabRequest.second
+            delay(60); runCatching { homeTabFocus.requestFocus() }
+        } else Tab.entries.firstOrNull { it.name == n }?.let { tab = it }
+    }
 
     LaunchedEffect(refreshKey, appsVersion) {
         apps = withContext(Dispatchers.Default) { Apps.ordered(Apps.load(ctx), prefs) }
@@ -92,10 +115,10 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Bg)))
 
         Column(Modifier.fillMaxSize()) {
-            TopBar(prefs, tab, onTab = { tab = it }, onOpenSettings = onOpenSettings)
+            TopBar(prefs, tab, homeTabFocus, onTab = { tab = it })
             AnimatedContent(tab, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) }, label = "tab") { t ->
                 when (t) {
-                    Tab.Home -> HomeTab(prefs, jf, apps, onBackdrop = { backdrop = it }, onPreview = { preview = it }, onAppsChanged = { appsVersion++ }, onOpenSettings = onOpenSettings)
+                    Tab.Home -> HomeTab(prefs, jf, apps, toTop, onBackdrop = { backdrop = it }, onPreview = { preview = it }, onAppsChanged = { appsVersion++ }, onOpenSettings = onOpenSettings)
                     Tab.Apps -> AppsTab(prefs, apps, onAppsChanged = { appsVersion++ })
                     Tab.SmartHome -> SmartHomeTab(prefs, onOpenSettings)
                 }
@@ -110,33 +133,40 @@ private fun DefaultBackdrop() {
     Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(a.copy(alpha = 0.35f), Bg), center = Offset(1500f, 200f), radius = 1400f)))
 }
 
-// ---- Top bar ------------------------------------------------------------------
+// ---- Top bar (Google TV geometry) ---------------------------------------------
 
 @Composable
-private fun TopBar(prefs: Prefs, tab: Tab, onTab: (Tab) -> Unit, onOpenSettings: () -> Unit) {
+private fun TopBar(prefs: Prefs, tab: Tab, homeTabFocus: FocusRequester, onTab: (Tab) -> Unit) {
     val ctx = LocalContext.current
     val accent = LocalAccent.current
-    Row(Modifier.fillMaxWidth().padding(start = 58.dp, end = 58.dp, top = 32.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Avatar → Google profile chooser
+    val notes by GhostNotifications.list.collectAsState()
+    Row(Modifier.fillMaxWidth().padding(start = G.keyline, end = G.keyline, top = G.barTop).height(G.barH),
+        verticalAlignment = Alignment.CenterVertically) {
+        // Avatar (80) → profiles (falls back to Settings while Google TV is off)
         val initial = prefs.jfUserName.firstOrNull()?.uppercase() ?: "G"
-        Box(Modifier.size(52.dp).focusGlow(CircleShape, 1.1f).background(accent.copy(alpha = 0.85f))
+        Box(Modifier.size(80.dp).focusGlow(CircleShape, 1.08f).background(accent.copy(alpha = 0.85f))
             .clickable { SystemActions.openProfiles(ctx) }, contentAlignment = Alignment.Center) {
-            Text(initial, style = Type.tab.copy(color = Color.Black))
+            Text(initial, style = Type.tab.copy(color = Color.Black, fontSize = 34.sp))
         }
-        Spacer(Modifier.width(20.dp))
-        // Tabs pill
-        Row(Modifier.clip(RoundedCornerShape(50)).background(Surface2).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.width(24.dp))
+        // Tabs pill: 88 tall, 8 padding, 72-tall items
+        Row(Modifier.height(G.barH).clip(RoundedCornerShape(50)).background(Surface2).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             PillButton(icon = Icons.Rounded.AutoAwesome, label = "Gemini", selected = false) { SystemActions.openGemini(ctx) }
             Tab.entries.forEach { t ->
-                PillButton(label = t.label, selected = tab == t, onFocus = { if (it) onTab(t) }) { onTab(t) }
+                PillButton(label = t.label, selected = tab == t, modifier = if (t == Tab.Home) Modifier.focusRequester(homeTabFocus) else Modifier,
+                    onFocus = { if (it) onTab(t) }) { onTab(t) }
             }
         }
-        Spacer(Modifier.width(16.dp))
-        Row(Modifier.clip(RoundedCornerShape(50)).background(Surface2).padding(6.dp)) {
-            PillIcon(Icons.Rounded.Input, "Inputs") { SystemActions.openInputs(ctx) }
-            PillIcon(Icons.Rounded.Shop, "Play Store") { SystemActions.openPlayStore(ctx) }
-            PillIcon(Icons.Rounded.Tune, "Ghost settings") { onOpenSettings() }
-            PillIcon(Icons.Rounded.Settings, "Quick settings") { SystemActions.openQuickPanel(ctx) }
+        Spacer(Modifier.width(24.dp))
+        // Icon pill: Screensaver, Quick settings (with notification count), like Google TV
+        Row(Modifier.height(G.barH).clip(RoundedCornerShape(50)).background(Surface2).padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            PillIcon(Icons.Rounded.Wallpaper, "Screensaver") { SystemActions.startScreensaverNow() }
+            Box {
+                PillIcon(Icons.Rounded.Settings, "Quick settings") { SystemActions.openQuickPanel(ctx) }
+                if (notes.isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).size(28.dp).clip(CircleShape).background(accent),
+                    contentAlignment = Alignment.Center) { Text("${notes.size}", style = Type.small.copy(color = Color.Black, fontSize = 16.sp)) }
+            }
         }
         Spacer(Modifier.weight(1f))
         Clock(prefs)
@@ -144,24 +174,24 @@ private fun TopBar(prefs: Prefs, tab: Tab, onTab: (Tab) -> Unit, onOpenSettings:
 }
 
 @Composable
-private fun PillButton(label: String, selected: Boolean, icon: ImageVector? = null, onFocus: (Boolean) -> Unit = {}, onClick: () -> Unit) {
+private fun PillButton(label: String, selected: Boolean, icon: ImageVector? = null, modifier: Modifier = Modifier, onFocus: (Boolean) -> Unit = {}, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val bg = when { focused -> Color.White; selected -> Color(0x40FFFFFF); else -> Color.Transparent }
     val fg = if (focused) Color.Black else TextHi
-    Row(Modifier.focusGlow(RoundedCornerShape(50), 1.04f) { focused = it; onFocus(it) }.background(bg)
+    Row(modifier.height(72.dp).focusGlow(RoundedCornerShape(50), 1.04f) { focused = it; onFocus(it) }.background(bg)
         .clickable(interactionSource = null, indication = null, onClick = onClick)
-        .padding(horizontal = 22.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) { Icon(icon, null, tint = fg, modifier = Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(label, style = Type.tab.copy(color = fg))
+        .padding(horizontal = if (icon != null) 28.dp else 32.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) { Icon(icon, null, tint = fg, modifier = Modifier.size(40.dp)); Spacer(Modifier.width(4.dp)) }
+        Text(label, style = Type.tab.copy(color = fg, fontSize = 32.sp))
     }
 }
 
 @Composable
 private fun PillIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Box(Modifier.size(48.dp).focusGlow(CircleShape, 1.08f) { focused = it }.background(if (focused) Color.White else Color.Transparent)
+    Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.08f) { focused = it }.background(if (focused) Color.White else Color.Transparent)
         .clickable(interactionSource = null, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, desc, tint = if (focused) Color.Black else TextHi, modifier = Modifier.size(26.dp))
+        Icon(icon, desc, tint = if (focused) Color.Black else TextHi, modifier = Modifier.size(34.dp))
     }
 }
 
@@ -170,7 +200,13 @@ private fun Clock(prefs: Prefs) {
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(10_000) } }
     val fmt = remember(prefs.clock24h) { SimpleDateFormat(if (prefs.clock24h) "HH:mm" else "h:mm", Locale.getDefault()) }
-    Text("${fmt.format(now)}  |  Ghost TV", style = Type.clock)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(fmt.format(now), style = Type.clock.copy(fontSize = 38.sp))
+        Spacer(Modifier.width(20.dp))
+        Box(Modifier.width(4.dp).height(24.dp).background(TextMid))
+        Spacer(Modifier.width(20.dp))
+        Text("Ghost TV", style = Type.clock.copy(fontSize = 36.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+    }
 }
 
 // ---- Home tab -----------------------------------------------------------------
@@ -178,10 +214,12 @@ private fun Clock(prefs: Prefs) {
 private data class Row_(val title: String, val items: List<Jellyfin.Item>)
 
 @Composable
-private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, onBackdrop: (String?) -> Unit, onPreview: (Pair<String, Long>?) -> Unit, onAppsChanged: () -> Unit, onOpenSettings: () -> Unit) {
+private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Long, onBackdrop: (String?) -> Unit, onPreview: (Pair<String, Long>?) -> Unit, onAppsChanged: () -> Unit, onOpenSettings: () -> Unit) {
     val ctx = LocalContext.current
     var rows by remember { mutableStateOf<List<Row_>?>(null) }
     var hero by remember { mutableStateOf<Jellyfin.Item?>(null) }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(toTop) { if (toTop != 0L) list.scrollToItem(0) }
 
     LaunchedEffect(jf.signedIn) {
         if (!jf.signedIn) { rows = emptyList(); return@LaunchedEffect }
@@ -208,9 +246,10 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, onBackdrop
     }
     DisposableEffect(Unit) { onDispose { onPreview(null) } }
 
+    // The top bar ends at 152; hero from 238 to 576; rows below, two visible at rest.
     Column(Modifier.fillMaxSize()) {
-        HeroText(hero, Modifier.padding(start = 58.dp, top = 40.dp).height(250.dp))
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 60.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        HeroText(hero, Modifier.padding(start = G.keyline, top = G.heroTop - G.barTop - G.barH).height(G.listTop - G.heroTop))
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 8.dp, bottom = 60.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             if (!jf.signedIn) item {
                 ConnectJellyfinCard(onOpenSettings)
             }
@@ -229,17 +268,22 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, onBackdrop
 @Composable
 private fun HeroText(item: Jellyfin.Item?, modifier: Modifier) {
     AnimatedContent(item, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, modifier = modifier, label = "hero") { i ->
-        Column(Modifier.widthIn(max = 900.dp), verticalArrangement = Arrangement.Bottom) {
+        Column(Modifier.widthIn(max = 1000.dp)) {
+            // Source line (Google TV shows the provider's logo here).
+            Text(if (i == null) "Ghost TV" else "Jellyfin", style = Type.heroSub.copy(fontSize = 28.sp, color = TextMid,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+            Spacer(Modifier.height(16.dp))
             if (i == null) {
-                Text("Welcome", style = Type.heroTitle)
-                Text("Your apps and your media, no ads.", style = Type.heroSub)
+                Text("Welcome home", style = Type.heroTitle.copy(fontSize = 76.sp, lineHeight = 91.sp))
+                Spacer(Modifier.height(18.dp))
+                Text("Your apps and your media, no ads.", style = Type.heroSub.copy(fontSize = 32.sp))
             } else {
-                Text(i.title, style = Type.heroTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(8.dp))
-                Text(i.subtitle, style = Type.heroSub)
+                Text(i.title, style = Type.heroTitle.copy(fontSize = 76.sp, lineHeight = 91.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(18.dp))
+                Text(i.subtitle, style = Type.heroSub.copy(fontSize = 32.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (i.overview != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(i.overview, style = Type.body, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(8.dp))
+                    Text(i.overview, style = Type.body.copy(fontSize = 22.sp, lineHeight = 30.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -249,7 +293,7 @@ private fun HeroText(item: Jellyfin.Item?, modifier: Modifier) {
 @Composable
 private fun ConnectJellyfinCard(onOpenSettings: () -> Unit) {
     val accent = LocalAccent.current
-    Row(Modifier.padding(horizontal = 58.dp).focusGlow(RoundedCornerShape(16.dp), 1.03f)
+    Row(Modifier.padding(horizontal = G.keyline, vertical = 16.dp).focusGlow(RoundedCornerShape(20.dp), 1.03f)
         .background(Surface1).clickable { onOpenSettings() }.padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.VideoLibrary, null, tint = accent, modifier = Modifier.size(40.dp))
         Spacer(Modifier.width(18.dp))
@@ -261,11 +305,16 @@ private fun ConnectJellyfinCard(onOpenSettings: () -> Unit) {
 }
 
 @Composable
+private fun RowTitle(text: String) =
+    Text(text, style = Type.rowTitle.copy(fontSize = 26.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
+        modifier = Modifier.padding(start = G.keyline, top = 16.dp))
+
+@Composable
 private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, onFocus: (Jellyfin.Item) -> Unit, onClick: (Jellyfin.Item) -> Unit) {
     Column {
-        Text(title, style = Type.rowTitle, modifier = Modifier.padding(start = 58.dp, bottom = 10.dp))
+        RowTitle(title)
         // Vertical padding leaves room for the focus zoom so nothing gets clipped.
-        LazyRow(contentPadding = PaddingValues(horizontal = 58.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(26.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
             items(items, key = { it.id }) { item -> MediaCard(item, jf, onFocus, onClick) }
         }
     }
@@ -275,9 +324,9 @@ private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, on
 private fun MediaCard(item: Jellyfin.Item, jf: Jellyfin, onFocus: (Jellyfin.Item) -> Unit, onClick: (Jellyfin.Item) -> Unit) {
     val ctx = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
-    Box(Modifier.width(300.dp).aspectRatio(16f / 9f).clip(shape)
-        .focusGlow(shape) { focused = it; if (it) onFocus(item) }
+    val shape = RoundedCornerShape(18.dp)
+    Box(Modifier.size(G.cardW, G.cardH)
+        .focusGlow(shape, 1.1f) { focused = it; if (it) onFocus(item) }
         .background(Surface2)
         .clickable(interactionSource = null, indication = null) { onClick(item) }) {
         AsyncImage(
@@ -288,7 +337,7 @@ private fun MediaCard(item: Jellyfin.Item, jf: Jellyfin, onFocus: (Jellyfin.Item
         // thumbnail sprite sheets, so no video decode is needed for the preview).
         if (focused && item.trickplay != null) TrickplayPreview(item, jf)
         if (item.progress > 0f) {
-            Box(Modifier.align(Alignment.BottomStart).padding(12.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x66FFFFFF))) {
+            Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 24.dp, vertical = 18.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x66FFFFFF))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(item.progress).background(Color(0xFFE53935)))
             }
         }
@@ -333,26 +382,81 @@ private fun TrickplayPreview(item: Jellyfin.Item, jf: Jellyfin) {
 
 // ---- Apps ---------------------------------------------------------------------
 
+/**
+ * "Your apps" row. Hold OK on an app for its menu (Move / Open / Play Store / ...).
+ * Move works like Google TV: the app gets arrows, left/right moves it, OK places it.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, onFocusApp: (AppEntry) -> Unit, onAppsChanged: () -> Unit) {
     val ctx = LocalContext.current
     var menuFor by remember { mutableStateOf<AppEntry?>(null) }
+    var moving by remember { mutableStateOf<String?>(null) }
+    val order = remember(apps) { mutableStateListOf<AppEntry>().apply { addAll(apps) } }
+    val reqs = remember { HashMap<String, FocusRequester>() }
+    fun req(pkg: String) = reqs.getOrPut(pkg) { FocusRequester() }
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var refocus by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(refocus) { moving?.let { delay(30); runCatching { req(it).requestFocus() } } }
+
+    fun place() {
+        // Save the whole order: every app keeps the place it has now.
+        prefs.pinned = order.map { it.pkg }
+        moving = null; onAppsChanged()
+    }
+    androidx.activity.compose.BackHandler(enabled = moving != null) { place() }
+
     Column {
-        Text("Your apps", style = Type.rowTitle, modifier = Modifier.padding(start = 58.dp, bottom = 10.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 58.dp, vertical = 18.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-            items(apps.take(20), key = { it.pkg }) { a ->
-                Box(Modifier.size(132.dp).focusGlow(CircleShape, 1.12f) { if (it) onFocusApp(a) }
-                    .background(Surface1)
-                    .combinedClickable(interactionSource = null, indication = null,
-                        onLongClick = { menuFor = a }, onClick = { ctx.startActivity(a.launch) }),
-                    contentAlignment = Alignment.Center) {
-                    Image(a.icon, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        RowTitle(if (moving != null) "Arrange your apps" else "Your apps")
+        LazyRow(state = rowState,
+            modifier = Modifier.onPreviewKeyEvent { e ->
+                val m = moving ?: return@onPreviewKeyEvent false
+                val i = order.indexOfFirst { it.pkg == m }
+                when (e.key) {
+                    Key.DirectionLeft, Key.DirectionRight -> {
+                        if (e.type == KeyEventType.KeyDown) {
+                            val j = (if (e.key == Key.DirectionLeft) i - 1 else i + 1).coerceIn(0, order.lastIndex)
+                            if (j != i) { order.add(j, order.removeAt(i)); refocus = System.nanoTime() }
+                        }
+                        true
+                    }
+                    Key.DirectionUp, Key.DirectionDown -> true // stay in the row while moving
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (e.type == KeyEventType.KeyUp) place(); true }
+                    else -> false
+                }
+            },
+            contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.appGap)) {
+            items(order.take(40), key = { it.pkg }) { a ->
+                val isMoving = moving == a.pkg
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(G.appSize)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(G.appSize).focusRequester(req(a.pkg)).focusGlow(CircleShape, 1.1f) { if (it) onFocusApp(a) }
+                            .background(Surface1)
+                            .then(if (isMoving) Modifier.border(4.dp, Color.White, CircleShape) else Modifier)
+                            .combinedClickable(interactionSource = null, indication = null,
+                                onLongClick = { if (moving == null) menuFor = a },
+                                onClick = { if (moving == null) ctx.startActivity(a.launch) }),
+                            contentAlignment = Alignment.Center) {
+                            Image(a.icon, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        }
+                        if (isMoving) {
+                            Icon(Icons.Rounded.ArrowLeft, null, tint = TextHi, modifier = Modifier.align(Alignment.CenterStart).offset(x = (-30).dp).size(30.dp))
+                            Icon(Icons.Rounded.ArrowRight, null, tint = TextHi, modifier = Modifier.align(Alignment.CenterEnd).offset(x = 30.dp).size(30.dp))
+                        }
+                    }
+                    if (moving != null) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(a.label, style = Type.label.copy(fontSize = 22.sp, color = if (isMoving) TextHi else TextMid), maxLines = 2,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
+                        if (isMoving) Text("Press OK to place", style = Type.small.copy(fontSize = 20.sp), maxLines = 1)
+                    }
                 }
             }
         }
     }
-    menuFor?.let { a -> AppMenu(a, prefs, onDone = { menuFor = null; onAppsChanged() }) }
+    menuFor?.let { a ->
+        AppMenu(a, prefs, onMove = { moving = a.pkg; refocus = System.nanoTime() }, onDone = { menuFor = null; onAppsChanged() })
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -360,10 +464,10 @@ private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, onFocusApp: (AppEntry) -
 private fun AppsTab(prefs: Prefs, apps: List<AppEntry>, onAppsChanged: () -> Unit) {
     val ctx = LocalContext.current
     var menuFor by remember { mutableStateOf<AppEntry?>(null) }
-    LazyVerticalGrid(GridCells.Fixed(5), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 58.dp, end = 58.dp, top = 40.dp, bottom = 60.dp),
-        horizontalArrangement = Arrangement.spacedBy(26.dp), verticalArrangement = Arrangement.spacedBy(30.dp)) {
+    LazyVerticalGrid(GridCells.Fixed(5), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = G.keyline, end = G.keyline, top = 60.dp, bottom = 60.dp),
+        horizontalArrangement = Arrangement.spacedBy(G.cardGap), verticalArrangement = Arrangement.spacedBy(36.dp)) {
         items(apps, key = { it.pkg }) { a ->
-            val shape = RoundedCornerShape(14.dp)
+            val shape = RoundedCornerShape(18.dp)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusGlow(shape)
                     .background(Surface1)
@@ -372,36 +476,71 @@ private fun AppsTab(prefs: Prefs, apps: List<AppEntry>, onAppsChanged: () -> Uni
                     if (a.banner != null) Image(a.banner, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     else Image(a.icon, a.label, modifier = Modifier.size(72.dp))
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(a.label, style = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(10.dp))
+                Text(a.label, style = Type.label.copy(fontSize = 20.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
-    menuFor?.let { a -> AppMenu(a, prefs, onDone = { menuFor = null; onAppsChanged() }) }
+    menuFor?.let { a -> AppMenu(a, prefs, onMove = null, onDone = { menuFor = null; onAppsChanged() }) }
+}
+
+/**
+ * Hold-OK menu for an app, laid out like Google TV's: the app's banner on the
+ * left, big pill buttons on the right.
+ */
+@Composable
+private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDone,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF0E0E0E))) {
+            Column(Modifier.padding(start = 252.dp, top = 248.dp).width(392.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(392.dp, 220.dp).clip(RoundedCornerShape(20.dp)).background(Surface1), contentAlignment = Alignment.Center) {
+                    if (a.banner != null) Image(a.banner, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    else Image(a.icon, a.label, modifier = Modifier.size(140.dp).clip(CircleShape))
+                }
+                Spacer(Modifier.height(26.dp))
+                Text(a.label, style = Type.label.copy(fontSize = 26.sp, color = TextMid))
+            }
+            Column(Modifier.padding(start = 1112.dp, top = 246.dp).width(536.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {
+                val pinned = a.pkg in prefs.pinned
+                var firstUsed = false
+                @Composable fun opt(label: String, run: () -> Unit) {
+                    val m = if (!firstUsed) { firstUsed = true; Modifier.focusRequester(first) } else Modifier
+                    MenuPill(label, m) { run() }
+                }
+                if (onMove != null) opt("Move") { onDone(); onMove() }
+                opt("Open") { onDone(); ctx.startActivity(a.launch) }
+                if (onMove == null) opt(if (pinned) "Remove from Your apps front" else "Add to front of Your apps") {
+                    prefs.pinned = if (pinned) prefs.pinned - a.pkg else listOf(a.pkg) + prefs.pinned; onDone()
+                }
+                opt("View in Play Store") {
+                    onDone()
+                    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("market://details?id=${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+                opt("Hide") { prefs.hidden = prefs.hidden + a.pkg; onDone() }
+                opt("App info") {
+                    onDone()
+                    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun AppMenu(a: AppEntry, prefs: Prefs, onDone: () -> Unit) {
-    val pinned = a.pkg in prefs.pinned
-    AlertDialog(onDismissRequest = onDone, title = { Text(a.label) },
-        text = { Text("Hold OK on any app for this menu.") },
-        confirmButton = {
-            Column {
-                TextButton(onClick = {
-                    prefs.pinned = if (pinned) prefs.pinned - a.pkg else listOf(a.pkg) + prefs.pinned; onDone()
-                }) { Text(if (pinned) "Unpin from front" else "Pin to front") }
-                if (pinned) TextButton(onClick = {
-                    val l = prefs.pinned.toMutableList(); val i = l.indexOf(a.pkg)
-                    if (i > 0) { l.removeAt(i); l.add(i - 1, a.pkg) }; prefs.pinned = l; onDone()
-                }) { Text("Move left") }
-                if (pinned) TextButton(onClick = {
-                    val l = prefs.pinned.toMutableList(); val i = l.indexOf(a.pkg)
-                    if (i in 0 until l.size - 1) { l.removeAt(i); l.add(i + 1, a.pkg) }; prefs.pinned = l; onDone()
-                }) { Text("Move right") }
-                TextButton(onClick = { prefs.hidden = prefs.hidden + a.pkg; onDone() }) { Text("Hide app") }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } })
+private fun MenuPill(label: String, modifier: Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(modifier.fillMaxWidth().height(104.dp).focusGlow(RoundedCornerShape(50), 1.04f) { focused = it }
+        .background(if (focused) Color(0xFFE3F1FF) else Color(0xFF1B1D20))
+        .clickable(interactionSource = null, indication = null, onClick = onClick)
+        .padding(horizontal = 48.dp), contentAlignment = Alignment.CenterStart) {
+        Text(label, style = Type.tab.copy(fontSize = 34.sp, color = if (focused) Color(0xFF0B1A2A) else TextHi))
+    }
 }
 
 /** Muted preview video behind the hero. One player, reused; stopped when we leave Home. */

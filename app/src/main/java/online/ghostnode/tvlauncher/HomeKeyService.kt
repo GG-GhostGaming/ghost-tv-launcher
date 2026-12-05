@@ -28,6 +28,7 @@ class HomeKeyService : AccessibilityService() {
         @Volatile var allowGoogleHomeUntil = 0L
         /** Last remote keys seen (newest first), shown in Settings → Remote buttons. */
         val recent = java.util.concurrent.ConcurrentLinkedDeque<String>()
+        private const val LONG_MS = 500L
         private const val GTV_HOME = "com.google.android.apps.tv.launcherx.home.HomeActivity"
     }
 
@@ -75,14 +76,35 @@ class HomeKeyService : AccessibilityService() {
 
         // The remote's Settings (gear) button opens the Ghost TV quick panel unless remapped.
         val action = remaps.get(code) ?: if (code == KeyEvent.KEYCODE_SETTINGS) "sys:quickpanel" else null
-        val handle = action != null || code == KeyEvent.KEYCODE_HOME
-        if (!handle) return false
-        if (e.action == KeyEvent.ACTION_DOWN) { downConsumed.add(code); return true }
-        if (e.action == KeyEvent.ACTION_UP && downConsumed.remove(code)) {
-            if (action != null) Remaps.perform(this, action) else openHome()
+
+        // Home, like Google TV: press = Home screen (scrolled to the top), hold = quick settings.
+        if (code == KeyEvent.KEYCODE_HOME) {
+            when (e.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (e.repeatCount == 0) { homeDownAt = e.eventTime; homeLongFired = false }
+                    else if (!homeLongFired && (e.isLongPress || e.eventTime - homeDownAt >= LONG_MS)) {
+                        homeLongFired = true; SystemActions.openQuickPanel(this)
+                    }
+                }
+                KeyEvent.ACTION_UP -> {
+                    if (!homeLongFired) {
+                        if (e.eventTime - homeDownAt >= LONG_MS) SystemActions.openQuickPanel(this)
+                        else if (action != null) Remaps.perform(this, action) else openHome()
+                    }
+                    homeLongFired = false
+                }
+            }
+            return true
         }
+
+        if (action == null) return false
+        if (e.action == KeyEvent.ACTION_DOWN) { downConsumed.add(code); return true }
+        if (e.action == KeyEvent.ACTION_UP && downConsumed.remove(code)) Remaps.perform(this, action)
         return true
     }
+
+    private var homeDownAt = 0L
+    private var homeLongFired = false
 
     private fun openHome() {
         startActivity(Intent(this, MainActivity::class.java)
