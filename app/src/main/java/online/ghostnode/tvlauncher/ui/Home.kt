@@ -434,12 +434,8 @@ private fun HeroVideo(source: Pair<String, Long>?) {
         player.prepare(); player.play()
     }
     if (source != null) androidx.compose.ui.viewinterop.AndroidView(
-        factory = { c -> androidx.media3.ui.PlayerView(c).apply {
-            useController = false
-            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-            this.player = player
-        } },
+        factory = { c -> (android.view.LayoutInflater.from(c).inflate(online.ghostnode.tvlauncher.R.layout.hero_player, null)
+            as androidx.media3.ui.PlayerView).apply { this.player = player } },
         modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (visible) 1f else 0f },
     )
 }

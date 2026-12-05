@@ -25,7 +25,10 @@ class GhostNotifications : NotificationListenerService() {
         _list.value = try {
             activeNotifications.orEmpty()
                 .filter { !it.isOngoing && it.notification.extras.getCharSequence("android.title") != null }
-                .filter { it.packageName != packageName }
+                .filter { it.packageName != packageName && it.packageName != "android" }
+                // "<app> is running" foreground-service notices aren't real notifications.
+                .filter { it.notification.flags and android.app.Notification.FLAG_FOREGROUND_SERVICE == 0 }
+                .distinctBy { it.packageName + it.notification.extras.getCharSequence("android.title") }
                 .sortedByDescending { it.postTime }
         } catch (_: Throwable) { emptyList() }
     }
