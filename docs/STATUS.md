@@ -9,13 +9,13 @@
 | Update check | On launch/return to Home (at most every 3 h) reads the latest Release from the public GitHub API | Logs `current=1 remote=2` |
 | Signature safety | Downloads the APK and compares its signing cert with the installed app; refuses on mismatch | Refused `build-2` (throwaway key) |
 | Shizuku | Uses the Shizuku binder (Shizuku+ on this TV); permission granted | Logs `running=true permission=true` |
-| Silent install | Matching update → `pm install -r -S <size>` via Shizuku, no prompt; falls back to the system installer prompt if Shizuku is missing | Code path ready; first real test needs `build-3` signed with the release key |
+| Silent install | Matching update → `pm install -r -S <size>` via Shizuku, no prompt; falls back to the system installer prompt if Shizuku is missing | ✅ TV went 0.2.1 → 0.2.4 (`build-4`) by itself, no prompt, no crash |
 | Force a check | `adb shell am start -n online.ghostnode.tvlauncher/.MainActivity --ez force_update true` | Used in testing |
 
 ## Not working yet / not built
 
-- **Auto-update install**: blocked until the two signing secrets are in GitHub
-  (see README "Signing"). CI refuses to publish without them, on purpose.
+- **After a self-update** Android closes the app and, since it isn't the default
+  Home yet, Google TV comes back to the front. Once Ghost TV is Home it comes back by itself.
 - **Home button**: Home still goes to Google TV. The Home-key service exists
   and now swallows both key-down and key-up, but it's **not enabled**:
   you wanted to try the app before making it permanent.
