@@ -57,8 +57,15 @@ object ShizukuShell {
      * process, but the shell process keeps running, so it reopens [relaunch].
      */
     fun installApk(apk: File, relaunch: String? = null): Boolean {
-        val after = if (relaunch != null) " && sleep 1 && am start -n $relaunch" else ""
-        val r = exec("pm install -r -S ${apk.length()}$after", apk.inputStream())
+        if (relaunch != null) {
+            // Shizuku kills our child processes when our app dies (which the
+            // install does), so start a detached watcher first: it waits for the
+            // old process to go away, then reopens the launcher.
+            val pkg = relaunch.substringBefore('/')
+            exec("setsid sh -c 'sleep 2; for i in \$(seq 1 40); do pidof $pkg >/dev/null || break; sleep 1; done; " +
+                "sleep 2; am start -n $relaunch' >/dev/null 2>&1 < /dev/null &")
+        }
+        val r = exec("pm install -r -S ${apk.length()}", apk.inputStream())
         return r.code == 0 && r.out.contains("Success")
     }
 }

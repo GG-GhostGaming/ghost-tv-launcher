@@ -41,6 +41,9 @@ class HomeKeyService : AccessibilityService() {
             eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         }
         Log.i(TAG, "service connected")
+        // After an update/restart Google TV may already be in front: take Home back.
+        if (rootInActiveWindow?.packageName == SystemActions.GTV &&
+            SystemClock.uptimeMillis() > allowGoogleHomeUntil) openHome()
     }
 
     override fun onDestroy() { running = false; super.onDestroy() }
