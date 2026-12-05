@@ -173,3 +173,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Quick panel: hold OK on a Home Assistant tile = the detail panel (brightness, temperature, position, volume); "Edit tiles" from there.
 - Build 47: hold Back = app switcher (Back itself is sent when the button comes up, via the accessibility Back action; injected/remapped Back is left alone).
 - Build 48: app switcher keeps you in the same row after closing (card → next card, Close → next Close; Close all when none left). Home: while rows load, focus may sit on the top bar; once they're there it moves to the first item, unless you've pressed a key since Home was asked for (was: only within 8 s).
+- Build 49: Home focus fix for real: when Continue watching etc. loaded above "Your apps", the list stayed anchored to "Your apps" so the new first row was off screen and couldn't take focus. It now scrolls back to the top, then focuses the first item.

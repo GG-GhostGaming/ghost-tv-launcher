@@ -341,6 +341,9 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
         repeat(40) {
             delay(75)
             if (!stillWanted()) return
+            // Rows that arrived above the focused one (Continue watching above "Your apps") aren't
+            // composed while the list stays anchored to the focused row: bring the top into view first.
+            if (list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset != 0) { list.scrollToItem(0); return@repeat }
             if (runCatching { firstReq.requestFocus() }.isSuccess) return
         }
     }
