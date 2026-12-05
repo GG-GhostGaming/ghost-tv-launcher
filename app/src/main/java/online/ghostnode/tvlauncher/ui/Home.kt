@@ -233,6 +233,8 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, apps: List<AppEntry>, toTop: Lon
         }
         val first = rows?.firstOrNull()?.items?.firstOrNull()
         if (hero == null && first != null) { hero = first; onBackdrop(jf.backdropUrl(first)) }
+        // Rows arrive above "Your apps"; the list would stay anchored to the apps row.
+        list.scrollToItem(0)
     }
 
     // Debounce backdrop changes so fast scrolling doesn't load every image; after a
