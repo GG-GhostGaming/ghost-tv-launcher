@@ -199,3 +199,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 76: hold-OK menus (app menu, Home Assistant detail, Jellyfin pop-up) ignore the held OK's repeats and release (HeldOk), so letting go no longer presses the menu's first button (Move).
 - Build 77: held-OK fix, take two: menus opened by holding OK ignore every OK event of a press that began before they opened (key down-time), so it works however the hold was detected (the remote's key repeats or Compose's own long-press timer).
 - Build 78: app menu (hold OK on an app) has Uninstall, through the system's own confirmation (REQUEST_DELETE_PACKAGES); "Uninstall updates" for updated built-in apps; not shown for built-in apps that can't be removed.
+- Build 79: light brightness (hold OK on a light tile): −10% −5% − value + +5% +10%; − / + step 1%. Quick presses are gathered and sent once (250 ms), and a change still pending when the panel closes is sent.

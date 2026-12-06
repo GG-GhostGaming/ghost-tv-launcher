@@ -207,9 +207,14 @@ fun HaDetailDialog(ha: HomeAssistant, e: HomeAssistant.Entity, onDone: () -> Uni
     var pos by remember(e.id) { mutableIntStateOf(e.attrs.optInt("current_position", if (e.state == "open") 100 else 0)) }
     var vol by remember(e.id) { mutableDoubleStateOf(e.attrs.optDouble("volume_level").takeIf { !it.isNaN() } ?: 0.3) }
     val step = e.attrs.optDouble("target_temp_step").takeIf { !it.isNaN() && it > 0 } ?: 0.5
+    var sendBright by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var pendingBright by remember { mutableStateOf<Int?>(null) }
+    // Closed before a gathered change went out: send it anyway.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { pendingBright?.let { b -> kotlin.concurrent.thread { ha.setBrightness(e, b) } } } }
+    val wide = e.domain == "light" && e.dimmable
 
-    Dialog(onDismissRequest = onDone) {
-        Column(Modifier.ignoreHeldOk().width(560.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF1B1C21)).padding(28.dp),
+    Dialog(onDismissRequest = onDone, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = !wide)) {
+        Column(Modifier.ignoreHeldOk().width(if (wide) 660.dp else 560.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF1B1C21)).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(iconFor(e), null, tint = TextHi, modifier = Modifier.size(36.dp))
@@ -221,9 +226,25 @@ fun HaDetailDialog(ha: HomeAssistant, e: HomeAssistant.Entity, onDone: () -> Uni
             }
             val m = Modifier.focusRequester(first)
             when {
-                e.domain == "light" && e.dimmable -> Stepper("Brightness", "$bright%", m,
-                    minus = { bright = (bright - 10).coerceAtLeast(0); val b = bright; run { ha.setBrightness(e, b) } },
-                    plus = { bright = (bright + 10).coerceAtMost(100); val b = bright; run { ha.setBrightness(e, b) } })
+                e.domain == "light" && e.dimmable -> {
+                    // − / + move 1% at a time; the outer buttons jump 5% or 10%. Quick presses are
+                    // gathered up and sent as one change, so the light isn't sent every step.
+                    fun by(d: Int) {
+                        bright = (bright + d).coerceIn(0, 100); val b = bright
+                        sendBright?.cancel(); pendingBright = b
+                        sendBright = scope.launch { delay(250); pendingBright = null; withContext(Dispatchers.IO) { ha.setBrightness(e, b) }; onChanged() }
+                    }
+                    Text("Brightness", style = Type.label)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StepButton("−10%") { by(-10) }
+                        StepButton("−5%") { by(-5) }
+                        DialogButton(Icons.Rounded.Remove, null, m) { by(-1) }
+                        Text("$bright%", style = Type.heroSub, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.width(86.dp))
+                        DialogButton(Icons.Rounded.Add, null, Modifier) { by(1) }
+                        StepButton("+5%") { by(5) }
+                        StepButton("+10%") { by(10) }
+                    }
+                }
                 e.domain == "climate" -> Stepper("Target", "${HomeAssistant.fmt(temp)}°", m,
                     minus = { temp -= step; val t = temp; run { ha.setTemperature(e, t) } },
                     plus = { temp += step; val t = temp; run { ha.setTemperature(e, t) } })
@@ -265,6 +286,18 @@ private fun Stepper(label: String, value: String, modifier: Modifier, minus: () 
         DialogButton(Icons.Rounded.Remove, null, modifier, minus)
         Text(value, style = Type.heroSub, modifier = Modifier.width(110.dp))
         DialogButton(Icons.Rounded.Add, null, Modifier, plus)
+    }
+}
+
+/** A text button for a bigger step (e.g. "+10%"). */
+@Composable
+private fun StepButton(label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(50)
+    Box(Modifier.focusGlow(shape, 1.05f) { focused = it }.clip(shape).background(if (focused) Color.White else Surface2)
+        .clickable(interactionSource = null, indication = null, onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+        Text(label, style = Type.label.copy(color = if (focused) Color.Black else TextHi))
     }
 }
 
