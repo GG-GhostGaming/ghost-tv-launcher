@@ -137,7 +137,7 @@ private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit,
     DisposableEffect(Unit) { onDispose { mine?.let { PlayerRoom.release(it) } } }
     // Drawn once into its own layer, then only that picture fades and moves: the cards
     // aren't re-drawn every frame of the animation (this TV's GPU is slow).
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = p; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = p.coerceAtLeast(Entrance.HIDDEN_ALPHA); compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
         Column((if (overPlayer) Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.43f)
                 .background(Brush.verticalGradient(listOf(Color(0xCC0B0C10), Color(0xF20B0C10)))).padding(top = 22.dp)
             else Modifier.fillMaxSize().padding(top = 70.dp)).graphicsLayer { translationY = (1f - p) * rise }) {

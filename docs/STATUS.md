@@ -193,3 +193,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 70: overlays animate as a cached layer (CompositingStrategy.Offscreen: drawn once, then moved/faded); Home focus ring stops breathing while its window lacks focus (no full Home redraw behind an overlay).
 - Build 71: switching straight between quick settings and the app switcher is a hand-off: the old one slides out, then the new one in (never both animating); the video stays shrunk in between (Overlays.handingOver) instead of bouncing to full size.
 - Build 72: player position ticker pauses its UI updates while an overlay is up (it recomposed the whole player screen every 500 ms under the overlay animation); sleep-timer end-of-video check reads the player directly.
+- Build 73: overlays wait hidden at alpha 1/255 (not 0), so their cached layer is drawn before the animation instead of on its first frame.

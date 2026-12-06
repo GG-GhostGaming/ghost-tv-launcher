@@ -86,6 +86,11 @@ object Entrance {
         android.os.Trace.beginAsyncSection("ghost-$name", c)
         try { block() } finally { android.os.Trace.endAsyncSection("ghost-$name", c) }
     }
+    /**
+     * "Hidden" is drawn at 1/255 instead of 0: at 0 the system skips drawing it at all,
+     * and the overlay's picture would then be made on the first frame of the animation.
+     */
+    const val HIDDEN_ALPHA = 1f / 255f
     const val IN_MS = 260
     const val OUT_MS = 200
 }

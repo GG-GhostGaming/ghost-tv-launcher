@@ -146,7 +146,7 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
     // p is read only while drawing (scrim, layer), so the panel isn't recomposed every frame.
     Box(Modifier.fillMaxSize().drawBehind { if (dim) drawRect(Color.Black.copy(alpha = 0.6f * p)) }) {
         Box(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
-            .graphicsLayer { translationX = (1f - p) * size.width * (if (left) -1f else 1f); alpha = (p * 1.6f).coerceAtMost(1f)
+            .graphicsLayer { translationX = (1f - p) * size.width * (if (left) -1f else 1f); alpha = (p * 1.6f).coerceIn(Entrance.HIDDEN_ALPHA, 1f)
                 // Drawn once into its own layer, then only that picture moves and fades: the
                 // panel's tiles aren't re-drawn every frame of the slide (this TV's GPU is slow).
                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
