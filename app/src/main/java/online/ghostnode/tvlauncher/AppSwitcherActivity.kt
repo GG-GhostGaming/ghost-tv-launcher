@@ -52,11 +52,11 @@ class AppSwitcherActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
         val prefs = Prefs(this)
-        // Only one overlay at a time: this closes quick settings if they're up.
-        Overlays.shown(this) { closing = true }
         setContent {
             GhostTheme(Color(prefs.accent), prefs.uiScale / 100f, UiState.opts(prefs)) {
-                Switcher(closing, onDone = { closing = true }, onClosed = { finishQuiet() })
+                Switcher(closing, onDone = { closing = true }, onClosed = { finishQuiet() },
+                    // Only one overlay at a time: this closes quick settings if they're up (once we're drawn and about to fade in).
+                    onEntering = { Overlays.shown(this) { closing = true } })
             }
         }
     }
@@ -78,10 +78,11 @@ class AppSwitcherActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit) {
+private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit, onEntering: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf<List<RunningApps.App>?>(null) }
+    val entered = remember { Entrance.newSignal() }
     var entries by remember { mutableStateOf<Map<String, AppEntry>>(emptyMap()) }
     var msg by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
@@ -92,7 +93,8 @@ private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit)
         if (!ShizukuShell.hasPermission()) { msg = "Needs Shizuku running"; apps = emptyList(); return }
         val e = if (entries.isEmpty()) withContext(Dispatchers.Default) { Apps.load(ctx).associateBy { it.pkg } } else entries
         entries = e
-        apps = withContext(Dispatchers.IO) { RunningApps.list(ctx, e.keys) }
+        val l = withContext(Dispatchers.IO) { RunningApps.list(ctx, e.keys) }
+        entered.await(); apps = l
     }
     LaunchedEffect(Unit) { load() }
     LaunchedEffect(apps == null) { if (apps != null) { delay(60); runCatching { if (apps!!.isEmpty()) closeAll.requestFocus() else first.requestFocus() } } }
@@ -121,10 +123,11 @@ private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit)
     val overPlayer = remember { PlayerRoom.active }
     // Fades in with the cards rising a little; closing plays it backwards, then finishes.
     var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    LaunchedEffect(closing) { if (closing) { shown = false; delay(230); onClosed() } }
+    // Built and drawn (hidden) first, then faded in; the app list shows once it's in place.
+    LaunchedEffect(Unit) { Entrance.awaitDrawn(); onEntering(); shown = true; delay(Entrance.IN_MS.toLong() + 40); entered.complete(Unit) }
+    LaunchedEffect(closing) { if (closing) { shown = false; delay(Entrance.OUT_MS.toLong() + 30); onClosed() } }
     val p by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f,
-        androidx.compose.animation.core.tween(if (shown) 260 else 200, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "in")
+        androidx.compose.animation.core.tween(if (shown) Entrance.IN_MS else Entrance.OUT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "in")
     val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
     var mine by remember { mutableStateOf<PlayerRoom.Room?>(null) }
     LaunchedEffect(shown) {

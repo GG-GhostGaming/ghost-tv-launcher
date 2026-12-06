@@ -39,6 +39,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -74,11 +75,11 @@ class QuickPanelActivity : ComponentActivity() {
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
         val prefs = Prefs(this)
         if (prefs.qsNotifications) ensureNotificationAccess(this, true)
-        // Only one overlay at a time: this closes the app switcher if it's up.
-        Overlays.shown(this) { closing = true }
         setContent {
             GhostTheme(Color(prefs.accent), prefs.uiScale / 100f, online.ghostnode.tvlauncher.ui.UiState.opts(prefs)) {
-                QuickPanel(prefs, closing, onClose = { closing = true }, onClosed = { finishQuiet() }, onLaunched = { finishQuiet() })
+                QuickPanel(prefs, closing, onClose = { closing = true }, onClosed = { finishQuiet() }, onLaunched = { finishQuiet() },
+                    // Only one overlay at a time: this closes the app switcher if it's up (once we're drawn and about to slide in).
+                    onEntering = { Overlays.shown(this) { closing = true } })
             }
         }
     }
@@ -119,15 +120,19 @@ private val PanelBg = Color(0xFF1E2329)
 private val TileBg = Color(0xFF2A3038)
 
 @Composable
-private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onClosed: () -> Unit, onLaunched: () -> Unit) {
+private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onClosed: () -> Unit, onLaunched: () -> Unit, onEntering: () -> Unit) {
     var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    LaunchedEffect(closing) { if (closing) { shown = false; delay(200); onClosed() } }
+    val entered = remember { Entrance.newSignal() }
+    // Built and drawn (hidden) first, then slid in; data shows once it's in place.
+    LaunchedEffect(Unit) { Entrance.awaitDrawn(); onEntering(); shown = true; delay(Entrance.IN_MS.toLong() + 40); entered.complete(Unit) }
+    LaunchedEffect(closing) { if (closing) { shown = false; delay(Entrance.OUT_MS.toLong() + 20); onClosed() } }
+    val p by animateFloatAsState(if (shown) 1f else 0f,
+        tween(if (shown) Entrance.IN_MS else Entrance.OUT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "in")
     val left = prefs.qsLeft
     // Over Ghost TV's player: no dimming; the video moves aside into the space left beside the panel.
     val overPlayer = remember { PlayerRoom.active }
     var mine by remember { mutableStateOf<PlayerRoom.Room?>(null) }
-    val scrim by animateFloatAsState(if (shown && prefs.qsDim && !overPlayer) 0.6f else 0f, tween(200), label = "scrim")
+    val dim = prefs.qsDim && !overPlayer
     LaunchedEffect(shown) {
         if (!overPlayer) return@LaunchedEffect
         // Panel 544 (or 790) wide, 48 from the edge; keep 32 clear of it and 48 from the other edge.
@@ -138,25 +143,22 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
     }
     DisposableEffect(Unit) { onDispose { mine?.let { PlayerRoom.release(it) } } }
 
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim))) {
-        AnimatedVisibility(
-            visible = shown,
-            modifier = Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd),
-            enter = slideInHorizontally(tween(220)) { if (left) -it else it } + fadeIn(tween(160)),
-            exit = slideOutHorizontally(tween(180)) { if (left) -it else it } + fadeOut(tween(160)),
-        ) {
+    // p is read only while drawing (scrim, layer), so the panel isn't recomposed every frame.
+    Box(Modifier.fillMaxSize().drawBehind { if (dim) drawRect(Color.Black.copy(alpha = 0.6f * p)) }) {
+        Box(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+            .graphicsLayer { translationX = (1f - p) * size.width * (if (left) -1f else 1f); alpha = (p * 1.6f).coerceAtMost(1f) }) {
             // Google TV: a floating card 544 wide, 32 from top/bottom, 48 from the edge.
             val shape = RoundedCornerShape(32.dp)
             Box(Modifier.padding(start = if (left) 48.dp else 0.dp, end = if (left) 0.dp else 48.dp, top = 32.dp, bottom = 32.dp)
                 .width(if (prefs.qsWide) 790.dp else 544.dp).fillMaxHeight().clip(shape).background(PanelBg)) {
-                PanelContent(prefs, onClose, onLaunched)
+                PanelContent(prefs, entered, onClose, onLaunched)
             }
         }
     }
 }
 
 @Composable
-private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Unit) {
+private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit>, onClose: () -> Unit, onLaunched: () -> Unit) {
     val ctx = LocalContext.current
     val accent = LocalAccent.current
     val cols = if (prefs.qsWide) 3 else 2
@@ -188,26 +190,27 @@ private fun PanelContent(prefs: Prefs, onClose: () -> Unit, onLaunched: () -> Un
     var restartArmed by remember { mutableLongStateOf(0L) }
     val haClient = remember { HomeAssistant(prefs) }
 
-    LaunchedEffect(Unit) { net = withContext(Dispatchers.IO) { QuickTiles.networkStatus(ctx) } }
+    LaunchedEffect(Unit) { val n = withContext(Dispatchers.IO) { QuickTiles.networkStatus(ctx) }; entered.await(); net = n }
     LaunchedEffect(Unit) { while (true) { sleep = QuickTiles.sleepLeft(prefs); btOn = QuickTiles.bluetoothOn(ctx); delay(2000) } }
     LaunchedEffect(editing) {
         if (editing || tiles.any { it.startsWith("app:") })
-            apps = withContext(Dispatchers.Default) { Apps.load(ctx).associateBy { it.pkg } }
+            withContext(Dispatchers.Default) { Apps.load(ctx).associateBy { it.pkg } }.let { entered.await(); apps = it }
     }
     LaunchedEffect(editing) {
         if (editing || tiles.any { it.startsWith("qs:") })
-            appTiles = withContext(Dispatchers.Default) {
+            withContext(Dispatchers.Default) {
                 QuickTiles.appTiles(ctx).associate { t ->
                     "qs:${t.component}" to TileInfo(t.label, if (t.icon == null) Icons.Rounded.Extension else null,
                         t.icon?.let { d -> runCatching { d.toBitmap(96, 96).asImageBitmap() }.getOrNull() },
                         ctx.packageManager.let { pm -> runCatching { pm.getApplicationLabel(pm.getApplicationInfo(t.component.substringBefore('/'), 0)).toString() }.getOrNull() },
                         null, mono = true)
                 }
-            }
+            }.let { entered.await(); appTiles = it }
     }
     LaunchedEffect(editing) {
         if (haClient.configured && (editing || tiles.any { it.startsWith("ha:") }))
-            ha = withContext(Dispatchers.IO) { haClient.states(withAreas = false).orEmpty().filter { prefs.haOnPanel(it.id) }.associateBy { it.id } }
+            withContext(Dispatchers.IO) { haClient.states(withAreas = false).orEmpty().filter { prefs.haOnPanel(it.id) }.associateBy { it.id } }
+                .let { entered.await(); ha = it }
     }
     LaunchedEffect(Unit) { delay(240); runCatching { firstReq.requestFocus() } }
     LaunchedEffect(focusTarget) { focusTarget?.let { delay(16); runCatching { req(it.first).requestFocus() } } }

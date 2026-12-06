@@ -42,3 +42,17 @@ object Overlays {
 
     fun gone(who: Any) { if (owner === who) { owner = null; closeCurrent = null } }
 }
+
+/**
+ * Smooth overlay entrances. Building an overlay (its first composition, layout and
+ * draw) takes this TV's main thread well over a frame; animating at the same time
+ * stutters. So: build it invisible, wait for those first frames, then animate, and
+ * hold back data that arrives meanwhile until the animation is over ([entered]).
+ */
+object Entrance {
+    suspend fun awaitDrawn() { repeat(3) { androidx.compose.runtime.withFrameNanos { } } }
+    /** Signalled once the entrance animation has finished. */
+    fun newSignal() = kotlinx.coroutines.CompletableDeferred<Unit>()
+    const val IN_MS = 260
+    const val OUT_MS = 200
+}
