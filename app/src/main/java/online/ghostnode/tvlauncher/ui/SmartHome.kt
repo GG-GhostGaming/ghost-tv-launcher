@@ -214,7 +214,7 @@ fun HaDetailDialog(ha: HomeAssistant, e: HomeAssistant.Entity, onDone: () -> Uni
     val wide = e.domain == "light" && e.dimmable
 
     Dialog(onDismissRequest = onDone, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = !wide)) {
-        Column(Modifier.ignoreHeldOk().width(if (wide) 660.dp else 560.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF1B1C21)).padding(28.dp),
+        Column(Modifier.ignoreHeldOk().then(if (wide) Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = 560.dp) else Modifier.width(560.dp)).clip(RoundedCornerShape(24.dp)).background(Color(0xFF1B1C21)).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(iconFor(e), null, tint = TextHi, modifier = Modifier.size(36.dp))
