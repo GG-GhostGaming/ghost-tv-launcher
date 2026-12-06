@@ -182,7 +182,7 @@ class PlayerActivity : ComponentActivity() {
         // Last used player settings (Settings cog), remembered across videos and updates.
         settings = prefs
         aspect = prefs.playerAspect; quality = prefs.playerQuality; repeat = prefs.playerRepeat; showInfo = prefs.playerInfo
-        if (repeat == 1) player.repeatMode = Player.REPEAT_MODE_ONE
+        if (repeat == 1 || testUrl != null) player.repeatMode = Player.REPEAT_MODE_ONE
         player.setPlaybackSpeed(prefs.playerSpeed)
         player.setMediaItem(mediaItem((startUrl(itemId))), startMs)
         holdUntilFrame(armNow = false)

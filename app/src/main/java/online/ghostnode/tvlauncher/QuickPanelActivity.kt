@@ -212,7 +212,8 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
             withContext(Dispatchers.IO) { haClient.states(withAreas = false).orEmpty().filter { prefs.haOnPanel(it.id) }.associateBy { it.id } }
                 .let { entered.await(); ha = it }
     }
-    LaunchedEffect(Unit) { delay(240); runCatching { firstReq.requestFocus() } }
+    // Focus while still hidden, so the focus change isn't redrawn during the slide.
+    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; runCatching { firstReq.requestFocus() } }
     LaunchedEffect(focusTarget) { focusTarget?.let { delay(16); runCatching { req(it.first).requestFocus() } } }
 
     BackHandler {
@@ -273,7 +274,7 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
             onGhost = { QuickTiles.run(ctx, prefs, "ghost"); onLaunched() })
 
         if (prefs.qsVolume && !editing) VolumeRow()
-        if (!editing) NowPlaying(onLaunched)
+        if (!editing) NowPlaying(entered, onLaunched)
 
         // ---- Tiles ----
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -636,7 +637,7 @@ private fun ago(t: Long): String {
 
 // ---- Now playing (Google TV's media card): any app's active media session ----------
 
-private class Playing(val c: android.media.session.MediaController, val title: String, val sub: String?,
+private data class Playing(val c: android.media.session.MediaController, val title: String, val sub: String?,
                       val art: ImageBitmap?, val artUri: String?, val playing: Boolean,
                       val pos: Long, val dur: Long, val actions: Long)
 
@@ -672,10 +673,21 @@ private fun currentMedia(ctx: Context): Playing? {
 }
 
 @Composable
-private fun NowPlaying(onLaunched: () -> Unit) {
+private fun NowPlaying(entered: kotlinx.coroutines.Deferred<Unit>, onLaunched: () -> Unit) {
     val ctx = LocalContext.current
     var p by remember { mutableStateOf<Playing?>(null) }
-    LaunchedEffect(Unit) { while (true) { p = withContext(Dispatchers.Default) { runCatching { currentMedia(ctx) }.getOrNull() }; delay(1000) } }
+    LaunchedEffect(Unit) {
+        while (true) {
+            var r = withContext(Dispatchers.Default) { runCatching { currentMedia(ctx) }.getOrNull() }
+            // Shown once the panel has slid in (it changes the panel's height), then kept
+            // up to date; the same picture is kept instead of re-uploading it every second.
+            entered.await()
+            val old = p
+            if (r != null && old != null && r.title == old.title && r.c.packageName == old.c.packageName && r.artUri == old.artUri) r = r.copy(art = old.art)
+            p = r
+            delay(1000)
+        }
+    }
     val m = p ?: return
     val tc = m.c.transportControls
     fun has(a: Long) = m.actions and a != 0L

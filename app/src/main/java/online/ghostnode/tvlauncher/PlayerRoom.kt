@@ -50,7 +50,19 @@ object Overlays {
  * hold back data that arrives meanwhile until the animation is over ([entered]).
  */
 object Entrance {
-    suspend fun awaitDrawn() { repeat(3) { androidx.compose.runtime.withFrameNanos { } } }
+    /**
+     * Waits until frames come on time again (3 in a row under 20 ms apart) after the
+     * overlay's first, heavy frames; gives up waiting after 700 ms.
+     */
+    suspend fun awaitDrawn() {
+        var last = androidx.compose.runtime.withFrameNanos { it }
+        val start = last; var calm = 0
+        while (calm < 3 && last - start < 700_000_000L) {
+            val t = androidx.compose.runtime.withFrameNanos { it }
+            calm = if (t - last < 20_000_000L) calm + 1 else 0
+            last = t
+        }
+    }
     /** Signalled once the entrance animation has finished. */
     fun newSignal() = kotlinx.coroutines.CompletableDeferred<Unit>()
     const val IN_MS = 260
