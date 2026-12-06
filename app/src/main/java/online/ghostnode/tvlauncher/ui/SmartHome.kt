@@ -209,7 +209,7 @@ fun HaDetailDialog(ha: HomeAssistant, e: HomeAssistant.Entity, onDone: () -> Uni
     val step = e.attrs.optDouble("target_temp_step").takeIf { !it.isNaN() && it > 0 } ?: 0.5
 
     Dialog(onDismissRequest = onDone) {
-        Column(Modifier.width(560.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF1B1C21)).padding(28.dp),
+        Column(Modifier.ignoreHeldOk().width(560.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF1B1C21)).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(iconFor(e), null, tint = TextHi, modifier = Modifier.size(36.dp))

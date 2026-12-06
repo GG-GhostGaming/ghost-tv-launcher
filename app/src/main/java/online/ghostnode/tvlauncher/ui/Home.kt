@@ -773,7 +773,7 @@ private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: ()
     androidx.compose.ui.window.Dialog(onDismissRequest = onDone,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
       CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides grid) {
-        Box(Modifier.fillMaxSize().background(Color(0xFF0E0E0E))) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF0E0E0E)).ignoreHeldOk()) {
             Column(Modifier.padding(start = 252.dp, top = 248.dp).width(392.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(392.dp, 220.dp).clip(RoundedCornerShape(20.dp)).background(Surface1), contentAlignment = Alignment.Center) {
                     if (a.banner != null) Image(a.banner, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

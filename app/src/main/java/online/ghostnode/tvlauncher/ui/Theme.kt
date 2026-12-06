@@ -164,6 +164,31 @@ private fun Modifier.cardEdge(shape: Shape): Modifier = this.drawBehind {
  * the first repeat of OK fires [onHold] once, and the matching key-up is eaten
  * so the normal click doesn't also run. Put it before clickable in the chain.
  */
+/**
+ * After a hold opens a menu or page, OK is still down: its repeats and its release go to
+ * that new window, where they would press its first button. Until the button comes up,
+ * such windows ignore OK ([ignoreHeldOk], [HeldOk.swallow]).
+ */
+object HeldOk {
+    @Volatile private var since = 0L
+    fun start() { since = android.os.SystemClock.uptimeMillis() }
+    /** True if this OK event belongs to the press that opened the window: eat it. */
+    fun swallow(e: android.view.KeyEvent): Boolean {
+        if (since == 0L) return false
+        if (e.keyCode != android.view.KeyEvent.KEYCODE_DPAD_CENTER && e.keyCode != android.view.KeyEvent.KEYCODE_ENTER &&
+            e.keyCode != android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) return false
+        // A fresh press (or a stale state, e.g. the release went elsewhere): not ours.
+        if ((e.action == android.view.KeyEvent.ACTION_DOWN && e.repeatCount == 0) ||
+            android.os.SystemClock.uptimeMillis() - since > 10_000) { since = 0L; return false }
+        if (e.action == android.view.KeyEvent.ACTION_UP) since = 0L
+        return true
+    }
+    fun released() { since = 0L }
+}
+
+/** For a dialog's root: ignore the OK that was held to open it, until it's let go. */
+fun Modifier.ignoreHeldOk(): Modifier = this.onPreviewKeyEvent { HeldOk.swallow(it.nativeKeyEvent) }
+
 fun Modifier.onHoldOk(onHold: () -> Unit): Modifier = composed {
     var held by remember { mutableStateOf(false) }
     this.onPreviewKeyEvent { e ->
@@ -174,9 +199,9 @@ fun Modifier.onHoldOk(onHold: () -> Unit): Modifier = composed {
         when (e.type) {
             androidx.compose.ui.input.key.KeyEventType.KeyDown -> {
                 if (n.repeatCount == 0) { held = false; false }
-                else { if (!held) { held = true; onHold() }; true }
+                else { if (!held) { held = true; HeldOk.start(); onHold() }; true }
             }
-            androidx.compose.ui.input.key.KeyEventType.KeyUp -> if (held) { held = false; true } else false
+            androidx.compose.ui.input.key.KeyEventType.KeyUp -> if (held) { held = false; HeldOk.released(); true } else false
             else -> false
         }
     }

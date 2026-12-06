@@ -208,6 +208,8 @@ private class JellyfinPopupWindow(ctx: android.content.Context, private val rout
 
     // Back steps back inside the page first; the pop-up closes once there's nowhere left to go.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Opened by holding OK on a card: that press's repeats and release aren't for the page.
+        if (HeldOk.swallow(event)) return true
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_UP) { val w = web; if (w != null && w.canGoBack()) w.goBack() else close() }
             return true
