@@ -121,32 +121,42 @@ private val TileBg = Color(0xFF2A3038)
 
 @Composable
 private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onClosed: () -> Unit, onLaunched: () -> Unit, onEntering: () -> Boolean) {
-    var shown by remember { mutableStateOf(false) }
-    val entered = remember { Entrance.newSignal() }
-    // Built and drawn (hidden) first, then slid in; data shows once it's in place.
-    LaunchedEffect(Unit) { Entrance.awaitDrawn(); if (onEntering()) delay(Entrance.OUT_MS + 40L); Entrance.mark("panel-in") { shown = true; delay(Entrance.IN_MS.toLong() + 40) }; entered.complete(Unit) }
-    LaunchedEffect(closing) { if (closing) { Entrance.mark("panel-out") { shown = false; delay(Entrance.OUT_MS.toLong() + 20) }; onClosed() } }
-    val p by animateFloatAsState(if (shown) 1f else 0f,
-        tween(if (shown) Entrance.IN_MS else Entrance.OUT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "in")
     val left = prefs.qsLeft
     // Over Ghost TV's player: no dimming; the video moves aside into the space left beside the panel.
     val overPlayer = remember { PlayerRoom.active }
-    var mine by remember { mutableStateOf<PlayerRoom.Room?>(null) }
     val dim = prefs.qsDim && !overPlayer
-    LaunchedEffect(shown) {
-        if (!overPlayer) return@LaunchedEffect
+    var mine by remember { mutableStateOf<PlayerRoom.Room?>(null) }
+    fun claim() {
         // Panel 544 (or 790) wide, 48 from the edge; keep 32 clear of it and 48 from the other edge.
         val covered = ((if (prefs.qsWide) 790f else 544f) + 48f + 32f) / 1920f
         val edge = 48f / 1920f
-        if (shown) mine = PlayerRoom.claim(if (left) PlayerRoom.Room(l = covered, r = edge) else PlayerRoom.Room(l = edge, r = covered))
-        else mine?.let { PlayerRoom.release(it) }
+        mine = PlayerRoom.claim(if (left) PlayerRoom.Room(l = covered, r = edge) else PlayerRoom.Room(l = edge, r = covered))
     }
     DisposableEffect(Unit) { onDispose { mine?.let { PlayerRoom.release(it) } } }
 
-    // p is read only while drawing (scrim, layer), so the panel isn't recomposed every frame.
-    Box(Modifier.fillMaxSize().drawBehind { if (dim) drawRect(Color.Black.copy(alpha = 0.6f * p)) }) {
+    // Built and drawn (hidden) first, then slid in; data shows once it's in place. The slide
+    // is an Animatable read only while drawing, so nothing is rebuilt while it runs, and the
+    // focus ring holds still until it's over (else the panel's picture is redone each frame).
+    val p = remember { androidx.compose.animation.core.Animatable(0f) }
+    var still by remember { mutableStateOf(true) }
+    val entered = remember { Entrance.newSignal() }
+    val ease = androidx.compose.animation.core.FastOutSlowInEasing
+    LaunchedEffect(Unit) {
+        Entrance.awaitDrawn(); if (onEntering()) delay(Entrance.OUT_MS + 40L)
+        Entrance.mark("panel-in") { if (overPlayer) claim(); p.animateTo(1f, tween(Entrance.IN_MS, easing = ease)) }
+        still = false; entered.complete(Unit)
+    }
+    LaunchedEffect(closing) {
+        if (!closing) return@LaunchedEffect
+        still = true
+        Entrance.mark("panel-out") { mine?.let { PlayerRoom.release(it) }; p.animateTo(0f, tween(Entrance.OUT_MS, easing = ease)) }
+        onClosed()
+    }
+
+    CompositionLocalProvider(online.ghostnode.tvlauncher.ui.LocalRingStill provides still) {
+    Box(Modifier.fillMaxSize().drawBehind { if (dim) drawRect(Color.Black.copy(alpha = 0.6f * p.value)) }) {
         Box(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
-            .graphicsLayer { translationX = (1f - p) * size.width * (if (left) -1f else 1f); alpha = (p * 1.6f).coerceIn(Entrance.HIDDEN_ALPHA, 1f)
+            .graphicsLayer { val v = p.value; translationX = (1f - v) * size.width * (if (left) -1f else 1f); alpha = (v * 1.6f).coerceIn(Entrance.HIDDEN_ALPHA, 1f)
                 // Drawn once into its own layer, then only that picture moves and fades: the
                 // panel's tiles aren't re-drawn every frame of the slide (this TV's GPU is slow).
                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
@@ -157,6 +167,7 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
                 PanelContent(prefs, entered, onClose, onLaunched)
             }
         }
+    }
     }
 }
 

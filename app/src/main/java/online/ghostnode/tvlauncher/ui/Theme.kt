@@ -44,6 +44,8 @@ val LocalAccent = compositionLocalOf { Color(0xFF8AB4F8) }
 /** Look-and-feel options from Settings › Appearance. */
 data class UiOpts(val zoom: Float = 1f, val cardTitles: Boolean = true, val bgStyle: Int = 0)
 val LocalUi = compositionLocalOf { UiOpts() }
+/** True while an overlay is sliding in or out: focus rings inside it hold still meanwhile. */
+val LocalRingStill = compositionLocalOf { false }
 
 /** Bumped by Settings whenever an appearance option changes, so the UI re-reads Prefs. */
 object UiState {
@@ -130,7 +132,7 @@ private fun Modifier.focusRing(shape: Shape): Modifier = composed {
     // Breathes only while this window has the remote: under quick settings or the app
     // switcher it holds still, so Home isn't redrawn every frame behind their animation.
     val active = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
-    val breath = if (!active) null else {
+    val breath = if (!active || LocalRingStill.current) null else {
         val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "ring")
         t.animateFloat(1f, 0.2f, androidx.compose.animation.core.infiniteRepeatable(
             androidx.compose.animation.core.tween(2000, easing = androidx.compose.animation.core.FastOutSlowInEasing),

@@ -122,25 +122,35 @@ private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit,
     // undimmed, and the switcher takes only the bottom.
     val overPlayer = remember { PlayerRoom.active }
     // Fades in with the cards rising a little; closing plays it backwards, then finishes.
-    var shown by remember { mutableStateOf(false) }
     // Built and drawn (hidden) first, then faded in; the app list shows once it's in place.
-    LaunchedEffect(Unit) { Entrance.awaitDrawn(); if (onEntering()) delay(Entrance.OUT_MS + 40L); Entrance.mark("switcher-in") { shown = true; delay(Entrance.IN_MS.toLong() + 40) }; entered.complete(Unit) }
-    LaunchedEffect(closing) { if (closing) { Entrance.mark("switcher-out") { shown = false; delay(Entrance.OUT_MS.toLong() + 30) }; onClosed() } }
-    val p by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f,
-        androidx.compose.animation.core.tween(if (shown) Entrance.IN_MS else Entrance.OUT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "in")
+    // The fade is an Animatable read only while drawing, so nothing is rebuilt while it runs,
+    // and focus rings hold still until it's over.
     val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
     var mine by remember { mutableStateOf<PlayerRoom.Room?>(null) }
-    LaunchedEffect(shown) {
-        if (!overPlayer) return@LaunchedEffect
-        if (shown) mine = PlayerRoom.claim(PlayerRoom.Room(t = 0.04f, b = 0.45f)) else mine?.let { PlayerRoom.release(it) }
-    }
     DisposableEffect(Unit) { onDispose { mine?.let { PlayerRoom.release(it) } } }
+    val p = remember { androidx.compose.animation.core.Animatable(0f) }
+    var still by remember { mutableStateOf(true) }
+    val ease = androidx.compose.animation.core.FastOutSlowInEasing
+    LaunchedEffect(Unit) {
+        Entrance.awaitDrawn(); if (onEntering()) delay(Entrance.OUT_MS + 40L)
+        Entrance.mark("switcher-in") {
+            if (overPlayer) mine = PlayerRoom.claim(PlayerRoom.Room(t = 0.04f, b = 0.45f))
+            p.animateTo(1f, androidx.compose.animation.core.tween(Entrance.IN_MS, easing = ease))
+        }
+        still = false; entered.complete(Unit)
+    }
+    LaunchedEffect(closing) {
+        if (!closing) return@LaunchedEffect
+        still = true
+        Entrance.mark("switcher-out") { mine?.let { PlayerRoom.release(it) }; p.animateTo(0f, androidx.compose.animation.core.tween(Entrance.OUT_MS, easing = ease)) }
+        onClosed()
+    }
     // Drawn once into its own layer, then only that picture fades and moves: the cards
     // aren't re-drawn every frame of the animation (this TV's GPU is slow).
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = p.coerceAtLeast(Entrance.HIDDEN_ALPHA); compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = p.value.coerceAtLeast(Entrance.HIDDEN_ALPHA); compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
         Column((if (overPlayer) Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.43f)
                 .background(Brush.verticalGradient(listOf(Color(0xCC0B0C10), Color(0xF20B0C10)))).padding(top = 22.dp)
-            else Modifier.fillMaxSize().padding(top = 70.dp)).graphicsLayer { translationY = (1f - p) * rise }) {
+            else Modifier.fillMaxSize().padding(top = 70.dp)).graphicsLayer { translationY = (1f - p.value) * rise }) {
             Row(Modifier.padding(horizontal = 96.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Recent apps", style = Type.heroTitle.copy(fontSize = Type.heroTitle.fontSize * 0.7f))

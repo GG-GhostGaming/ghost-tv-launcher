@@ -61,6 +61,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import online.ghostnode.tvlauncher.ui.GhostTheme
@@ -583,17 +584,21 @@ class PlayerActivity : ComponentActivity() {
         // Quick settings / app switcher up: shrink the picture into the space they leave.
         // Animated straight on the view's scale and position each frame (no recomposition,
         // no relayout, so the video surface keeps its size and just moves).
-        val room = PlayerRoom.room
-        LaunchedEffect(room) { if (room != PlayerRoom.FULL) osd = false }
+        // The room is watched from a coroutine (not read while composing), so an overlay
+        // claiming it doesn't rebuild the player screen.
         var pv by remember { mutableStateOf<PlayerView?>(null) }
         val cur = remember { FloatArray(4) }
-        LaunchedEffect(room, pv) {
+        LaunchedEffect(pv) {
             val v = pv ?: return@LaunchedEffect
-            val from = cur.copyOf(); val to = floatArrayOf(room.l, room.t, room.r, room.b)
-            androidx.compose.animation.core.Animatable(0f).animateTo(1f,
-                tween(340, easing = androidx.compose.animation.core.FastOutSlowInEasing)) {
-                for (k in 0..3) cur[k] = from[k] + (to[k] - from[k]) * value
-                fitInto(v, cur)
+            androidx.compose.runtime.snapshotFlow { PlayerRoom.room }.collectLatest { room ->
+                if (room != PlayerRoom.FULL && osd) osd = false
+                val from = cur.copyOf(); val to = floatArrayOf(room.l, room.t, room.r, room.b)
+                if (from.contentEquals(to)) return@collectLatest
+                androidx.compose.animation.core.Animatable(0f).animateTo(1f,
+                    tween(340, easing = androidx.compose.animation.core.FastOutSlowInEasing)) {
+                    for (k in 0..3) cur[k] = from[k] + (to[k] - from[k]) * value
+                    fitInto(v, cur)
+                }
             }
         }
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
