@@ -65,6 +65,12 @@ object Entrance {
     }
     /** Signalled once the entrance animation has finished. */
     fun newSignal() = kotlinx.coroutines.CompletableDeferred<Unit>()
+    /** Runs [block] inside a named section of a system trace (for checking smoothness with atrace). */
+    suspend fun mark(name: String, block: suspend () -> Unit) {
+        val c = name.hashCode()
+        android.os.Trace.beginAsyncSection("ghost-$name", c)
+        try { block() } finally { android.os.Trace.endAsyncSection("ghost-$name", c) }
+    }
     const val IN_MS = 260
     const val OUT_MS = 200
 }

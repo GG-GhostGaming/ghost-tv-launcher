@@ -100,9 +100,8 @@ object AgentBadge {
             }
             wm.addView(pill, lp); view = pill
             pill.animate().alpha(1f).setDuration(250).start()
-            pulse = ObjectAnimator.ofFloat(dot, View.ALPHA, 1f, 0.25f).apply {
-                duration = 900; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE; start()
-            }
+            // No blinking: a steady badge doesn't redraw every frame (it would load the TV
+            // while it's being tested for smoothness).
             Log.i("GhostAgent", "badge on")
         } catch (t: Throwable) { Log.w("GhostAgent", "badge failed", t) }
     } }

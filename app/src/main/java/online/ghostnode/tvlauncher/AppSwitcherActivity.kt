@@ -124,8 +124,8 @@ private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit,
     // Fades in with the cards rising a little; closing plays it backwards, then finishes.
     var shown by remember { mutableStateOf(false) }
     // Built and drawn (hidden) first, then faded in; the app list shows once it's in place.
-    LaunchedEffect(Unit) { Entrance.awaitDrawn(); onEntering(); shown = true; delay(Entrance.IN_MS.toLong() + 40); entered.complete(Unit) }
-    LaunchedEffect(closing) { if (closing) { shown = false; delay(Entrance.OUT_MS.toLong() + 30); onClosed() } }
+    LaunchedEffect(Unit) { Entrance.awaitDrawn(); onEntering(); Entrance.mark("switcher-in") { shown = true; delay(Entrance.IN_MS.toLong() + 40) }; entered.complete(Unit) }
+    LaunchedEffect(closing) { if (closing) { Entrance.mark("switcher-out") { shown = false; delay(Entrance.OUT_MS.toLong() + 30) }; onClosed() } }
     val p by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f,
         androidx.compose.animation.core.tween(if (shown) Entrance.IN_MS else Entrance.OUT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "in")
     val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
@@ -135,7 +135,8 @@ private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit,
         if (shown) mine = PlayerRoom.claim(PlayerRoom.Room(t = 0.04f, b = 0.45f)) else mine?.let { PlayerRoom.release(it) }
     }
     DisposableEffect(Unit) { onDispose { mine?.let { PlayerRoom.release(it) } } }
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = p }.then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
+    // Fade without an offscreen copy of the whole screen each frame (costly on this TV's GPU).
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = p; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }.then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
         Column((if (overPlayer) Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.43f)
                 .background(Brush.verticalGradient(listOf(Color(0xCC0B0C10), Color(0xF20B0C10)))).padding(top = 22.dp)
             else Modifier.fillMaxSize().padding(top = 70.dp)).graphicsLayer { translationY = (1f - p) * rise }) {

@@ -124,8 +124,8 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
     var shown by remember { mutableStateOf(false) }
     val entered = remember { Entrance.newSignal() }
     // Built and drawn (hidden) first, then slid in; data shows once it's in place.
-    LaunchedEffect(Unit) { Entrance.awaitDrawn(); onEntering(); shown = true; delay(Entrance.IN_MS.toLong() + 40); entered.complete(Unit) }
-    LaunchedEffect(closing) { if (closing) { shown = false; delay(Entrance.OUT_MS.toLong() + 20); onClosed() } }
+    LaunchedEffect(Unit) { Entrance.awaitDrawn(); onEntering(); Entrance.mark("panel-in") { shown = true; delay(Entrance.IN_MS.toLong() + 40) }; entered.complete(Unit) }
+    LaunchedEffect(closing) { if (closing) { Entrance.mark("panel-out") { shown = false; delay(Entrance.OUT_MS.toLong() + 20) }; onClosed() } }
     val p by animateFloatAsState(if (shown) 1f else 0f,
         tween(if (shown) Entrance.IN_MS else Entrance.OUT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "in")
     val left = prefs.qsLeft
@@ -146,7 +146,9 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
     // p is read only while drawing (scrim, layer), so the panel isn't recomposed every frame.
     Box(Modifier.fillMaxSize().drawBehind { if (dim) drawRect(Color.Black.copy(alpha = 0.6f * p)) }) {
         Box(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
-            .graphicsLayer { translationX = (1f - p) * size.width * (if (left) -1f else 1f); alpha = (p * 1.6f).coerceAtMost(1f) }) {
+            .graphicsLayer { translationX = (1f - p) * size.width * (if (left) -1f else 1f); alpha = (p * 1.6f).coerceAtMost(1f)
+                // Fade without an offscreen copy of the panel each frame (costly on this TV's GPU).
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }) {
             // Google TV: a floating card 544 wide, 32 from top/bottom, 48 from the edge.
             val shape = RoundedCornerShape(32.dp)
             Box(Modifier.padding(start = if (left) 48.dp else 0.dp, end = if (left) 0.dp else 48.dp, top = 32.dp, bottom = 32.dp)
