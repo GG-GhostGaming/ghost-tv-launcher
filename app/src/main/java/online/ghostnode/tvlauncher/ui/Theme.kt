@@ -127,11 +127,17 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.outset(shape: Shape
 
 /** Google TV's focus ring: white, slowly breathing from faint to full and back. */
 private fun Modifier.focusRing(shape: Shape): Modifier = composed {
-    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "ring")
-    val a by t.animateFloat(1f, 0.2f, androidx.compose.animation.core.infiniteRepeatable(
-        androidx.compose.animation.core.tween(2000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        androidx.compose.animation.core.RepeatMode.Reverse), label = "ringA")
+    // Breathes only while this window has the remote: under quick settings or the app
+    // switcher it holds still, so Home isn't redrawn every frame behind their animation.
+    val active = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    val breath = if (!active) null else {
+        val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "ring")
+        t.animateFloat(1f, 0.2f, androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(2000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse), label = "ringA")
+    }
     this.drawBehind {
+        val a = breath?.value ?: 1f   // read while drawing: the breathing only redraws, never recomposes
         val sw = 3.dp.toPx()
         drawOutline(outset(shape, 3.dp.toPx() + sw / 2), Color.White.copy(alpha = a), style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
     }

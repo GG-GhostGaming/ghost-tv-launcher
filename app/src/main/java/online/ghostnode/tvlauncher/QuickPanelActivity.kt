@@ -147,8 +147,9 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
     Box(Modifier.fillMaxSize().drawBehind { if (dim) drawRect(Color.Black.copy(alpha = 0.6f * p)) }) {
         Box(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
             .graphicsLayer { translationX = (1f - p) * size.width * (if (left) -1f else 1f); alpha = (p * 1.6f).coerceAtMost(1f)
-                // Fade without an offscreen copy of the panel each frame (costly on this TV's GPU).
-                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }) {
+                // Drawn once into its own layer, then only that picture moves and fades: the
+                // panel's tiles aren't re-drawn every frame of the slide (this TV's GPU is slow).
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
             // Google TV: a floating card 544 wide, 32 from top/bottom, 48 from the edge.
             val shape = RoundedCornerShape(32.dp)
             Box(Modifier.padding(start = if (left) 48.dp else 0.dp, end = if (left) 0.dp else 48.dp, top = 32.dp, bottom = 32.dp)
