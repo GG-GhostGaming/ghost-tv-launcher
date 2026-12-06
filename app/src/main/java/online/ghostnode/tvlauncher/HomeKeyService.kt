@@ -63,6 +63,8 @@ class HomeKeyService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        // The Cast screen pushed itself in front of Ghost TV's player (see PlayerActivity.castCameUp).
+        if (event.packageName == CastDecoy.CAST_PKG) { PlayerActivity.current?.castCameUp(); return }
         if (event.packageName == SystemActions.GTV && (event.className == GTV_HOME || event.className == "$GTV_HOME".replace("HomeActivity", "VanillaModeHomeActivity")) &&
             SystemClock.uptimeMillis() > allowGoogleHomeUntil) {
             Log.i(TAG, "Google TV home came up; bouncing to Ghost TV")

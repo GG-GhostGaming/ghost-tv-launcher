@@ -81,6 +81,8 @@ import kotlin.concurrent.thread
 class PlayerActivity : ComponentActivity() {
     companion object {
         private const val TAG = "GhostPlayer"
+        /** The open player, if any (for the key service: see [castCameUp]). */
+        var current: PlayerActivity? = null; private set
         val JF_BLUE = Color(0xFF00A4DC) // Jellyfin web accent
         fun start(ctx: Context, itemId: String, startTicks: Long) {
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
@@ -110,6 +112,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        current = this
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val prefs = Prefs(this)
         jf = Jellyfin(prefs)
@@ -295,8 +298,46 @@ class PlayerActivity : ComponentActivity() {
     // Pause once hidden, not when the (translucent) quick panel opens over the video.
     // (Not while the Cast player is briefly in front of us, starting Google Home's now playing.)
     override fun onStart() { super.onStart(); PlayerRoom.active = true }
-    override fun onResume() { super.onResume(); if (decoyLost) scheduleRelaunch() }
-    override fun onStop() { super.onStop(); PlayerRoom.active = false; PlayerRoom.release(); if (!isChangingConfigurations && !decoyStarting) player.pause() }
+    override fun onResume() {
+        super.onResume()
+        // Back from the Cast screen that pushed in front of us: carry on as before.
+        if (android.os.SystemClock.uptimeMillis() - bouncedAt < 4000 && playingWhenStopped) { holdForFrame = false; player.play() }
+        bouncedAt = 0L
+        if (decoyLost) scheduleRelaunch()
+    }
+    override fun onPause() { super.onPause(); pausedAt = android.os.SystemClock.uptimeMillis() }
+    override fun onStop() {
+        super.onStop(); PlayerRoom.active = false; PlayerRoom.release()
+        playingWhenStopped = player.playWhenReady
+        if (!isChangingConfigurations && !decoyStarting) player.pause()
+    }
+
+    private var pausedAt = 0L
+    private var bouncedAt = 0L
+    private var playingWhenStopped = false
+
+    /**
+     * The TV's Cast screen came to the front by itself (its web player crashed and
+     * restarted, with our session still on it). It's black and takes the remote's keys,
+     * so put the video back on top. Only right after it pushed in front of our player:
+     * a cast you start yourself from a phone ends our session first and is left alone.
+     */
+    fun castCameUp() {
+        if (decoyStarting || decoy?.live != true || isFinishing) return
+        if (android.os.SystemClock.uptimeMillis() - pausedAt > 3000) return
+        // A moment's wait: a cast from a phone ends our session meanwhile (then leave it be).
+        window.decorView.postDelayed({ castStillUp() }, 800)
+    }
+
+    private fun castStillUp() {
+        if (decoyStarting || decoy?.live != true || isFinishing ||
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        Log.i(TAG, "cast screen came up by itself: back to the video")
+        bouncedAt = android.os.SystemClock.uptimeMillis()
+        // onStop may not have run yet: remember whether the video was playing.
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) playingWhenStopped = player.playWhenReady
+        toFront()
+    }
 
     // ---- Google Home now playing (see CastDecoy) ----------------------------------
     private var decoy: CastDecoy? = null
@@ -320,10 +361,10 @@ class PlayerActivity : ComponentActivity() {
         if (holdForFrame) armFrameTimeout()
     }
 
-    private fun startDecoy() {
+    private fun startDecoy(pic: android.graphics.Bitmap? = null, at: android.graphics.Rect? = null) {
         if (!startedDecoy) { CastDecoy.active++; startedDecoy = true }
         decoyStarting = true
-        DecoyCover.show()
+        DecoyCover.show(pic, at)
         // However it goes, the video starts within 10 s.
         window.decorView.postDelayed({ if (decoyStarting) { Log.w(TAG, "cast session slow, starting anyway"); toFront(); decoyDone() } }, 10_000)
         decoy = CastDecoy(object : CastDecoy.Listener {
@@ -385,8 +426,28 @@ class PlayerActivity : ComponentActivity() {
         if (wait > 0) { scheduleRelaunch(wait); return }
         lastRelaunch = android.os.SystemClock.elapsedRealtime(); decoyLost = false
         Log.i(TAG, "restarting google home now playing")
-        startDecoy()
-        decoyItem?.let { decoyLoad(it, player.currentPosition, prevEpisode, nextEpisode) }
+        // The Cast screen shows for a moment: cover it with the paused picture, not black.
+        snapshotVideo { pic, at ->
+            if (isFinishing || decoy != null || decoyStarting) return@snapshotVideo
+            startDecoy(pic, at)
+            decoyItem?.let { decoyLoad(it, player.currentPosition, prevEpisode, nextEpisode) }
+        }
+    }
+
+    private var videoView: PlayerView? = null
+
+    /** The video's current frame and where it is on screen (null if it can't be copied, e.g. protected). */
+    private fun snapshotVideo(done: (android.graphics.Bitmap?, android.graphics.Rect?) -> Unit) {
+        val sv = videoView?.videoSurfaceView as? android.view.SurfaceView
+        val pv = videoView
+        if (sv == null || pv == null || sv.width == 0 || sv.height == 0 || pv.scaleX != 1f || pv.scaleY != 1f) { done(null, null); return }
+        val loc = IntArray(2); sv.getLocationOnScreen(loc)
+        val at = android.graphics.Rect(loc[0], loc[1], loc[0] + sv.width, loc[1] + sv.height)
+        val bmp = try { android.graphics.Bitmap.createBitmap(sv.width, sv.height, android.graphics.Bitmap.Config.ARGB_8888) } catch (_: Throwable) { done(null, null); return }
+        try {
+            android.view.PixelCopy.request(sv, bmp, { r -> done(if (r == android.view.PixelCopy.SUCCESS) bmp else null, at) },
+                android.os.Handler(mainLooper))
+        } catch (_: Throwable) { done(null, null) }
     }
 
     /** Back on top of the Cast player, if it's in front of us. */
@@ -430,6 +491,7 @@ class PlayerActivity : ComponentActivity() {
         val pos = player.currentPosition * 10_000
         if (testUrl == null) thread { jf.reportStopped(itemId, pos, session) }
         Log.i(TAG, "release at ${player.currentPosition}ms")
+        if (current === this) current = null
         window.decorView.removeCallbacks(decoyTick); window.decorView.removeCallbacks(relaunch)
         decoy?.stop(); decoy = null
         DecoyCover.hide()
@@ -655,7 +717,7 @@ class PlayerActivity : ComponentActivity() {
             AndroidView(factory = { c -> PlayerView(c).apply {
                 useController = false
                 player = this@PlayerActivity.player
-            }.also { pv = it } }, update = { v ->
+            }.also { pv = it; videoView = it } }, update = { v ->
                 v.resizeMode = when (aspect) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
             }, modifier = Modifier.fillMaxSize())
             if (showInfo) PlaybackInfo(item, Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 150.dp))

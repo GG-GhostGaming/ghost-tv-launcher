@@ -58,6 +58,8 @@ class CastDecoy(private val listener: Listener) {
     companion object {
         /** A player is open (its session is live, not left over). */
         @Volatile var active = 0
+        /** The TV's Cast receiver app (its screen comes to the front when a session starts). */
+        const val CAST_PKG = "com.google.android.apps.mediashell"
 
         /**
          * Ghost TV was closed without ending its Cast session (an update, a crash): stop
@@ -103,9 +105,18 @@ class CastDecoy(private val listener: Listener) {
     @Volatile private var ignoreUntil = 0L
 
     /** Starts the Cast player (shows its screen briefly: the caller covers it). */
-    fun start() = thread(isDaemon = true, name = "decoy") {
+    fun start() {
+        // The stream server first: a load can be sent right after start() (a restart),
+        // and its address needs the server's port.
+        try { startServer() } catch (t: Throwable) { Log.w(TAG, "stream server failed", t) }
+        thread(isDaemon = true, name = "decoy") { connect() }
+    }
+
+    /** Our session is up on the TV's Cast receiver. */
+    val live get() = transportId != null && !closed
+
+    private fun connect() {
         try {
-            startServer()
             val ctx = SSLContext.getInstance("TLS")
             ctx.init(null, arrayOf<TrustManager>(TrustAll), null)
             // The TV's own Cast service; its certificate is self-signed.
@@ -289,7 +300,7 @@ class CastDecoy(private val listener: Listener) {
 
     private fun onMedia(j: JSONObject) {
         if (j.optString("type") != "MEDIA_STATUS") {
-            if (j.optString("type") == "LOAD_FAILED") Log.w(TAG, "load failed: $j")
+            if (j.optString("type") == "LOAD_FAILED") { Log.w(TAG, "load failed: $j"); if (!readySent && !closed) listener.failed() }
             return
         }
         val arr = j.optJSONArray("status") ?: return
@@ -440,12 +451,16 @@ class CastDecoy(private val listener: Listener) {
 object DecoyCover {
     private var view: android.view.View? = null
 
-    fun show() {
+    /** [pic]: the paused video frame, shown where it was on screen ([at]), so the screen doesn't go black. */
+    fun show(pic: android.graphics.Bitmap? = null, at: android.graphics.Rect? = null) {
         if (view != null) return
         val svc = HeadsUp.service ?: return
         try {
             val wm = svc.getSystemService(android.view.WindowManager::class.java)
-            val v = android.view.View(svc).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+            val v = android.widget.FrameLayout(svc).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+            if (pic != null && at != null) v.addView(android.widget.ImageView(svc).apply {
+                setImageBitmap(pic); scaleType = android.widget.ImageView.ScaleType.FIT_XY
+            }, android.widget.FrameLayout.LayoutParams(at.width(), at.height()).apply { leftMargin = at.left; topMargin = at.top })
             val lp = android.view.WindowManager.LayoutParams(
                 android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT,
                 android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
