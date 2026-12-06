@@ -800,6 +800,16 @@ private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: ()
                         android.net.Uri.parse("market://details?id=${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
                 opt("Hide") { prefs.hidden = prefs.hidden + a.pkg; onDone() }
+                // Removing the app goes through the system's own confirmation. Built-in apps can't
+                // be removed; for one that was updated, only its updates can.
+                val flags = remember(a.pkg) { runCatching { ctx.packageManager.getApplicationInfo(a.pkg, 0).flags }.getOrDefault(0) }
+                val system = flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
+                val updated = flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0
+                if (!system || updated) opt(if (system) "Uninstall updates" else "Uninstall") {
+                    onDone()
+                    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_DELETE,
+                        android.net.Uri.parse("package:${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
                 opt("App info") {
                     onDone()
                     runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
