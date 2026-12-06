@@ -43,6 +43,16 @@ object AgentBadge {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             if (i.getBooleanExtra("on", true)) show(i.getIntExtra("secs", DEFAULT_SECS).coerceIn(2, 120)) else hide()
+            // Test hooks for Claude's on-TV checks (same adb-only broadcast):
+            //   --es open quickpanel|switcher   open an overlay as the remote would
+            //   --es play <file url>            play a local test clip; nothing is reported to Jellyfin
+            when (i.getStringExtra("open")) {
+                "quickpanel" -> QuickPanelActivity.open(c)
+                "switcher" -> AppSwitcherActivity.open(c)
+            }
+            i.getStringExtra("play")?.let { u ->
+                c.startActivity(Intent(c, PlayerActivity::class.java).putExtra("test_url", u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
     }
 

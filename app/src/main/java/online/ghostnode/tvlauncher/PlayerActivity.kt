@@ -112,7 +112,9 @@ class PlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val prefs = Prefs(this)
         jf = Jellyfin(prefs)
-        itemId = intent.getStringExtra("id") ?: return finish()
+        // Test clip (from the adb-only AGENT broadcast): a local file, nothing reported to Jellyfin.
+        testUrl = intent.getStringExtra("test_url")
+        itemId = if (testUrl != null) "test" else intent.getStringExtra("id") ?: return finish()
         val startMs = intent.getLongExtra("start", 0) / 10_000
 
         player = ExoPlayer.Builder(this, DefaultRenderersFactory(this)
@@ -189,10 +191,10 @@ class PlayerActivity : ComponentActivity() {
         val wait = (2000 - (android.os.SystemClock.elapsedRealtime() - online.ghostnode.tvlauncher.ui.PreviewGate.releasedAt)).coerceIn(0, 2000)
         Log.i(TAG, "decoder start delay ${wait}ms")
         prepareAfter = android.os.SystemClock.elapsedRealtime() + wait
-        if (prefs.googleHomeNowPlaying) startDecoy()
+        if (prefs.googleHomeNowPlaying && testUrl == null) startDecoy()
         // With the Cast session starting, the decoder starts once our player is back on top.
         else window.decorView.postDelayed({ prepareOnce() }, wait)
-        thread { jf.reportStart(itemId, startMs * 10_000, method, session) }
+        if (testUrl == null) thread { jf.reportStart(itemId, startMs * 10_000, method, session) }
 
         // Media session: remote "next/previous" mean the next/previous episode.
         val sessionPlayer = object : ForwardingPlayer(player) {
@@ -380,7 +382,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         val pos = player.currentPosition * 10_000
-        thread { jf.reportStopped(itemId, pos, session) }
+        if (testUrl == null) thread { jf.reportStopped(itemId, pos, session) }
         Log.i(TAG, "release at ${player.currentPosition}ms")
         window.decorView.removeCallbacks(decoyTick)
         decoy?.stop(); decoy = null
@@ -428,7 +430,19 @@ class PlayerActivity : ComponentActivity() {
             player.replaceMediaItem(player.currentMediaItemIndex, cur.buildUpon().setMediaMetadata(meta).build())
     }
 
-    private fun startUrl(id: String): String =
+    private var testUrl: String? = null
+
+    /** Scale and move [v] so the whole frame fits the free area [room] (l, t, r, b fractions), centred. */
+    private fun fitInto(v: PlayerView, room: FloatArray) {
+        val w = v.width.toFloat(); val h = v.height.toFloat()
+        val (l, t, r, b) = room.toList()
+        val sc = minOf(1f - l - r, 1f - t - b).coerceIn(0.1f, 1f)
+        v.pivotX = w / 2; v.pivotY = h / 2
+        v.scaleX = sc; v.scaleY = sc
+        v.translationX = w * (l + (1f - l - r) / 2f) - w / 2
+        v.translationY = h * (t + (1f - t - b) / 2f) - h / 2
+    }
+    private fun startUrl(id: String): String = testUrl ?:
         if (quality == 0) { method = "DirectPlay"; triedHls = false; jf.directStreamUrl(id) }
         else { method = "Transcode"; triedHls = true; jf.hlsUrl(id, session, quality) }
 
@@ -498,6 +512,7 @@ class PlayerActivity : ComponentActivity() {
         LaunchedEffect(itemId) {
             val id = itemId
             adj = null to null; segments = emptyList(); details = null
+            if (testUrl != null) return@LaunchedEffect
             val io = kotlinx.coroutines.Dispatchers.IO
             val i = kotlinx.coroutines.withContext(io) { jf.item(id) }
             item = i; fav = i?.favorite == true
@@ -522,7 +537,7 @@ class PlayerActivity : ComponentActivity() {
             while (true) {
                 pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); buf = player.bufferedPosition
                 playing = player.isPlaying
-                if (++n % 20 == 0) { val p = pos * 10_000; val paused = !playing; thread { jf.reportProgress(itemId, p, paused, session) } }
+                if (++n % 20 == 0) { val p = pos * 10_000; val paused = !playing; if (testUrl == null) thread { jf.reportProgress(itemId, p, paused, session) } }
                 val sa = sleepAtMs
                 if ((sa > 0 && System.currentTimeMillis() >= sa) || (sa == -1L && dur > 0 && dur - pos < 1500)) { player.pause(); finish() }
                 delay(500)
@@ -562,26 +577,27 @@ class PlayerActivity : ComponentActivity() {
 
         val chapters = item?.chapters.orEmpty()
         // Quick settings / app switcher up: shrink the picture into the space they leave.
+        // Animated straight on the view's scale and position each frame (no recomposition,
+        // no relayout, so the video surface keeps its size and just moves).
         val room = PlayerRoom.room
         LaunchedEffect(room) { if (room != PlayerRoom.FULL) osd = false }
-        // Moved and scaled as a whole (no relayout, so the video surface isn't resized
-        // every frame): smooth on this TV, where the surface follows view transforms.
-        val roomAnim = tween<Float>(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-        val rl by animateFloatAsState(room.l, roomAnim, label = "rl"); val rt by animateFloatAsState(room.t, roomAnim, label = "rt")
-        val rr by animateFloatAsState(room.r, roomAnim, label = "rr"); val rb by animateFloatAsState(room.b, roomAnim, label = "rb")
+        var pv by remember { mutableStateOf<PlayerView?>(null) }
+        val cur = remember { FloatArray(4) }
+        LaunchedEffect(room, pv) {
+            val v = pv ?: return@LaunchedEffect
+            val from = cur.copyOf(); val to = floatArrayOf(room.l, room.t, room.r, room.b)
+            androidx.compose.animation.core.Animatable(0f).animateTo(1f,
+                tween(340, easing = androidx.compose.animation.core.FastOutSlowInEasing)) {
+                for (k in 0..3) cur[k] = from[k] + (to[k] - from[k]) * value
+                fitInto(v, cur)
+            }
+        }
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(factory = { c -> PlayerView(c).apply {
                 useController = false
                 player = this@PlayerActivity.player
-            } }, update = { v ->
+            }.also { pv = it } }, update = { v ->
                 v.resizeMode = when (aspect) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
-                // Fit the whole frame into the free area, centred in it.
-                val w = v.width.toFloat(); val h = v.height.toFloat()
-                val sc = minOf(1f - rl - rr, 1f - rt - rb).coerceIn(0.1f, 1f)
-                v.pivotX = w / 2; v.pivotY = h / 2
-                v.scaleX = sc; v.scaleY = sc
-                v.translationX = w * (rl + (1f - rl - rr) / 2f) - w / 2
-                v.translationY = h * (rt + (1f - rt - rb) / 2f) - h / 2
             }, modifier = Modifier.fillMaxSize())
             if (showInfo) PlaybackInfo(item, Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 150.dp))
 
