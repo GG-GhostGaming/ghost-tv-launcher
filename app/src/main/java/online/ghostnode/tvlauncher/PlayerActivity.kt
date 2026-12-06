@@ -218,7 +218,10 @@ class PlayerActivity : ComponentActivity() {
         }.onFailure { Log.w(TAG, "media session", it) }.getOrNull()
         // Ours -> Google Home: play/pause and seeks go to the Cast session.
         player.addListener(object : Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { if (!holdForFrame) decoy?.sync(playWhenReady, player.currentPosition, seeked = false) }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!holdForFrame) decoy?.sync(playWhenReady, player.currentPosition, seeked = false)
+                if (!playWhenReady && decoyLost) scheduleRelaunch()
+            }
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) decoy?.sync(player.playWhenReady, new.positionMs, seeked = true)
             }
@@ -292,6 +295,7 @@ class PlayerActivity : ComponentActivity() {
     // Pause once hidden, not when the (translucent) quick panel opens over the video.
     // (Not while the Cast player is briefly in front of us, starting Google Home's now playing.)
     override fun onStart() { super.onStart(); PlayerRoom.active = true }
+    override fun onResume() { super.onResume(); if (decoyLost) scheduleRelaunch() }
     override fun onStop() { super.onStop(); PlayerRoom.active = false; PlayerRoom.release(); if (!isChangingConfigurations && !decoyStarting) player.pause() }
 
     // ---- Google Home now playing (see CastDecoy) ----------------------------------
@@ -317,7 +321,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun startDecoy() {
-        CastDecoy.active++; startedDecoy = true
+        if (!startedDecoy) { CastDecoy.active++; startedDecoy = true }
         decoyStarting = true
         DecoyCover.show()
         // However it goes, the video starts within 10 s.
@@ -325,10 +329,11 @@ class PlayerActivity : ComponentActivity() {
         decoy = CastDecoy(object : CastDecoy.Listener {
             override fun decoyReady() = runOnUiThread {
                 Log.i(TAG, "cast session up, player back to front")
+                decoyFails = 0
                 toFront()
                 if (decoyStarting) window.decorView.postDelayed({ decoyDone() }, 700)
             }
-            override fun failed() = runOnUiThread { if (decoyStarting) { toFront(); decoyDone() }; decoy?.stop(); decoy = null }
+            override fun failed() = runOnUiThread { if (decoyStarting) { toFront(); decoyDone() }; decoyFails++; decoyGone("cast connection lost") }
             override fun remotePlay() = runOnUiThread { Log.i(TAG, "google home: play"); holdForFrame = false; player.play() }
             override fun remotePause() = runOnUiThread { Log.i(TAG, "google home: pause"); holdForFrame = false; player.pause(); osd = true }
             override fun remoteSeek(ms: Long) = runOnUiThread {
@@ -340,9 +345,48 @@ class PlayerActivity : ComponentActivity() {
                 val to = listOfNotNull(nextEpisode, prevEpisode).firstOrNull { it.id == id } ?: return@runOnUiThread
                 Log.i(TAG, "google home: skip to ${to.id}"); switchTo(to)
             }
-            override fun remoteStop() = runOnUiThread { Log.i(TAG, "google home: stop casting"); player.pause(); osd = true; decoy?.stop(); decoy = null }
+            // The session ended from outside. Usually Android killed the TV's Cast receiver for
+            // memory (opening menus or other apps), not "Stop casting": keep playing, and bring
+            // Google Home's now playing back at the next quiet moment.
+            override fun remoteStop() = runOnUiThread { decoyGone("cast session ended") }
         }).also { it.start() }
+        window.decorView.removeCallbacks(decoyTick)
         window.decorView.postDelayed(decoyTick, 10_000)
+    }
+
+    // ---- Bringing Google Home's now playing back after the Cast session was lost ----
+    private var decoyItem: Jellyfin.Item? = null
+    private var decoyLost = false
+    private var decoyFails = 0
+    private var lastRelaunch = 0L
+    private val relaunch = Runnable { relaunchDecoy() }
+
+    private fun decoyGone(why: String) {
+        if (isFinishing) return
+        Log.i(TAG, "google home now playing lost ($why)")
+        decoy?.stop(); decoy = null; decoyLoadedId = null
+        // Cast unreachable several times in a row: leave it for this video.
+        decoyLost = decoyFails < 3
+        if (decoyLost) scheduleRelaunch()
+    }
+
+    private fun scheduleRelaunch(ms: Long = 1500) {
+        window.decorView.removeCallbacks(relaunch); window.decorView.postDelayed(relaunch, ms)
+    }
+
+    /**
+     * Restarting brings the Cast player to the front for a moment, so it waits for a quiet
+     * moment: the video paused, with our player on screen (not while you're watching).
+     */
+    private fun relaunchDecoy() {
+        if (!decoyLost || isFinishing || decoyStarting || decoy != null) return
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) || player.playWhenReady) return
+        val wait = 15_000 - (android.os.SystemClock.elapsedRealtime() - lastRelaunch)
+        if (wait > 0) { scheduleRelaunch(wait); return }
+        lastRelaunch = android.os.SystemClock.elapsedRealtime(); decoyLost = false
+        Log.i(TAG, "restarting google home now playing")
+        startDecoy()
+        decoyItem?.let { decoyLoad(it, player.currentPosition, prevEpisode, nextEpisode) }
     }
 
     /** Back on top of the Cast player, if it's in front of us. */
@@ -374,6 +418,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Google Home's now playing: [i] at [posMs], with its neighbouring episodes queued for next/previous. */
     private fun decoyLoad(i: Jellyfin.Item, posMs: Long, prev: Jellyfin.Item? = null, next: Jellyfin.Item? = null) {
+        decoyItem = i
         val d = decoy ?: return
         val key = "${i.id}|${prev?.id}|${next?.id}"
         if (decoyLoadedId == key) return
@@ -385,7 +430,7 @@ class PlayerActivity : ComponentActivity() {
         val pos = player.currentPosition * 10_000
         if (testUrl == null) thread { jf.reportStopped(itemId, pos, session) }
         Log.i(TAG, "release at ${player.currentPosition}ms")
-        window.decorView.removeCallbacks(decoyTick)
+        window.decorView.removeCallbacks(decoyTick); window.decorView.removeCallbacks(relaunch)
         decoy?.stop(); decoy = null
         DecoyCover.hide()
         if (startedDecoy) CastDecoy.active--
