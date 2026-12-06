@@ -19,9 +19,12 @@ object PlayerRoom {
     var room by mutableStateOf(FULL)
 
     /** Returns the claimed room, to hand back to [release]. */
-    fun claim(r: Room): Room { if (active) room = r; return r }
-    /** Give the screen back, unless another overlay has claimed it since [mine]. */
-    fun release(mine: Room) { if (room === mine) room = FULL }
+    fun claim(r: Room): Room { Overlays.handingOver = false; if (active) room = r; return r }
+    /**
+     * Give the screen back, unless another overlay has claimed it since [mine], or is
+     * taking over (then the video goes straight from one size to the next).
+     */
+    fun release(mine: Room) { if (room === mine && !Overlays.handingOver) room = FULL }
     fun release() { room = FULL }
 }
 
@@ -33,14 +36,26 @@ object Overlays {
     private var closeCurrent: (() -> Unit)? = null
     private var owner: Any? = null
 
-    /** [who] is now showing; the previous overlay, if any, is asked to close. */
-    fun shown(who: Any, close: () -> Unit) {
+    /** True from a hand-over (one overlay closing for another) until the new one takes the screen. */
+    @Volatile var handingOver = false
+
+    /**
+     * [who] is about to show; the previous overlay, if any, is asked to close. Returns
+     * true if one was: then wait for its closing animation before animating in, so the
+     * two never animate at once (that stutters on this TV).
+     */
+    fun shown(who: Any, close: () -> Unit): Boolean {
         val prev = closeCurrent.takeIf { owner !== who }
         owner = who; closeCurrent = close
-        prev?.invoke()
+        if (prev != null) { handingOver = true; prev() }
+        return prev != null
     }
 
-    fun gone(who: Any) { if (owner === who) { owner = null; closeCurrent = null } }
+    fun gone(who: Any) {
+        if (owner !== who) return
+        owner = null; closeCurrent = null
+        if (handingOver) { handingOver = false; PlayerRoom.release() }
+    }
 }
 
 /**

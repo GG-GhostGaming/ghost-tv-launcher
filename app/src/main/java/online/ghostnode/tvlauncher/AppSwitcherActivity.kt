@@ -78,7 +78,7 @@ class AppSwitcherActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit, onEntering: () -> Unit) {
+private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit, onEntering: () -> Boolean) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf<List<RunningApps.App>?>(null) }
@@ -124,7 +124,7 @@ private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit,
     // Fades in with the cards rising a little; closing plays it backwards, then finishes.
     var shown by remember { mutableStateOf(false) }
     // Built and drawn (hidden) first, then faded in; the app list shows once it's in place.
-    LaunchedEffect(Unit) { Entrance.awaitDrawn(); onEntering(); Entrance.mark("switcher-in") { shown = true; delay(Entrance.IN_MS.toLong() + 40) }; entered.complete(Unit) }
+    LaunchedEffect(Unit) { Entrance.awaitDrawn(); if (onEntering()) delay(Entrance.OUT_MS + 40L); Entrance.mark("switcher-in") { shown = true; delay(Entrance.IN_MS.toLong() + 40) }; entered.complete(Unit) }
     LaunchedEffect(closing) { if (closing) { Entrance.mark("switcher-out") { shown = false; delay(Entrance.OUT_MS.toLong() + 30) }; onClosed() } }
     val p by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f,
         androidx.compose.animation.core.tween(if (shown) Entrance.IN_MS else Entrance.OUT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "in")

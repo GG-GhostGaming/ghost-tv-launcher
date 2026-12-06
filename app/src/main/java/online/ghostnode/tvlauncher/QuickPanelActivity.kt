@@ -120,11 +120,11 @@ private val PanelBg = Color(0xFF1E2329)
 private val TileBg = Color(0xFF2A3038)
 
 @Composable
-private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onClosed: () -> Unit, onLaunched: () -> Unit, onEntering: () -> Unit) {
+private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onClosed: () -> Unit, onLaunched: () -> Unit, onEntering: () -> Boolean) {
     var shown by remember { mutableStateOf(false) }
     val entered = remember { Entrance.newSignal() }
     // Built and drawn (hidden) first, then slid in; data shows once it's in place.
-    LaunchedEffect(Unit) { Entrance.awaitDrawn(); onEntering(); Entrance.mark("panel-in") { shown = true; delay(Entrance.IN_MS.toLong() + 40) }; entered.complete(Unit) }
+    LaunchedEffect(Unit) { Entrance.awaitDrawn(); if (onEntering()) delay(Entrance.OUT_MS + 40L); Entrance.mark("panel-in") { shown = true; delay(Entrance.IN_MS.toLong() + 40) }; entered.complete(Unit) }
     LaunchedEffect(closing) { if (closing) { Entrance.mark("panel-out") { shown = false; delay(Entrance.OUT_MS.toLong() + 20) }; onClosed() } }
     val p by animateFloatAsState(if (shown) 1f else 0f,
         tween(if (shown) Entrance.IN_MS else Entrance.OUT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "in")
