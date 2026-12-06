@@ -432,6 +432,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private var testUrl: String? = null
+    /** The video is moving aside / growing back for an overlay: hold UI updates meanwhile. */
+    @Volatile private var gliding = false
 
     /** Scale and move [v] so the whole frame fits the free area [room] (l, t, r, b fractions), centred. */
     private fun fitInto(v: PlayerView, room: FloatArray) {
@@ -538,7 +540,7 @@ class PlayerActivity : ComponentActivity() {
             while (true) {
                 // While quick settings / the app switcher are up the controls are hidden: don't
                 // rebuild the player screen twice a second under their animation.
-                if (PlayerRoom.room == PlayerRoom.FULL) {
+                if (PlayerRoom.room == PlayerRoom.FULL && !gliding) {
                     pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); buf = player.bufferedPosition
                     playing = player.isPlaying
                 }
@@ -594,11 +596,14 @@ class PlayerActivity : ComponentActivity() {
                 if (room != PlayerRoom.FULL && osd) osd = false
                 val from = cur.copyOf(); val to = floatArrayOf(room.l, room.t, room.r, room.b)
                 if (from.contentEquals(to)) return@collectLatest
-                androidx.compose.animation.core.Animatable(0f).animateTo(1f,
-                    tween(340, easing = androidx.compose.animation.core.FastOutSlowInEasing)) {
-                    for (k in 0..3) cur[k] = from[k] + (to[k] - from[k]) * value
-                    fitInto(v, cur)
-                }
+                gliding = true
+                try {
+                    androidx.compose.animation.core.Animatable(0f).animateTo(1f,
+                        tween(Entrance.GLIDE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing)) {
+                        for (k in 0..3) cur[k] = from[k] + (to[k] - from[k]) * value
+                        fitInto(v, cur)
+                    }
+                } finally { gliding = false }
             }
         }
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {

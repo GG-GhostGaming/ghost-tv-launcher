@@ -130,6 +130,7 @@ private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit,
     DisposableEffect(Unit) { onDispose { mine?.let { PlayerRoom.release(it) } } }
     val p = remember { androidx.compose.animation.core.Animatable(0f) }
     var still by remember { mutableStateOf(true) }
+    var gone by remember { mutableStateOf(false) }
     val ease = androidx.compose.animation.core.FastOutSlowInEasing
     LaunchedEffect(Unit) {
         Entrance.awaitDrawn(); if (onEntering()) delay(Entrance.OUT_MS + 40L)
@@ -142,12 +143,19 @@ private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit,
     LaunchedEffect(closing) {
         if (!closing) return@LaunchedEffect
         still = true
-        Entrance.mark("switcher-out") { mine?.let { PlayerRoom.release(it) }; p.animateTo(0f, androidx.compose.animation.core.tween(Entrance.OUT_MS, easing = ease)) }
+        Entrance.mark("switcher-out") {
+            val released = mine?.let { PlayerRoom.release(it); true } == true
+            p.animateTo(0f, androidx.compose.animation.core.tween(Entrance.OUT_MS, easing = ease))
+            // Over the player: stay (invisible) until the video has grown back, so this
+            // window isn't torn down in the middle of that.
+            gone = true   // not drawn at all from here (the 1/255 pre-draw is only for coming in)
+            if (released) delay((Entrance.GLIDE_MS - Entrance.OUT_MS + 60).toLong())
+        }
         onClosed()
     }
     // Drawn once into its own layer, then only that picture fades and moves: the cards
     // aren't re-drawn every frame of the animation (this TV's GPU is slow).
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = p.value.coerceAtLeast(Entrance.HIDDEN_ALPHA); compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (gone) 0f else p.value.coerceAtLeast(Entrance.HIDDEN_ALPHA); compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.then(if (overPlayer) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xE60B0C10), Color(0xF20B0C10)))))) {
         Column((if (overPlayer) Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.43f)
                 .background(Brush.verticalGradient(listOf(Color(0xCC0B0C10), Color(0xF20B0C10)))).padding(top = 22.dp)
             else Modifier.fillMaxSize().padding(top = 70.dp)).graphicsLayer { translationY = (1f - p.value) * rise }) {

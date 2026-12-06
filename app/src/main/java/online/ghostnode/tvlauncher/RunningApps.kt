@@ -25,9 +25,15 @@ object RunningApps {
         "android", "com.android.systemui", "com.google.android.apps.mediashell", "com.google.android.katniss",
         "com.google.android.apps.tv.launcherx", "com.google.android.tvlauncher", "com.android.tv.settings",
         "com.google.android.tungsten.setupwraith", "com.google.android.inputmethod.latin",
-        "com.google.android.tvrecommendations", "com.google.android.gms", "com.android.vending",
-        "moe.shizuku.privileged.api", "af.shizuku.plus.api",
+        "com.google.android.tvrecommendations", "com.google.android.gms",
     )
+
+    /**
+     * Ghost TV runs on these (Shizuku): listed when their screen is open (in Recents), but
+     * closing one only removes its screen, it isn't stopped, or Ghost TV would lose its
+     * shell access. Not listed when only running in the background.
+     */
+    val KEEP_RUNNING = setOf("moe.shizuku.privileged.api", "af.shizuku.plus.api")
 
     /** Recent apps first (newest first), then other launchable apps that are running in the background. */
     fun list(ctx: Context, launchable: Set<String>): List<App> {
@@ -62,7 +68,7 @@ object RunningApps {
                 ?: App(t.pkg, listOf(t.id), mem.containsKey(t.pkg), mem[t.pkg] ?: 0, t.inactive)
         }
         // Apps you can open that run in the background without a window in Recents.
-        launchable.filter { it != own && it !in SKIP && it !in out && mem.containsKey(it) }.sorted().forEach {
+        launchable.filter { it != own && it !in SKIP && it !in KEEP_RUNNING && it !in out && mem.containsKey(it) }.sorted().forEach {
             out[it] = App(it, emptyList(), true, mem[it] ?: 0, null)
         }
         return out.values.toList()
@@ -78,7 +84,9 @@ object RunningApps {
 
     /** Close [app]: its windows leave Recents and it stops (like "Force stop"). */
     fun close(app: App) {
-        val cmd = (app.tasks.map { "am stack remove $it" } + "am force-stop ${app.pkg}").joinToString("; ")
+        val stop = if (app.pkg in KEEP_RUNNING) emptyList() else listOf("am force-stop ${app.pkg}")
+        val cmd = (app.tasks.map { "am stack remove $it" } + stop).joinToString("; ")
+        if (cmd.isEmpty()) return
         ShizukuShell.exec(cmd)
     }
 }

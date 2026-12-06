@@ -139,6 +139,7 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
     // focus ring holds still until it's over (else the panel's picture is redone each frame).
     val p = remember { androidx.compose.animation.core.Animatable(0f) }
     var still by remember { mutableStateOf(true) }
+    var gone by remember { mutableStateOf(false) }
     val entered = remember { Entrance.newSignal() }
     val ease = androidx.compose.animation.core.FastOutSlowInEasing
     LaunchedEffect(Unit) {
@@ -149,14 +150,21 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
     LaunchedEffect(closing) {
         if (!closing) return@LaunchedEffect
         still = true
-        Entrance.mark("panel-out") { mine?.let { PlayerRoom.release(it) }; p.animateTo(0f, tween(Entrance.OUT_MS, easing = ease)) }
+        Entrance.mark("panel-out") {
+            val released = mine?.let { PlayerRoom.release(it); true } == true
+            p.animateTo(0f, tween(Entrance.OUT_MS, easing = ease))
+            // Over the player: stay (invisible) until the video has grown back, so this
+            // window isn't torn down in the middle of that.
+            gone = true   // not drawn at all from here (the 1/255 pre-draw is only for coming in)
+            if (released) delay((Entrance.GLIDE_MS - Entrance.OUT_MS + 60).toLong())
+        }
         onClosed()
     }
 
     CompositionLocalProvider(online.ghostnode.tvlauncher.ui.LocalRingStill provides still) {
     Box(Modifier.fillMaxSize().drawBehind { if (dim) drawRect(Color.Black.copy(alpha = 0.6f * p.value)) }) {
         Box(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
-            .graphicsLayer { val v = p.value; translationX = (1f - v) * size.width * (if (left) -1f else 1f); alpha = (v * 1.6f).coerceIn(Entrance.HIDDEN_ALPHA, 1f)
+            .graphicsLayer { val v = p.value; translationX = (1f - v) * size.width * (if (left) -1f else 1f); alpha = if (gone) 0f else (v * 1.6f).coerceIn(Entrance.HIDDEN_ALPHA, 1f)
                 // Drawn once into its own layer, then only that picture moves and fades: the
                 // panel's tiles aren't re-drawn every frame of the slide (this TV's GPU is slow).
                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {

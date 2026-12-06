@@ -92,5 +92,7 @@ object Entrance {
      */
     const val HIDDEN_ALPHA = 1f / 255f
     const val IN_MS = 260
+    /** How long the video takes to move aside or grow back. */
+    const val GLIDE_MS = 300
     const val OUT_MS = 200
 }
