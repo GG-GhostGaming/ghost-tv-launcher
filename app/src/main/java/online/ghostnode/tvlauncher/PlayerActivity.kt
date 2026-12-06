@@ -535,11 +535,15 @@ class PlayerActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             var n = 0
             while (true) {
-                pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); buf = player.bufferedPosition
-                playing = player.isPlaying
-                if (++n % 20 == 0) { val p = pos * 10_000; val paused = !playing; if (testUrl == null) thread { jf.reportProgress(itemId, p, paused, session) } }
+                // While quick settings / the app switcher are up the controls are hidden: don't
+                // rebuild the player screen twice a second under their animation.
+                if (PlayerRoom.room == PlayerRoom.FULL) {
+                    pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); buf = player.bufferedPosition
+                    playing = player.isPlaying
+                }
+                if (++n % 20 == 0) { val p = player.currentPosition * 10_000; val paused = !player.isPlaying; if (testUrl == null) thread { jf.reportProgress(itemId, p, paused, session) } }
                 val sa = sleepAtMs
-                if ((sa > 0 && System.currentTimeMillis() >= sa) || (sa == -1L && dur > 0 && dur - pos < 1500)) { player.pause(); finish() }
+                if ((sa > 0 && System.currentTimeMillis() >= sa) || (sa == -1L && player.duration > 0 && player.duration - player.currentPosition < 1500)) { player.pause(); finish() }
                 delay(500)
             }
         }
