@@ -32,6 +32,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.layout.boundsInWindow
@@ -174,7 +175,7 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
     val mainHdmi = st.panels.firstOrNull { it.startsWith("hdmi:") }?.removePrefix("hdmi:")
     val slots = st.zoomed?.let { listOf(it to Slot(0f, 0f, 1f, 1f)) } ?: st.layout.slots.mapIndexed { i, s -> i to s }
     if (slots.none { it.first == sel }) sel = slots.first().first
-    BackHandler {
+    fun back() {
         val now = android.os.SystemClock.uptimeMillis()
         val twice = now - lastBack < 650
         lastBack = if (twice) 0L else now
@@ -184,6 +185,7 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
             twice -> onExit() // Home puts the picture settings back, in the background (PqRestore)
         }
     }
+    BackHandler { back() }
     // Choosing: the whole screen holds focus and moves the ring itself, so nothing inside a
     // pane (a Home pane's rows) can take focus until you go in.
     LaunchedEffect(phase, entered, menuFor) {
@@ -191,6 +193,14 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
     }
 
     if (phase == READY) BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)
+        // Back is taken here, before Compose turns it into "move focus out of the pane"
+        // (which a pane refuses, and the key would be used up there).
+        .onPreviewKeyEvent { e ->
+            val k = e.nativeKeyEvent
+            if (k.keyCode != android.view.KeyEvent.KEYCODE_BACK) return@onPreviewKeyEvent false
+            if (k.action == android.view.KeyEvent.ACTION_UP && !k.isCanceled) back()
+            true
+        }
         .focusRequester(rootFocus).focusable()
         .onKeyEvent { e ->
             if (entered != null) return@onKeyEvent false
