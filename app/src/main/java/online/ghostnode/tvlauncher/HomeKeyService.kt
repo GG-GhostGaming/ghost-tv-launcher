@@ -110,6 +110,14 @@ class HomeKeyService : AccessibilityService() {
                 }
                 KeyEvent.ACTION_UP -> {
                     handler.removeCallbacks(backHold)
+                    // In a Multiview app pane: Back twice comes back to Multiview (the first
+                    // one still goes to the app).
+                    val now = SystemClock.uptimeMillis()
+                    if (backDown && !backLongFired && MultiViewActivity.inAppPane && now - lastBackUp < 650) {
+                        lastBackUp = 0L; MultiViewActivity.inAppPane = false; MultiViewActivity.open(this)
+                        backDown = false; return true
+                    }
+                    lastBackUp = now
                     if (backDown && !backLongFired) performGlobalAction(GLOBAL_ACTION_BACK)
                     backDown = false; backLongFired = false
                 }
@@ -149,6 +157,7 @@ class HomeKeyService : AccessibilityService() {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var homeDown = false
     @Volatile private var tvKeyAt = 0L
+    private var lastBackUp = 0L
     @Volatile private var homeLongFired = false
     private var backDown = false
     @Volatile private var backLongFired = false

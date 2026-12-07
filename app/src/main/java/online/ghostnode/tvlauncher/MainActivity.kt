@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,7 +60,16 @@ class MainActivity : ComponentActivity() {
         tabRequest = "Home!" to System.nanoTime()
         if (savedInstanceState == null) handleIntent(intent)
 
+        // Under Multiview with app panes, Home draws nothing (MultiViewActivity.hasApps):
+        // the window can be see-through for that.
+        window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
         setContent {
+            val hideForMultiview by MultiViewActivity.hasApps
+            LaunchedEffect(hideForMultiview) {
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(
+                    if (hideForMultiview) android.graphics.Color.TRANSPARENT else androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.ghost_bg)))
+            }
+            if (hideForMultiview) return@setContent
             val v = online.ghostnode.tvlauncher.ui.UiState.version
             GhostTheme(Color(accent), remember(v) { prefs.uiScale / 100f }, remember(v) { online.ghostnode.tvlauncher.ui.UiState.opts(prefs) }) {
                 if (showSettings) SettingsScreen(prefs, settingsPage, onAccent = { accent = it }, onClose = { showSettings = false; refreshKey++ })

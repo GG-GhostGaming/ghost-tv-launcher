@@ -71,11 +71,20 @@ class MultiViewActivity : ComponentActivity() {
         /** On screen (started): a Home pane may take play requests. */
         @Volatile var foreground = false
         private var instance: MultiViewActivity? = null
+        /** Resumed (has the keys): an app pane you were in gave them back. */
+        val resumedState = mutableStateOf(false)
+        /** Some pane shows another app: Multiview is see-through, and Home behind it draws nothing. */
+        val hasApps = mutableStateOf(false)
+        /** You're in an app pane (the app has the keys): Back twice comes back to Multiview. */
+        @Volatile var inAppPane = false
         /** Full Home came up: Multiview, left behind an app, ends (Home restores the picture). */
-        fun closeIfOpen() { PlayerActivity.closePane(); instance?.let { if (!it.isFinishing) it.finish() }; instance = null; running = false }
+        fun closeIfOpen() { PlayerActivity.closePane(); endApps(); instance?.let { if (!it.isFinishing) it.finish() }; instance = null; running = false }
         fun open(ctx: Context) = ctx.startActivity(Intent(ctx, MultiViewActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
+
+    /** App panes' windows close with Multiview (the apps themselves keep running). */
+    private fun endAppsHere() = endApps()
 
     /** False while we're not on screen: panels let go of the HDMI input meanwhile. */
     private var shown by mutableStateOf(false)
@@ -107,9 +116,16 @@ class MultiViewActivity : ComponentActivity() {
     // Back (HDMI let go meanwhile). The Home button ends it (MainActivity: closeIfOpen), and
     // Home puts the picture settings back (PqRestore).
     // Not running from the moment it's leaving: Home resumes (and restores) before onDestroy.
-    override fun onPause() { if (isFinishing) running = false; super.onPause() }
     override fun onStop() { super.onStop(); foreground = false; shown = false; HdmiWindow.full() }
-    override fun onDestroy() { HdmiWindow.full(); running = false; if (instance === this) instance = null; super.onDestroy() }
+    override fun onResume() { super.onResume(); resumedState.value = true; inAppPane = false }
+    override fun onPause() { resumedState.value = false; if (isFinishing) running = false; super.onPause() }
+    override fun onDestroy() { HdmiWindow.full(); running = false; endAppsHere(); if (instance === this) instance = null; super.onDestroy() }
+}
+
+/** Closes the app panes' windows and stops hiding Home. */
+private fun endApps() {
+    MultiViewActivity.hasApps.value = false; MultiViewActivity.inAppPane = false
+    kotlin.concurrent.thread { runCatching { AppWindows.closeAll() } }
 }
 
 // ---- Layouts and panels -------------------------------------------------------------
@@ -126,7 +142,7 @@ private enum class MvLayout(val label: String, val icon: ImageVector, val slots:
         Slot(0f, 0f, 2f / 3f, 1f), Slot(2f / 3f, 0f, 1f, .5f), Slot(2f / 3f, .5f, 1f, 1f))),
 }
 
-/** What a slot shows: "hdmi:<inputId>", "home", "info" or "empty". */
+/** What a slot shows: "hdmi:<inputId>", "app:<package>", "home", "info" or "empty". */
 private const val EMPTY = "empty"
 private const val INFO = "info"
 private const val HOME = "home"
@@ -214,6 +230,17 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
         onDispose { PanePlay.handler = null }
     }
     BackHandler { back() }
+    // App panes: Multiview turns see-through (the apps' windows are under it) and Home,
+    // under everything, draws nothing (it would cover the HDMI picture).
+    val anyApp = st.panels.any { it.startsWith("app:") } && phase == READY
+    val act = ctx as? android.app.Activity
+    LaunchedEffect(anyApp) {
+        MultiViewActivity.hasApps.value = anyApp
+        if (android.os.Build.VERSION.SDK_INT >= 30) act?.setTranslucent(anyApp)
+    }
+    // Back from an app pane (Back twice there, or the app closed): choosing panes again.
+    val resumed by MultiViewActivity.resumedState
+    LaunchedEffect(resumed) { if (resumed && entered?.let { st.panels[it].startsWith("app:") } == true) entered = null }
     // Choosing: the whole screen holds focus and moves the ring itself, so nothing inside a
     // pane (a Home pane's rows) can take focus until you go in.
     LaunchedEffect(phase, entered, menuFor) {
@@ -323,6 +350,7 @@ private fun Panel(prefs: Prefs, what: String, inputs: List<Hdmi>, shown: Boolean
         }) {
         when {
             what == HOME -> Box(Modifier.fillMaxSize().clip(shape)) { HomePane(prefs, inside) }
+            what.startsWith("app:") -> key(what) { AppPanel(what.removePrefix("app:"), shown, inside) }
             what.startsWith("hdmi:") -> {
                 val id = what.removePrefix("hdmi:")
                 // A new input is a new TvView: an AndroidView never re-runs its factory.
@@ -459,6 +487,63 @@ private fun HomePane(prefs: Prefs, inside: Boolean) {
     }
 }
 
+/**
+ * Another app in this pane: its own window (AppWindows) placed exactly under the pane,
+ * seen through a hole. Going in brings the app to the front: it takes the keys, and Back
+ * twice comes back (HomeKeyService).
+ */
+@Composable
+private fun AppPanel(pkg: String, shown: Boolean, inside: Boolean) {
+    val ctx = LocalContext.current.applicationContext
+    val root = androidx.compose.ui.platform.LocalView.current.rootView
+    var rect by remember { mutableStateOf<IntArray?>(null) }
+    var open by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Opening…") }
+    val label = remember(pkg) { runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg) }
+    LaunchedEffect(shown, rect) {
+        val r = rect ?: return@LaunchedEffect
+        if (!shown) return@LaunchedEffect
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (!AppWindows.supported()) { status = "Apps in panes need the TV's freeform windows setting"; return@withContext false }
+            AppWindows.place(ctx, pkg, r) != null
+        }
+        open = ok
+        if (!ok && status == "Opening…") status = "Couldn't open $label"
+        // Opening it gave it the keys: back to choosing, unless you're in this pane.
+        if (ok && !inside) MultiViewActivity.open(ctx)
+        // Closed by itself (Back out of the app): show that, and open again on the way in.
+        while (open) { delay(4000); open = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppWindows.alive(pkg) } }
+        status = "$label closed · OK twice to open it again"
+    }
+    LaunchedEffect(inside) {
+        if (!inside) return@LaunchedEffect
+        val r = rect ?: return@LaunchedEffect
+        MultiViewActivity.inAppPane = true
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (!AppWindows.alive(pkg)) { if (AppWindows.place(ctx, pkg, r) != null) open = true }
+            AppWindows.focus(ctx, pkg)
+        }
+    }
+    DisposableEffect(pkg) { onDispose { kotlin.concurrent.thread { runCatching { AppWindows.close(pkg) } } } }
+    Box(Modifier.fillMaxSize()
+        .onGloballyPositioned { co ->
+            val b = co.boundsInWindow()
+            if (root.width > 0 && b.width > 0f) {
+                val r = intArrayOf(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                if (!r.contentEquals(rect)) rect = r
+            }
+        }
+        .then(if (open) Modifier.drawBehind { drawRect(Color.Transparent, blendMode = androidx.compose.ui.graphics.BlendMode.Clear) } else Modifier),
+        contentAlignment = Alignment.Center) {
+        if (!open) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Rounded.Apps, null, tint = TextMid, modifier = Modifier.size(56.dp))
+            Spacer(Modifier.height(12.dp))
+            Text(label, style = Type.heroSub)
+            Text(status, style = Type.body)
+        }
+    }
+}
+
 @Composable
 private fun InfoPanel(inputs: List<Hdmi>) {
     var now by remember { mutableStateOf(Date()) }
@@ -481,6 +566,8 @@ private fun InfoPanel(inputs: List<Hdmi>) {
 
 @Composable
 private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> Unit, onLeave: () -> Unit) {
+    val mctx = LocalContext.current
+    val apps = remember { runCatching { Apps.ordered(Apps.load(mctx), Prefs(mctx)) }.getOrDefault(emptyList()).filter { it.pkg != mctx.packageName } }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
     val grid = androidx.compose.ui.platform.LocalDensity.current
@@ -504,6 +591,12 @@ private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> 
                     i.status + if (st.panels.any { it == "hdmi:${i.id}" } && st.panels[slot] != "hdmi:${i.id}") " · moves here (one HDMI at a time)" else "",
                     selected = st.panels[slot] == "hdmi:${i.id}") { st.set(slot, "hdmi:${i.id}"); onDone() }
                 opt(Icons.Rounded.Home, "Home screen", "Your Home, scaled to fit", selected = st.panels[slot] == HOME) { st.set(slot, HOME); onDone() }
+                Text("Apps", style = Type.rowTitle, modifier = Modifier.padding(top = 10.dp))
+                for (a in apps) opt(Icons.Rounded.Apps, a.label, "In a window in this pane", selected = st.panels[slot] == "app:${a.pkg}") {
+                    // One window per app.
+                    for (i in st.panels.indices) if (i != slot && st.panels[i] == "app:${a.pkg}") st.panels[i] = EMPTY
+                    st.set(slot, "app:${a.pkg}"); onDone()
+                }
                 opt(Icons.Rounded.Schedule, "Clock and inputs", selected = st.panels[slot] == INFO) { st.set(slot, INFO); onDone() }
                 opt(Icons.Rounded.CheckBoxOutlineBlank, "Nothing", selected = st.panels[slot] == EMPTY) { st.set(slot, EMPTY); onDone() }
                 Text("Layout", style = Type.rowTitle, modifier = Modifier.padding(top = 10.dp))
