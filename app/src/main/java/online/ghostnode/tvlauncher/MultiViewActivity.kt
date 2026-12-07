@@ -80,7 +80,7 @@ class MultiViewActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); shown = true }
-    override fun onStop() { super.onStop(); shown = false; HdmiWindow.full(); HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO) }
+    override fun onStop() { super.onStop(); shown = false; HdmiWindow.full(); HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO); HdmiWindow.dynamicContrastRestore() }
     override fun onDestroy() { HdmiWindow.full(); super.onDestroy() }
 }
 
@@ -203,6 +203,9 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
     var rect by remember(id) { mutableStateOf<IntArray?>(null) }
     LaunchedEffect(rect) { rect?.let { HdmiWindow.set(it[0], it[1], it[2], it[3]) } }
     LaunchedEffect(live) { if (live) HdmiWindow.colorRange(HdmiWindow.RANGE_LIMITED) }
+    // The TV re-applies the input's picture mode (Dynamic Contrast on) a second or two after
+    // every switch, live or not (an empty input never goes live): turn it off after each.
+    LaunchedEffect(id, live) { for (d in longArrayOf(0, 1500, 3500, 7000)) { delay(d); HdmiWindow.dynamicContrastOff() } }
     // The picture is covered until the hardware window has moved to this panel, then fades
     // in: otherwise a full-screen frame shows through the hole first and then snaps to size.
     // The same on every move (layout change, full screen).

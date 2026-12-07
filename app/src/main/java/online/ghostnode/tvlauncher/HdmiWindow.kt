@@ -21,6 +21,8 @@ object HdmiWindow {
     private const val DESC = "com.tcl.tv.display.ITvDisplayManagerService"
     private const val SET_DISPLAY_WINDOW = 22
     private const val SET_INPUT_COLOR_RANGE = 120
+    private const val SET_DYNAMIC_CONTRAST = 47
+    private const val GET_DYNAMIC_CONTRAST = 48
     const val PANEL_W = 3840
     const val PANEL_H = 2160
 
@@ -56,16 +58,38 @@ object HdmiWindow {
     const val RANGE_LIMITED = 0
     const val RANGE_AUTO = 2
     fun colorRange(range: Int) = worker.execute {
-        if (!ShizukuShell.hasPermission()) return@execute
-        val b = binder ?: return@execute
+        call(SET_INPUT_COLOR_RANGE, 0, range, 0)?.let { Log.i(TAG, "setInputColorRange $range -> ${it != 0}") }   // window 0, range, exec (not saved)
+    }
+
+    /**
+     * TCL's Dynamic Contrast sets the backlight from the brightness of the video alone:
+     * under Multiview an empty or dark input dims the whole TV, our panels too. Off while
+     * Multiview is open (the TV turns it back on with every input switch, so say it again),
+     * the user's own level back when it closes. Never saved.
+     */
+    @Volatile private var userContrast: Int? = null
+    fun dynamicContrastOff() = worker.execute {
+        if (userContrast == null) call(GET_DYNAMIC_CONTRAST, 0)?.let { if (it > 0) userContrast = it }
+        call(SET_DYNAMIC_CONTRAST, 0, 0, 0, 0)?.let { Log.i(TAG, "dynamic contrast off (user level $userContrast) -> ${it != 0}") }   // window 0, current mode, 0, exec
+    }
+    fun dynamicContrastRestore() = worker.execute {
+        val lvl = userContrast ?: return@execute
+        userContrast = null
+        call(SET_DYNAMIC_CONTRAST, 0, 0, lvl, 0)?.let { Log.i(TAG, "dynamic contrast back to $lvl -> ${it != 0}") }
+    }
+
+    /** One call to TCL's display service with int arguments; its int answer, or null. Worker thread only. */
+    private fun call(code: Int, vararg args: Int): Int? {
+        if (!ShizukuShell.hasPermission()) return null
+        val b = binder ?: return null
         val data = Parcel.obtain(); val reply = Parcel.obtain()
-        try {
+        return try {
             data.writeInterfaceToken(DESC)
-            data.writeInt(0); data.writeInt(range); data.writeInt(0)   // window 0, range, EN_ACT_EXEC (not saved)
-            b.transact(SET_INPUT_COLOR_RANGE, data, reply, 0)
+            args.forEach { data.writeInt(it) }
+            b.transact(code, data, reply, 0)
             reply.readException()
-            Log.i(TAG, "setInputColorRange $range -> ${reply.readInt() != 0}")
-        } catch (t: Throwable) { Log.w(TAG, "setInputColorRange failed", t) }
+            reply.readInt()
+        } catch (t: Throwable) { Log.w(TAG, "call $code failed", t); null }
         finally { data.recycle(); reply.recycle() }
     }
 
