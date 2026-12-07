@@ -83,7 +83,13 @@ object AppWindows {
         val g = gen
         lastError = null
         if (pkg in refused) { lastError = NO_WINDOW; return null }
-        return synchronized(this) { if (g != gen || !MultiViewActivity.running) null else placeNow(ctx, pkg, rect, g) }
+        return synchronized(this) {
+            when {
+                g != gen || !MultiViewActivity.running -> null
+                pkg in refused -> { lastError = NO_WINDOW; null }
+                else -> placeNow(ctx, pkg, rect, g)
+            }
+        }
     }
 
     private const val NO_WINDOW = "This app won't open in a window"
@@ -139,15 +145,27 @@ object AppWindows {
      * out for, which Android then keeps and scales from. `am start` can't give a size, so
      * Ghost TV starts it itself, with the launch bounds and the window mode in the options.
      */
-    private fun startFull(ctx: Context, comp: ComponentName): Boolean = runCatching {
+    /** Test hook (AgentBadge winstart): [mode] 0 = options key only, 1 = setter only, 2 = both. */
+    fun testStart(ctx: Context, comp: String, mode: Int) {
+        val cn = ComponentName.unflattenFromString(comp) ?: return
+        Log.i(TAG, "test start $comp mode $mode: ${startFull(ctx, cn, mode)}")
+        Thread.sleep(2500)
+        for (t in tasksOf(cn.packageName)) Log.i(TAG, "test task ${t.id} ${t.top?.flattenToShortString()} bounds ${t.bounds.joinToString()} freeform=${t.freeform}")
+    }
+
+    private fun startFull(ctx: Context, comp: ComponentName, mode: Int = 2): Boolean = runCatching {
         val m = ctx.resources.displayMetrics
         val dm = (ctx.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager)
             .getDisplay(android.view.Display.DEFAULT_DISPLAY)
         val size = android.graphics.Point().also { @Suppress("DEPRECATION") dm.getRealSize(it) }
-        val b = android.app.ActivityOptions.makeBasic()
+        val o = android.app.ActivityOptions.makeBasic()
             .setLaunchBounds(android.graphics.Rect(0, 0, size.x.takeIf { it > 0 } ?: m.widthPixels, size.y.takeIf { it > 0 } ?: m.heightPixels))
-            .toBundle()
-        b.putInt("android.activity.windowingMode", FREEFORM)
+        if (mode >= 1) runCatching {
+            android.app.ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType).invoke(o, FREEFORM)
+        }.onFailure { Log.w(TAG, "setLaunchWindowingMode: $it") }
+        val b = o.toBundle()
+        if (mode != 1) b.putInt("android.activity.windowingMode", FREEFORM)
+        Log.i(TAG, "start ${comp.flattenToShortString()} options ${b.keySet().joinToString { k -> "$k=${b.get(k)}" }}")
         ctx.startActivity(Intent(Intent.ACTION_MAIN).setComponent(comp).addCategory(Intent.CATEGORY_LAUNCHER)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), b)
         true
