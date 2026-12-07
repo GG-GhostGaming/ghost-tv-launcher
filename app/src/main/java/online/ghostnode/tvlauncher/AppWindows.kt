@@ -85,11 +85,17 @@ object AppWindows {
         }
     }
 
-    private fun placeNow(ctx: Context, pkg: String, rect: IntArray, g: Int): Int? {
+    private fun placeNow(ctx: Context, pkg: String, pane: IntArray, g: Int): Int? {
+        // Apps lay out for the whole 16:9 screen and are scaled as one picture, so the window
+        // is the biggest 16:9 area centred in the pane (no black band on one side).
+        val rect = fit16x9(pane)
         val pm = ctx.packageManager
         val launch = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg) ?: return null
         val have = tasksOf(pkg).firstOrNull()
-        if (have != null && have.freeform) return resize(pkg, have.id, rect)
+        if (have != null && have.freeform) {
+            if (!have.bounds.contentEquals(rect)) resize(pkg, have.id, rect) else tasks[pkg] = have.id
+            return have.id
+        }
         // Fixed-size first (that restarts the app, so any full-screen task of it goes too),
         // then open it normally, full screen.
         fixedSize(pkg)
@@ -109,12 +115,25 @@ object AppWindows {
             lastError = NO_WINDOW
             return null
         }
-        // The window-organizer move leaves the picture where it was; a resize puts it right.
+        // The window-organizer move leaves the picture where it was; a resize puts it right
+        // (one to a slightly different size first: Android skips a resize to the same bounds).
+        ShizukuShell.exec("am task resize ${t.id} ${rect[0]} ${rect[1]} ${rect[2] - 2} ${rect[3] - 2}")
         val id = resize(pkg, t.id, rect)
         // The app opened full screen over Multiview (which stopped): bring Multiview back on
         // top, unless you're using an app pane.
         if (!MultiViewActivity.inAppPane) MultiViewActivity.open(ctx)
         return id
+    }
+
+    private fun fit16x9(r: IntArray): IntArray {
+        val w = r[2] - r[0]; val h = r[3] - r[1]
+        return if (w * 9 > h * 16) {
+            val fw = h * 16 / 9; val l = r[0] + (w - fw) / 2
+            intArrayOf(l, r[1], l + fw, r[3])
+        } else {
+            val fh = w * 9 / 16; val t = r[1] + (h - fh) / 2
+            intArrayOf(r[0], t, r[2], t + fh)
+        }
     }
 
     private fun resize(pkg: String, id: Int, rect: IntArray): Int {
