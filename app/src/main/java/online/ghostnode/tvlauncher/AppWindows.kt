@@ -32,16 +32,24 @@ object AppWindows {
 
     /** The package's task: (id, freeform?) from the window manager's dump, or null. */
     private fun find(pkg: String): Pair<Int, Boolean>? {
-        val out = ShizukuShell.exec("dumpsys activity activities | grep -E 'Task\\{[^ ]+ #[0-9]+ type=standard A=[0-9]+:$pkg ' | head -1").out
+        val out = ShizukuShell.exec("dumpsys activity activities | grep -E '[*] Task\\{[^ ]+ #[0-9]+ type=standard A=[0-9]+:$pkg[ :]' | head -1").out
         val m = Regex("#(\\d+) .*mode=(\\w+)").find(out) ?: return null
         return m.groupValues[1].toInt() to (m.groupValues[2] == "freeform")
     }
 
+    /** Why the last [place] failed, for the pane to show. */
+    @Volatile var lastError: String? = null
+
     /**
      * Opens [pkg] as a window over [rect] (screen px: l, t, r, b), or moves its window
-     * there. Returns the task id, or null if it couldn't.
+     * there. Returns the task id, or null if it couldn't ([lastError] says why).
+     * Apps that open through a splash screen which starts the real screen in a new task
+     * (SmartTube) end up full screen: Android gives that task no window, and moving it into
+     * one by hand (nesting tasks) leaves the TV's window manager in a broken state, so
+     * those are closed again and reported instead.
      */
     fun place(ctx: Context, pkg: String, rect: IntArray): Int? {
+        lastError = null
         val comp = component(ctx, pkg) ?: return null
         var t = find(pkg)
         if (t == null || !t.second) {
@@ -50,8 +58,16 @@ object AppWindows {
             if (t != null) ShizukuShell.exec("am stack remove ${t.first}")
             ShizukuShell.exec("am start --windowingMode $FREEFORM -n ${comp.flattenToShortString()}")
             for (i in 0 until 20) { Thread.sleep(150); t = find(pkg); if (t != null) break }
+            // A splash screen may hand over to the real screen in a new task: look again.
+            Thread.sleep(1500); t = find(pkg) ?: t
         }
-        val id = t?.first ?: run { Log.w(TAG, "no task for $pkg"); return null }
+        val id = t?.first ?: run { Log.w(TAG, "no task for $pkg"); lastError = "It didn't open"; return null }
+        if (!t.second) {
+            Log.w(TAG, "$pkg opened full screen (splash screen into a new task): closing it")
+            ShizukuShell.exec("am stack remove $id")
+            lastError = "This app won't open in a window (it starts through its own splash screen)"
+            return null
+        }
         ShizukuShell.exec("am task resize $id ${rect[0]} ${rect[1]} ${rect[2]} ${rect[3]}")
         tasks[pkg] = id
         Log.i(TAG, "$pkg task $id at ${rect.joinToString()}")
