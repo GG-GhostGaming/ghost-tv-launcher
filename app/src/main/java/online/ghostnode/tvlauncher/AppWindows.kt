@@ -79,9 +79,20 @@ object AppWindows {
      * broken, so that is never done; an app that still won't open in a window is closed
      * and reported.
      */
-    @Synchronized
     fun place(ctx: Context, pkg: String, rect: IntArray): Int? {
+        val g = gen
         lastError = null
+        if (pkg in refused) { lastError = NO_WINDOW; return null }
+        return synchronized(this) { if (g != gen || !MultiViewActivity.running) null else placeNow(ctx, pkg, rect, g) }
+    }
+
+    private const val NO_WINDOW = "This app won't open in a window"
+    /** Apps that wouldn't open in a window: not tried again (each try flashes them full screen). */
+    private val refused = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    /** Bumped when Multiview ends: placements still queued or running then stop. */
+    @Volatile private var gen = 0
+
+    private fun placeNow(ctx: Context, pkg: String, rect: IntArray, g: Int): Int? {
         val comp = component(ctx, pkg) ?: return null
         var t = tasksOf(pkg).firstOrNull()
         if (t == null || !t.freeform) {
@@ -97,11 +108,14 @@ object AppWindows {
                 t = if (startFull(ctx, top)) { Thread.sleep(1500); tasksOf(pkg).firstOrNull() } else open(ctx, pkg, comp)
             }
         }
+        if (g != gen) { Log.i(TAG, "Multiview ended while opening $pkg"); for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}"); return null }
         val id = t?.id ?: run { Log.w(TAG, "no task for $pkg"); lastError = "It didn't open"; return null }
         if (!t.freeform) {
             Log.w(TAG, "$pkg opened full screen: closing it")
+            refused += pkg
+            Thread.sleep(500)  // its splash may still be handing over
             for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
-            lastError = "This app won't open in a window"
+            lastError = NO_WINDOW
             return null
         }
         ShizukuShell.exec("am task resize $id ${rect[0]} ${rect[1]} ${rect[2]} ${rect[3]}")
@@ -156,5 +170,5 @@ object AppWindows {
         Log.i(TAG, "closed $pkg task $id")
     }
 
-    fun closeAll() { for (p in tasks.keys.toList()) close(p) }
+    fun closeAll() { gen++; for (p in tasks.keys.toList()) close(p) }
 }
