@@ -69,6 +69,26 @@ object AgentBadge {
                 }
                 android.util.Log.i("GhostAgent", "quick panel tiles: ${prefs.qsTiles.joinToString(",")}")
             }
+            //   --ei holdok <ms>                hold OK that long, as the remote does (down, repeats every
+            //                                   50 ms, up), into Ghost TV's own focused window
+            if (i.hasExtra("holdok")) {
+                val ms = i.getIntExtra("holdok", 2000).coerceIn(100, 10_000)
+                Thread {
+                    runCatching {
+                        val inst = android.app.Instrumentation()
+                        val t0 = android.os.SystemClock.uptimeMillis()
+                        fun ev(action: Int, rep: Int) = android.view.KeyEvent(t0, android.os.SystemClock.uptimeMillis(), action,
+                            android.view.KeyEvent.KEYCODE_DPAD_CENTER, rep, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                            if (rep == 1) android.view.KeyEvent.FLAG_LONG_PRESS else 0, android.view.InputDevice.SOURCE_DPAD)
+                        inst.sendKeySync(ev(android.view.KeyEvent.ACTION_DOWN, 0))
+                        Thread.sleep(400)
+                        var rep = 1
+                        while (android.os.SystemClock.uptimeMillis() - t0 < ms) { inst.sendKeySync(ev(android.view.KeyEvent.ACTION_DOWN, rep++)); Thread.sleep(50) }
+                        inst.sendKeySync(ev(android.view.KeyEvent.ACTION_UP, 0))
+                        android.util.Log.i("GhostAgent", "held OK $ms ms ($rep repeats)")
+                    }.onFailure { android.util.Log.w("GhostAgent", "holdok", it) }
+                }.start()
+            }
             //   --es paneplay <file url>        the same, in the Multiview Home pane you're in
             i.getStringExtra("paneplay")?.let { u -> PanePlay.handler?.invoke(PanePlay.Req("test", 0, u)) }
             i.getStringExtra("play")?.let { u ->
