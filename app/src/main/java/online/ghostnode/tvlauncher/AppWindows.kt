@@ -105,6 +105,13 @@ object AppWindows {
         val pct = if (tv) 100 else Prefs(ctx).mvSize(pkg)
         if (!tv && pct >= 100) return placePhone(ctx, pkg, launch, rect, g, have)
         sizes[pkg] = if (tv) 0 else pct
+        // Already a window right on this pane (left from before Ghost TV restarted or updated):
+        // keep it. Closing it would stop the app and mean a cold start (~10 s).
+        if (have != null && have.freeform && tasks[pkg] == null && have.bounds.contentEquals(rect) && fixedNow(pkg) == true) {
+            tasks[pkg] = have.id; placed[pkg] = rect; shapes[pkg] = rect; laidOutAt[pkg] = sizes[pkg] ?: 0
+            Log.i(TAG, "$pkg: kept its window already on the pane (task ${have.id})")
+            return have.id
+        }
         if (have != null && have.freeform && tasks[pkg] == have.id) {
             // Already a window: the same shape just moves/scales; another shape lays it out again.
             if (sameShape(shapes[pkg], rect) && laidOutAt[pkg] == sizes[pkg]) {
@@ -167,6 +174,11 @@ object AppWindows {
      * restart, and no full-screen moment (which stopped the other panes' apps for a second).
      */
     private fun placePhone(ctx: Context, pkg: String, launch: Intent, rect: IntArray, g: Int, have: T?): Int? {
+        if (have != null && have.freeform && tasks[pkg] == null && have.bounds.contentEquals(rect) && fixedNow(pkg) == false) {
+            tasks[pkg] = have.id; placed[pkg] = rect; shapes[pkg] = rect; laidOutAt[pkg] = 100
+            Log.i(TAG, "$pkg: kept its window already on the pane (task ${have.id})")
+            return have.id
+        }
         // (A window from when it was set smaller is scaled: that one is opened again.)
         if (have != null && have.freeform && tasks[pkg] == have.id && (laidOutAt[pkg] ?: 100) >= 100) {
             if (!placed[pkg].contentEquals(rect)) resize(pkg, have.id, rect)
