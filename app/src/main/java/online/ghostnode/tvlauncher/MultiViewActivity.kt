@@ -84,8 +84,10 @@ class MultiViewActivity : ComponentActivity() {
 
     override fun onStart() { super.onStart(); shown = true }
     // Left without the closing screen (Home, another app): close for good. Home then puts
-    // the picture settings back (RestorePqActivity), and coming back sets them up again.
-    override fun onStop() { super.onStop(); shown = false; HdmiWindow.full(); if (!isFinishing) finish() }
+    // the picture settings back (PqRestore), and coming back sets them up again.
+    // Not running from the moment it's leaving: Home resumes (and restores) before onDestroy.
+    override fun onPause() { if (isFinishing) running = false; super.onPause() }
+    override fun onStop() { super.onStop(); running = false; shown = false; HdmiWindow.full(); if (!isFinishing) finish() }
     override fun onDestroy() { HdmiWindow.full(); running = false; super.onDestroy() }
 }
 
@@ -150,14 +152,13 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
     // Inputs plugged in / woken up meanwhile.
     LaunchedEffect(Unit) { while (true) { delay(5000); inputs = hdmiInputs(ctx) } }
     // Setting up (each connected input's picture profile made Multiview's, behind a cover),
-    // then the layout, then closing (the user's own settings put back, behind the cover).
+    // then the layout, then Home puts the user's own settings back.
     var phase by remember { mutableIntStateOf(PREPARING) }
     val mainHdmi = st.panels.firstOrNull { it.startsWith("hdmi:") }?.removePrefix("hdmi:")
     BackHandler {
         when {
-            phase == CLOSING -> {}
             st.zoomed != null -> st.zoomed = null
-            else -> { menuFor = null; phase = CLOSING }
+            else -> onExit() // Home puts the picture settings back, in the background (PqRestore)
         }
     }
     LaunchedEffect(phase) { if (phase == READY) { delay(150); runCatching { first.requestFocus() } } }
@@ -189,13 +190,8 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
                 val todo = remember { connectedHdmi(ctx).sortedBy { it == mainHdmi } }
                 PqCover(restore = false, inputs = todo, text = "Setting up Multiview") { phase = READY }
             }
-            CLOSING -> {
-                val todo = remember { PqProfile.pending(ctx).intersect(connectedHdmi(ctx).toSet()).toList() }
-                PqCover(restore = true, inputs = todo, text = "Closing Multiview") { onExit() }
-            }
         }
     }
-
     if (phase == READY) menuFor?.let { slot ->
         PanelMenu(st, slot, inputs, onDone = { menuFor = null })
     }
@@ -203,7 +199,6 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
 
 private const val PREPARING = 0
 private const val READY = 1
-private const val CLOSING = 2
 
 /** One slot: a focusable frame around its content. */
 @Composable

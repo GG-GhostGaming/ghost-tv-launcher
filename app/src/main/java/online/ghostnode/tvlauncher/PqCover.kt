@@ -38,37 +38,46 @@ internal fun connectedHdmi(ctx: Context): List<String> = try {
 } catch (t: Throwable) { emptyList() }
 
 /**
- * A full screen cover over the whole TV while, behind it, each of [inputs] is opened in
- * turn (sound off) so it becomes the TV's current input, and its picture profile is
- * prepared for Multiview or given back its own values ([restore]). Opaque: the hardware
- * video plane under it never shows. [onDone] once all are done and the backlight settled.
+ * A full screen cover over the whole TV while [PqWorker] gets the inputs ready behind it.
+ * Opaque: the hardware video plane under it never shows.
  */
 @Composable
 fun PqCover(restore: Boolean, inputs: List<String>, text: String, onDone: () -> Unit) {
-    val ctx = LocalContext.current.applicationContext
-    var current by remember { mutableStateOf<String?>(null) }
-    val available = remember { Channel<String>(Channel.UNLIMITED) }
     Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
-        current?.let { id ->
-            key(id) {
-                AndroidView(factory = { c ->
-                    TvView(c).apply {
-                        setZOrderOnTop(true)   // never given a picture: no black backdrop layer
-                        isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                        setStreamVolume(0f)
-                        setCallback(object : TvView.TvInputCallback() {
-                            override fun onVideoAvailable(inputId: String) { available.trySend(inputId) }
-                        })
-                        tune(id, TvContract.buildChannelUriForPassthroughInput(id))
-                        setStreamVolume(0f)
-                    }
-                }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.align(Alignment.TopStart).size(2.dp))
-            }
-        }
+        PqWorker(restore, inputs, onDone)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(text, style = Type.heroSub)
             Spacer(Modifier.height(10.dp))
             Text("Getting the picture ready", style = Type.body)
+        }
+    }
+}
+
+/**
+ * Opens each of [inputs] in turn in a hidden 2 dp player (sound off) so it becomes the TV's
+ * current input, and prepares its picture profile for Multiview or gives it back its own
+ * values ([restore]). Draws nothing: put it under something opaque (Home, [PqCover]).
+ * [onDone] once all are done and the backlight settled.
+ */
+@Composable
+fun PqWorker(restore: Boolean, inputs: List<String>, onDone: () -> Unit) {
+    val ctx = LocalContext.current.applicationContext
+    var current by remember { mutableStateOf<String?>(null) }
+    val available = remember { Channel<String>(Channel.UNLIMITED) }
+    current?.let { id ->
+        key(id) {
+            AndroidView(factory = { c ->
+                TvView(c).apply {
+                    setZOrderOnTop(true)   // never given a picture: no black backdrop layer
+                    isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    setStreamVolume(0f)
+                    setCallback(object : TvView.TvInputCallback() {
+                        override fun onVideoAvailable(inputId: String) { available.trySend(inputId) }
+                    })
+                    tune(id, TvContract.buildChannelUriForPassthroughInput(id))
+                    setStreamVolume(0f)
+                }
+            }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.size(2.dp))
         }
     }
     LaunchedEffect(Unit) {
@@ -87,44 +96,32 @@ fun PqCover(restore: Boolean, inputs: List<String>, text: String, onDone: () -> 
         // Leave the last input open while the backlight settles (TCL ramps it over ~2 s).
         delay(if (restore) 400 else 2200)
         current = null
-        Log.i("GhostPq", "cover done in ${SystemClock.elapsedRealtime() - t0} ms")
+        Log.i("GhostPq", "${if (restore) "restore" else "prepare"} done in ${SystemClock.elapsedRealtime() - t0} ms")
         onDone()
     }
 }
 
 /**
- * Puts the user's own picture settings back after Multiview couldn't (crash, Home, the
- * TV turned off): started from Home when [PqProfile.pending] inputs are connected.
+ * Puts the user's own picture settings back after Multiview, on Home and in the background:
+ * Home is this app, so it opens the inputs in a hidden player under its own screen. Also
+ * catches whatever an earlier Multiview left behind (crash, force-stop, the TV turned off).
+ * A restore cut short (an app opened from Home) keeps its records and runs next time.
  */
-class RestorePqActivity : ComponentActivity() {
-    companion object {
-        private var lastTry = 0L
-        /** Called from Home: restores if anything is left over and it's worth a try. */
-        fun maybeStart(ctx: Context) {
-            if (MultiViewActivity.running) return
-            if (SystemClock.elapsedRealtime() - lastTry < 10 * 60_000L && lastTry != 0L) return
-            Thread {
-                val todo = PqProfile.pending(ctx).intersect(connectedHdmi(ctx).toSet())
-                if (todo.isEmpty() || !ShizukuShell.hasPermission()) return@Thread
-                lastTry = SystemClock.elapsedRealtime()
-                Log.i("GhostPq", "restoring left-over picture settings for $todo")
-                ctx.startActivity(Intent(ctx, RestorePqActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.start()
-        }
-    }
+object PqRestore {
+    /** Inputs to restore now; Home shows a [PqWorker] for them while set. */
+    var todo by mutableStateOf<List<String>?>(null)
+    private var lastTry = 0L
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val prefs = Prefs(this)
-        val todo = PqProfile.pending(this).intersect(connectedHdmi(this).toSet()).toList()
-        if (todo.isEmpty()) { finish(); return }
-        setContent {
-            GhostTheme(Color(prefs.accent), prefs.uiScale / 100f) {
-                BackHandler { }   // a few seconds: let it finish
-                PqCover(restore = true, inputs = todo, text = "Restoring picture settings") { finish() }
-            }
-        }
+    /** Home resumed: restore anything left over (not more than once a minute on failure). */
+    fun check(ctx: Context) {
+        if (MultiViewActivity.running || todo != null) return
+        if (lastTry != 0L && SystemClock.elapsedRealtime() - lastTry < 60_000L) return
+        Thread {
+            val list = PqProfile.pending(ctx).intersect(connectedHdmi(ctx).toSet()).toList()
+            if (list.isEmpty() || !ShizukuShell.hasPermission()) return@Thread
+            lastTry = SystemClock.elapsedRealtime()
+            Log.i("GhostPq", "restoring picture settings in the background for $list")
+            android.os.Handler(android.os.Looper.getMainLooper()).post { if (!MultiViewActivity.running) todo = list }
+        }.start()
     }
-
-    override fun onStop() { super.onStop(); if (!isFinishing) finish() }
 }

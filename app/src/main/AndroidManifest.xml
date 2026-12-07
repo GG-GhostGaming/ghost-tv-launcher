@@ -45,12 +45,6 @@
         </activity>
 
         <activity
-            android:name=".RestorePqActivity"
-            android:exported="false"
-            android:theme="@style/Theme.GhostTV.Player"
-            android:excludeFromRecents="true"
-            android:noHistory="true" />
-        <activity
             android:name=".MultiViewActivity"
             android:exported="false"
             android:theme="@style/Theme.GhostTV.Player"

@@ -18,6 +18,7 @@ import online.ghostnode.tvlauncher.ui.GhostTheme
 import online.ghostnode.tvlauncher.ui.HomeRoot
 import online.ghostnode.tvlauncher.ui.SettingsScreen
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
                     HomeRoot(prefs, refreshKey, tabRequest, onOpenSettings = { showSettings = true },
                         onOpenSettingsPage = { settingsPage = it to System.nanoTime(); showSettings = true })
                 }
+                PqRestore.todo?.let { list -> key(list) { PqWorker(restore = true, inputs = list) { PqRestore.todo = null } } }
             }
         }
     }
@@ -118,12 +120,12 @@ class MainActivity : ComponentActivity() {
 
     // Live updates from Jellyfin only while Home is on screen.
     override fun onStart() { super.onStart(); JellyfinLive.start(Prefs(this)) }
-    override fun onStop() { JellyfinLive.stop(); super.onStop() }
+    override fun onStop() { JellyfinLive.stop(); PqRestore.todo = null; super.onStop() }
 
     override fun onResume() {
         super.onResume()
         GhostLog.ensureRunning(this)
-        RestorePqActivity.maybeStart(this) // Multiview's picture settings left behind (crash, Home)
+        PqRestore.check(this) // Multiview's picture settings, put back behind Home
         refreshKey++ // pick up installed/removed apps and new Jellyfin items
         // Self-heal: Home takeover enabled but the service isn't running.
         ui.postDelayed({
