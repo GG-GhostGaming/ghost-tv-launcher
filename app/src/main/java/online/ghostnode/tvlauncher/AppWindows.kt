@@ -85,7 +85,7 @@ object AppWindows {
                 pkg in refused -> { lastError = NO_WINDOW; null }
                 else -> placeNow(ctx, pkg, rect, g)
             }
-        }
+        }.also { if (it != null) watch(ctx) }
     }
 
     private fun placeNow(ctx: Context, pkg: String, rect: IntArray, g: Int): Int? {
@@ -238,17 +238,87 @@ object AppWindows {
 
     /** Brings the app's window to the front (it takes the keys). */
     fun focus(ctx: Context, pkg: String) {
-        val id = tasks[pkg] ?: find(pkg)?.first ?: return
+        // Its newest window (a player it opened may have closed since).
+        val id = tasksOf(pkg).firstOrNull { it.freeform }?.id ?: tasks[pkg] ?: return
         runCatching { ctx.getSystemService(android.app.ActivityManager::class.java).moveTaskToFront(id, 0) }
             .onFailure { Log.w(TAG, "front $id", it) }
     }
 
-    /** Closes the pane window of [pkg] (Multiview changed that pane, or ended). */
+    /** Closes the pane window of [pkg] (Multiview changed that pane, or ended), and any it took in. */
     fun close(pkg: String) {
         val id = tasks.remove(pkg) ?: return
-        ShizukuShell.exec("am stack remove $id")
-        Log.i(TAG, "closed $pkg task $id")
+        val ids = (listOf(id) + tasksOf(pkg).filter { it.freeform }.map { it.id } + (adopted.remove(pkg) ?: emptyList())).distinct()
+        for (t in ids) ShizukuShell.exec("am stack remove $t")
+        Log.i(TAG, "closed $pkg tasks $ids")
     }
 
-    fun closeAll() { gen++; for (p in tasks.keys.toList()) close(p) }
+    fun closeAll() { gen++; active = null; for (p in tasks.keys.toList()) close(p) }
+
+    // ---- Windows opened from inside a pane go into that pane -------------------------------
+
+    /** The app pane you're in (its package), or null: new windows opened then go into it. */
+    @Volatile var active: String? = null
+    /** Tasks taken into a pane that aren't its app's own: pane package -> task ids. */
+    private val adopted = java.util.concurrent.ConcurrentHashMap<String, MutableList<Int>>()
+    /** Tasks that were there before (not ours to move). */
+    private val seen = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Int, Boolean>())
+    @Volatile private var watching = false
+
+    private data class AnyTask(val id: Int, val pkg: String, val freeform: Boolean, val standard: Boolean, val visible: Boolean)
+
+    private fun allTasks(): List<AnyTask> {
+        val out = ShizukuShell.exec("am stack list").out
+        val res = mutableListOf<AnyTask>()
+        var freeform = false; var standard = false
+        val taskRe = Regex("""taskId=(\d+): .*visible=(\w+).*topActivity=ComponentInfo\{([^/}]+)/""")
+        for (line in out.lineSequence()) {
+            if (line.startsWith("RootTask")) { freeform = false; standard = false }
+            if (line.trimStart().startsWith("configuration")) {
+                freeform = "mWindowingMode=freeform" in line
+                standard = "mActivityType=standard" in line
+            }
+            val m = taskRe.find(line) ?: continue
+            res += AnyTask(m.groupValues[1].toInt(), m.groupValues[3], freeform, standard, m.groupValues[2] == "true")
+        }
+        return res
+    }
+
+    /**
+     * While Multiview has app panes: an app in a pane that opens a new window (SmartTube's
+     * player, another app) would get the whole screen; it's put into the pane instead: the
+     * pane of the app it belongs to, else the one you're in. Not restarted (that would stop
+     * what it's playing): Android scales its full-screen picture into the pane.
+     */
+    fun watch(ctx: Context) {
+        if (watching) return
+        watching = true
+        val g = gen
+        seen.clear(); runCatching { allTasks().forEach { seen += it.id } }
+        Thread {
+            try {
+                while (g == gen && MultiViewActivity.running && tasks.isNotEmpty()) {
+                    Thread.sleep(600)
+                    runCatching { synchronized(this) { if (g == gen) adoptNew(ctx) } }.onFailure { Log.w(TAG, "watch", it) }
+                }
+            } finally { watching = false }
+        }.start()
+    }
+
+    private fun adoptNew(ctx: Context) {
+        val mine = tasks.values.toSet() + adopted.values.flatten()
+        for (t in allTasks()) {
+            if (t.id in seen || t.id in mine || t.freeform || !t.standard || !t.visible || t.pkg == ctx.packageName) continue
+            val owner = if (t.pkg in tasks.keys) t.pkg else active
+            val pane = owner?.let { placed[it] }
+            if (owner == null || pane == null) { seen += t.id; continue }   // not from a pane: leave it
+            val out = winTool(ctx, "win ${t.id} ${pane[0]} ${pane[1]} ${pane[2]} ${pane[3]}")
+            if (!out.startsWith("OK")) { Log.w(TAG, "adopt ${t.pkg} task ${t.id}: $out"); seen += t.id; continue }
+            ShizukuShell.exec("am task resize ${t.id} ${pane[0]} ${pane[1]} ${pane[2] - 2} ${pane[3] - 2}")
+            ShizukuShell.exec("am task resize ${t.id} ${pane[0]} ${pane[1]} ${pane[2]} ${pane[3]}")
+            if (t.pkg == owner) tasks[owner] = t.id else adopted.getOrPut(owner) { mutableListOf() } += t.id
+            Log.i(TAG, "${t.pkg} opened task ${t.id}: put in the $owner pane")
+            // In that pane: it keeps the keys. Otherwise Multiview comes back on top.
+            if (!MultiViewActivity.inAppPane) MultiViewActivity.open(ctx)
+        }
+    }
 }

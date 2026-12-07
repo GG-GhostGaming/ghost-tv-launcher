@@ -76,7 +76,7 @@ class MultiViewActivity : ComponentActivity() {
         val resumedState = mutableStateOf(false)
         /** Some pane shows another app: Multiview is see-through, and Home behind it draws nothing. */
         val hasApps = mutableStateOf(false)
-        /** You're in an app pane (the app has the keys): Back twice comes back to Multiview. */
+        /** You are in an app pane (the app has the keys): Back comes back to Multiview, Back twice is the app's own Back. */
         @Volatile var inAppPane = false
         /** Full Home came up: Multiview, left behind an app, ends (Home restores the picture). */
         fun closeIfOpen() { PlayerActivity.closePane(); endApps(); instance?.let { if (!it.isFinishing) it.finish() }; instance = null; running = false }
@@ -118,7 +118,7 @@ class MultiViewActivity : ComponentActivity() {
     // Home puts the picture settings back (PqRestore).
     // Not running from the moment it's leaving: Home resumes (and restores) before onDestroy.
     override fun onStop() { super.onStop(); foreground = false; shown = false; HdmiWindow.full() }
-    override fun onResume() { super.onResume(); resumedState.value = true; inAppPane = false }
+    override fun onResume() { super.onResume(); resumedState.value = true; inAppPane = false; AppWindows.active = null }
     override fun onPause() { resumedState.value = false; if (isFinishing) running = false; super.onPause() }
     override fun onDestroy() { HdmiWindow.full(); running = false; endAppsHere(); if (instance === this) instance = null; super.onDestroy() }
 }
@@ -492,8 +492,8 @@ private fun HomePane(prefs: Prefs, inside: Boolean) {
 
 /**
  * Another app in this pane: its own window (AppWindows) placed exactly under the pane,
- * seen through a hole. Going in brings the app to the front: it takes the keys, and Back
- * twice comes back (HomeKeyService).
+ * seen through a hole. Going in brings the app to the front: it takes the keys; Back comes
+ * back out (twice quickly: the app's own Back), see HomeKeyService.
  */
 @Composable
 private fun AppPanel(pkg: String, shown: Boolean, inside: Boolean) {
@@ -522,6 +522,7 @@ private fun AppPanel(pkg: String, shown: Boolean, inside: Boolean) {
         if (!inside) return@LaunchedEffect
         val r = rect ?: return@LaunchedEffect
         MultiViewActivity.inAppPane = true
+        AppWindows.active = pkg
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             if (!AppWindows.alive(pkg)) { if (AppWindows.place(ctx, pkg, r) != null) open = true }
             AppWindows.focus(ctx, pkg)

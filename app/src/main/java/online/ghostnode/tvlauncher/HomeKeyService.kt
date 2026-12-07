@@ -29,6 +29,8 @@ class HomeKeyService : AccessibilityService() {
         /** Last remote keys seen (newest first), shown in Settings → Remote buttons. */
         val recent = java.util.concurrent.ConcurrentLinkedDeque<String>()
         private const val LONG_MS = 500L
+        /** A second Back within this goes to the app in a Multiview pane; else Back leaves the pane. */
+        private const val PANE_BACK_MS = 400L
         /** TCL's TV button (the little TV icon): not a standard key code. */
         const val KEY_TV = 4001
         private const val GTV_HOME = "com.google.android.apps.tv.launcherx.home.HomeActivity"
@@ -110,14 +112,14 @@ class HomeKeyService : AccessibilityService() {
                 }
                 KeyEvent.ACTION_UP -> {
                     handler.removeCallbacks(backHold)
-                    // In a Multiview app pane: Back twice comes back to Multiview (the first
-                    // one still goes to the app).
-                    val now = SystemClock.uptimeMillis()
-                    if (backDown && !backLongFired && MultiViewActivity.inAppPane && now - lastBackUp < 650) {
-                        lastBackUp = 0L; MultiViewActivity.inAppPane = false; MultiViewActivity.open(this)
-                        backDown = false; return true
+                    // In a Multiview app pane: Back comes back to Multiview (the app keeps going;
+                    // going back inside it instead stopped its video, menu by menu). Back twice
+                    // quickly is the app's own Back, for its menus.
+                    if (backDown && !backLongFired && MultiViewActivity.inAppPane) {
+                        if (paneBackPending) { handler.removeCallbacks(leavePane); paneBackPending = false; performGlobalAction(GLOBAL_ACTION_BACK) }
+                        else { paneBackPending = true; handler.postDelayed(leavePane, PANE_BACK_MS) }
+                        backDown = false; backLongFired = false; return true
                     }
-                    lastBackUp = now
                     if (backDown && !backLongFired) performGlobalAction(GLOBAL_ACTION_BACK)
                     backDown = false; backLongFired = false
                 }
@@ -157,7 +159,11 @@ class HomeKeyService : AccessibilityService() {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var homeDown = false
     @Volatile private var tvKeyAt = 0L
-    private var lastBackUp = 0L
+    private var paneBackPending = false
+    private val leavePane = Runnable {
+        paneBackPending = false
+        if (MultiViewActivity.inAppPane) { MultiViewActivity.inAppPane = false; MultiViewActivity.open(this) }
+    }
     @Volatile private var homeLongFired = false
     private var backDown = false
     @Volatile private var backLongFired = false
