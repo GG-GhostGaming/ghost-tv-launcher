@@ -146,7 +146,19 @@ private fun endApps() {
 // ---- Layouts and panels -------------------------------------------------------------
 
 /** A slot, as fractions of the screen (left, top, right, bottom). */
-private data class Slot(val l: Float, val t: Float, val r: Float, val b: Float)
+private data class Slot(val l: Float, val t: Float, val r: Float, val b: Float) {
+    /**
+     * Big enough for a TV app: TV apps assume a whole 16:9 screen and are scaled into the pane,
+     * which looks and works well in a 16:9 pane (full screen, the four corners) or a big one
+     * (the main pane), and cramped in small or tall ones (side panes, halves). Those take phone
+     * and tablet apps only: they lay themselves out for any shape.
+     */
+    val fitsTvApp: Boolean get() {
+        val w = (r - l) * 1920f; val h = (b - t) * 1080f
+        val shape = (w / h) / (16f / 9f)
+        return kotlin.math.abs(shape - 1f) < 0.2f || (r - l) * (b - t) >= 0.6f
+    }
+}
 
 private enum class MvLayout(val label: String, val icon: ImageVector, val slots: List<Slot>) {
     FULL("Full screen", Icons.Rounded.CropSquare, listOf(Slot(0f, 0f, 1f, 1f))),
@@ -599,8 +611,10 @@ private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> 
     val mctx = LocalContext.current
     // Only the Multiview apps (Settings > Multiview apps), phone and tablet apps first.
     val mvApps = remember { Prefs(mctx).mvApps }
+    // Small and tall panes: phone and tablet apps only (see Slot.fitsTvApp).
+    val tvOk = st.zoomed != null || st.layout.slots.getOrNull(slot)?.fitsTvApp != false
     val apps = remember { runCatching { Apps.load(mctx) }.getOrDefault(emptyList())
-        .filter { it.pkg != mctx.packageName && it.pkg in mvApps }.sortedBy { it.tv } }
+        .filter { it.pkg != mctx.packageName && it.pkg in mvApps && (tvOk || !it.tv) }.sortedBy { it.tv } }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
     val grid = androidx.compose.ui.platform.LocalDensity.current
@@ -631,9 +645,11 @@ private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> 
                     selected = st.panels[slot] == "hdmi:${i.id}") { st.set(slot, "hdmi:${i.id}"); onDone() }
                 opt(Icons.Rounded.Home, "Home screen", "Your Home, scaled to fit", selected = st.panels[slot] == HOME) { st.set(slot, HOME); onDone() }
                 Text("Apps", style = Type.rowTitle, modifier = Modifier.padding(top = 10.dp))
-                if (apps.isEmpty()) Text("No Multiview apps yet. Add them in Ghost TV Settings > Multiview apps.", style = Type.body)
+                if (!tvOk) Text("A small pane: phone and tablet apps only (TV apps go in big panes).", style = Type.body)
+                if (apps.isEmpty()) Text(if (tvOk) "No Multiview apps yet. Add them in Ghost TV Settings > Multiview."
+                    else "No phone or tablet apps in Multiview yet. Add them in Ghost TV Settings > Multiview.", style = Type.body)
                 for (a in apps) opt(if (a.tv) Icons.Rounded.Tv else Icons.Rounded.TabletAndroid, a.label,
-                    if (a.tv) "TV app · scaled to fit the pane" else "Phone/tablet app · fits itself to the pane",
+                    if (a.tv) "TV version · scaled to fit the pane" else "Phone/tablet version · fits itself to the pane",
                     selected = st.panels[slot] == "app:${a.pkg}") {
                     // One window per app.
                     for (i in st.panels.indices) if (i != slot && st.panels[i] == "app:${a.pkg}") st.panels[i] = EMPTY

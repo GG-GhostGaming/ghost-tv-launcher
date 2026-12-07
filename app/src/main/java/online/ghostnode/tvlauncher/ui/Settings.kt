@@ -56,7 +56,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Picture -> "Pick any picture on the TV or a USB drive. It's copied into Ghost TV, so you can remove the original."
                     Page.HomeScreen -> "Turn Home rows and top-bar buttons on or off and move them up or down. The welcome text shows when nothing is selected."
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
-                    Page.MultiviewApps -> "Only these apps can go in a Multiview pane. Phone and tablet apps fit themselves to any pane shape; TV apps are scaled into it (they restart once when placed). A Multiview app stays off Home and Apps unless you turn \"Also on Home\" on; that's separate from Hidden apps."
+                    Page.MultiviewApps -> "Two lists of apps Multiview panes may show. TV apps go in big panes: full screen, the four corners and the main pane (scaled to fit; they restart once when placed). Phone and tablet apps go in any pane, and are the only choice for small or tall ones (side panes, halves): they lay themselves out for the pane. A Multiview app stays off Home and Apps unless \"Also on Home\" is on; that's separate from Hidden apps."
                     Page.QuickPanel -> "The panel that opens from the gear on Home, by holding Home, or with the remote's Settings button. In the panel, hold OK on any tile (or pick Edit tiles) to add, remove and reorder tiles."
                     Page.Buttons -> "Pick \"Add a button\", press the remote button you want to change, then choose what it should do. Needs the Ghost TV accessibility service (turned on with Home)."
                 }, style = Type.body)
@@ -139,7 +139,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.Palette, "Appearance", "Size, colours, focus zoom, profile picture, player") { go(Page.Appearance) } }
         item { SettingRow(Icons.Rounded.Shield, "Privacy", "Turn TV tracking services on or off") { go(Page.Privacy) } }
         item { SettingRow(Icons.Rounded.VisibilityOff, "Hidden apps", "${prefs.hidden.size} hidden") { go(Page.HiddenApps) } }
-        item { SettingRow(Icons.Rounded.SpaceDashboard, "Multiview apps", "${prefs.mvApps.size} allowed · ${online.ghostnode.tvlauncher.Apps.mvOnly(prefs).size} kept off Home") { go(Page.MultiviewApps) } }
+        item { SettingRow(Icons.Rounded.SpaceDashboard, "Multiview", "Apps for panes: ${prefs.mvApps.size} allowed · ${online.ghostnode.tvlauncher.Apps.mvOnly(prefs).size} kept off Home") { go(Page.MultiviewApps) } }
         item { SettingRow(Icons.Rounded.BugReport, "Diagnostics", "Problem log, restart history, report a problem") { go(Page.Diagnostics) } }
         item { SettingRow(Icons.Rounded.SystemUpdate, "Check for updates", "Version $version · checks automatically every 20 min") {
             online.ghostnode.tvlauncher.Updater.maybeCheck(ctx, force = true); status = "Checking… the app restarts by itself if there's an update"
@@ -712,7 +712,8 @@ private fun MultiviewAppsPage(prefs: Prefs) {
     fun saved() { prefs.mvApps = allowed; prefs.mvOnHome = onHome; UiState.bump() }
     val (phone, tv) = apps.filter { it.pkg != ctx.packageName }.partition { !it.tv }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        for ((title, list) in listOf("Phone and tablet apps" to phone, "TV apps" to tv)) {
+        for ((title, list) in listOf("TV apps · big panes (full screen, four corners, main pane)" to tv,
+                "Phone and tablet apps · any pane, the only choice for small ones" to phone)) {
             item(key = title) { Text(title, style = Type.rowTitle, modifier = Modifier.padding(top = 8.dp)) }
             if (list.isEmpty()) item(key = "$title-none") {
                 Text(if (list === phone) "None installed. Phone and tablet apps have no TV launcher entry; install one from your phone (adb) to use it here."
@@ -721,8 +722,10 @@ private fun MultiviewAppsPage(prefs: Prefs) {
             items(list, key = { it.pkg }) { a ->
                 val on = a.pkg in allowed
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SettingRow(if (a.tv) Icons.Rounded.Tv else Icons.Rounded.TabletAndroid, a.label,
-                        (if (a.tv) "TV app" else "Phone/tablet app") + if (on) " · in Multiview" else " · not in Multiview",
+                    // Same name for an app's TV and phone versions: the version and package tell them apart.
+                    SettingRow(if (a.tv) Icons.Rounded.Tv else Icons.Rounded.TabletAndroid,
+                        "${a.label} · ${if (a.tv) "TV version" else "phone/tablet version"}",
+                        (if (on) "In Multiview" else "Not in Multiview") + " · ${a.pkg}",
                         trailing = { Switch(on, null) }) {
                         if (on) { allowed = allowed - a.pkg; onHome = onHome - a.pkg } else allowed = allowed + a.pkg
                         saved()
