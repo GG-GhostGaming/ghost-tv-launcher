@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalContext
@@ -119,9 +120,12 @@ fun PanePlayer(req: PanePlay.Req, focus: Boolean, onEnded: () -> Unit) {
         }
     }
     val fr = remember { FocusRequester() }
-    LaunchedEffect(focus) { if (focus) { delay(120); runCatching { fr.requestFocus() } } }
+    var has by remember { mutableStateOf(false) }
+    // Keep asking until it has the keys (Home under it lets go a moment later).
+    LaunchedEffect(focus) { if (focus) repeat(20) { delay(100); if (has) return@LaunchedEffect; runCatching { fr.requestFocus() } } }
     val now by produceState(android.os.SystemClock.uptimeMillis(), osdUntil) { while (true) { value = android.os.SystemClock.uptimeMillis(); delay(250) } }
     Box(Modifier.fillMaxSize().background(Color.Black)
+        .onFocusChanged { has = it.isFocused }
         .focusRequester(fr).focusable()
         .onKeyEvent { e ->
             val k = e.nativeKeyEvent

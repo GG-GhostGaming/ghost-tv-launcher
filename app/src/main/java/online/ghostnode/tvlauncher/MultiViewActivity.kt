@@ -327,6 +327,9 @@ private fun Panel(prefs: Prefs, what: String, inputs: List<Hdmi>, shown: Boolean
                 // A video playing here sits over Home and takes the keys while you're in.
                 HomePane(prefs, inside && play == null)
                 if (play != null) key(play) { PanePlayer(play, focus = inside, onEnded = onPlayEnded) }
+                // Never leave focus (and OK) on Home under a video.
+                if (play != null && inside) { val fm = androidx.compose.ui.platform.LocalFocusManager.current
+                    LaunchedEffect(play) { fm.clearFocus(force = true) } }
             }
             what.startsWith("hdmi:") -> {
                 val id = what.removePrefix("hdmi:")
@@ -454,7 +457,8 @@ private fun HomePane(prefs: Prefs, inside: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize()
         .focusProperties {
             enter = { if (inside) FocusRequester.Default else FocusRequester.Cancel }
-            exit = { FocusRequester.Cancel }
+            // Trapped only while you're using it: a video starting over it takes focus out.
+            exit = { if (inside) FocusRequester.Cancel else FocusRequester.Default }
         }.focusGroup()) {
         val s = if (rootW > 0) (constraints.maxWidth.toFloat() / rootW).coerceIn(0.2f, 1f) else 0.5f
         val d = androidx.compose.ui.platform.LocalDensity.current
