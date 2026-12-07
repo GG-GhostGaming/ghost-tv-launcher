@@ -55,7 +55,7 @@ class HomeKeyService : AccessibilityService() {
         rikka.shizuku.Shizuku.addBinderReceivedListenerSticky { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this); kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) } }, 3000) }
         serviceInfo = serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
-            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED
+            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_SCROLLED
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
         Log.i(TAG, "service connected")
@@ -85,9 +85,13 @@ class HomeKeyService : AccessibilityService() {
             // Inside a phone app's Multiview pane: ring what's focused (FocusRing).
             if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED && MultiViewActivity.inAppPane)
                 event.packageName?.toString()?.let { FocusRing.focused(this, it, event.source) }
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED && MultiViewActivity.inAppPane)
+                event.packageName?.toString()?.let { FocusRing.scrolled(this, it) }
             return
         }
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        // An app in a Multiview pane opened a new window (a player): put it in its pane quickly.
+        if (MultiViewActivity.running && event.packageName != packageName) AppWindows.poke()
         // The Cast screen pushed itself in front of Ghost TV's player (see PlayerActivity.castCameUp).
         if (event.packageName == CastDecoy.CAST_PKG) { PlayerActivity.current?.castCameUp(); return }
         if (event.packageName == SystemActions.GTV && (event.className == GTV_HOME || event.className == "$GTV_HOME".replace("HomeActivity", "VanillaModeHomeActivity")) &&

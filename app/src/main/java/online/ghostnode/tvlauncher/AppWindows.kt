@@ -65,8 +65,11 @@ object AppWindows {
     /** The package's task: (id, freeform?), or null. */
     private fun find(pkg: String): Pair<Int, Boolean>? = tasksOf(pkg).firstOrNull()?.let { it.id to it.freeform }
 
-    /** Why the last [place] failed, for the pane to show. */
-    @Volatile var lastError: String? = null
+    /** Why the last [place] of each app failed, for its pane to show. */
+    private val errors = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun errorFor(pkg: String): String? = errors[pkg]
+    /** Each app's placing goes one at a time; different apps' side by side (see [covered]). */
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     private const val NO_WINDOW = "This app won't open in a window"
     /** Apps that wouldn't open in a window: not tried again (each try flashes them full screen). */
@@ -76,16 +79,17 @@ object AppWindows {
 
     /**
      * Opens [pkg] as a window over [rect] (screen px: l, t, r, b), or moves its window
-     * there. Returns the task id, or null if it couldn't ([lastError] says why).
-     * One at a time; dropped if Multiview ends meanwhile.
+     * there. Returns the task id, or null if it couldn't ([errorFor] says why).
+     * Several apps open side by side (each mostly waits for its app to start, behind
+     * Multiview); the old full-screen ways go one at a time. Dropped if Multiview ends meanwhile.
      */
     fun place(ctx: Context, pkg: String, rect: IntArray): Int? {
         val g = gen
-        lastError = null
-        return synchronized(this) {
+        errors.remove(pkg)
+        return synchronized(locks.getOrPut(pkg) { Any() }) {
             when {
                 g != gen || !MultiViewActivity.running -> null
-                pkg in refused -> { lastError = NO_WINDOW; null }
+                pkg in refused -> { errors[pkg] = NO_WINDOW; null }
                 else -> placeNow(ctx, pkg, rect, g)
             }
         }.also { if (it != null) watch(ctx) }
@@ -108,7 +112,7 @@ object AppWindows {
                 if (!placed[pkg].contentEquals(rect)) resize(pkg, have.id, rect)
                 return have.id
             }
-            return LaunchCover.during(ctx) { reshape(ctx, pkg, have.id, rect); have.id }
+            return covered(ctx) { reshape(ctx, pkg, have.id, rect); have.id }
         }
         // Fixed-size first (that restarts the app, so any full-screen task of it goes too), then
         // opened behind Multiview at the size it's laid out at, just off the right edge (Android
@@ -132,19 +136,19 @@ object AppWindows {
         // It wouldn't (it came up full screen, e.g. its splash screen handed over to a new task):
         // the old way, under the cover: full screen, made a window, restarted in place.
         Log.i(TAG, "$pkg didn't open behind as a window (${behind?.let { "task ${it.id} full screen" } ?: "no task"}): the old way")
-        return LaunchCover.during(ctx) {
+        return covered(ctx) {
             val started = behind != null || runCatching { ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 .onFailure { Log.w(TAG, "start $pkg", it) }.isSuccess
             val t = if (started) settle(pkg) else null
             when {
-                !started -> { lastError = "It didn't open"; null }
+                !started -> { errors[pkg] = "It didn't open"; null }
                 g != gen -> { Log.i(TAG, "Multiview ended while opening $pkg"); for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}"); null }
-                t == null -> { Log.w(TAG, "no task for $pkg"); lastError = "It didn't open"; null }
+                t == null -> { Log.w(TAG, "no task for $pkg"); errors[pkg] = "It didn't open"; null }
                 !reshape(ctx, pkg, t.id, rect) -> {
                     Log.w(TAG, "$pkg didn't become a window: closing it")
                     refused += pkg
                     for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
-                    lastError = NO_WINDOW
+                    errors[pkg] = NO_WINDOW
                     null
                 }
                 else -> {
@@ -169,13 +173,14 @@ object AppWindows {
             return have.id
         }
         // Was it a TV app's fixed-size switch before (a test install)? Off again.
-        if (fixed.remove(pkg) || unfixed.add(pkg)) ShizukuShell.exec("am compat reset FORCE_NON_RESIZE_APP $pkg")
+        // (Only if it's on: resetting stops the app, a cold start.)
+        if ((fixed.remove(pkg) || unfixed.add(pkg)) && fixedNow(pkg) != false) ShizukuShell.exec("am compat reset FORCE_NON_RESIZE_APP $pkg")
         for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
         // Opened behind Multiview, right where the pane is.
         val t = openBehind(ctx, pkg, launch, rect, g)
         return when {
             g != gen -> { for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}"); null }
-            t == null -> { lastError = "It didn't open"; null }
+            t == null -> { errors[pkg] = "It didn't open"; null }
             else -> {
                 // A splash screen's hand-over task may have come up full screen: make it a window.
                 if (!t.freeform) {
@@ -220,13 +225,17 @@ object AppWindows {
             val ws = windowsOf(pkg)
             val ready = ws.none { it.second } && ws.any { it.first !in before && it.third == "HAS_DRAWN" }
             if (ready) { if (++ok >= 2) break } else ok = 0
-            Thread.sleep(150)
+            // (Not too often: a window dump is heavy for this TV, and the app is busy starting.)
+            Thread.sleep(250)
         }
         val t = tasksOf(pkg).firstOrNull()
         Log.i(TAG, "$pkg started behind in ${android.os.SystemClock.uptimeMillis() - t0} ms (${if (ok >= 2) "drawn" else "not drawn yet"}, " +
             "$kicks nudges): ${t?.let { "task ${it.id}${if (it.freeform) " window" else " FULL SCREEN"} at ${it.bounds.joinToString()}" } ?: "no task"}")
         return t
     }
+
+    /** The old full-screen ways (loading cover up, app shown full screen, restarted): one app at a time. */
+    private fun <R> covered(ctx: Context, block: () -> R): R = synchronized(this) { LaunchCover.during(ctx, block) }
 
     /** Has Android work out what's visible again ([openBehind]), leaving you where you are. */
     private fun kick(ctx: Context) {
@@ -354,8 +363,16 @@ object AppWindows {
     /** Marks [pkg] fixed-size, so a smaller window scales it down instead of re-laying it out. */
     private fun fixedSize(pkg: String) {
         if (!fixed.add(pkg)) return
-        ShizukuShell.exec("settings put global force_resizable_activities 0; settings put global enable_non_resizable_multi_window 1; am compat enable FORCE_NON_RESIZE_APP $pkg")
+        ShizukuShell.exec("settings put global force_resizable_activities 0; settings put global enable_non_resizable_multi_window 1")
+        // Android keeps the switch; setting it again stops the app (a cold start, ~10 s): only if it's off.
+        if (fixedNow(pkg) != true) ShizukuShell.exec("am compat enable FORCE_NON_RESIZE_APP $pkg")
     }
+
+    /** Whether [pkg] has the fixed-size switch on now (null if that couldn't be read). */
+    private fun fixedNow(pkg: String): Boolean? = runCatching {
+        val line = ShizukuShell.exec("dumpsys platform_compat | grep 'ChangeId(181136395'").out
+        if ("packageOverrides" !in line) null else "$pkg=true" in line
+    }.getOrNull()
 
     /** Where [pkg]'s pane window was last put (screen px), or null. */
     fun paneOf(pkg: String): IntArray? = placed[pkg]
@@ -424,12 +441,18 @@ object AppWindows {
         Thread {
             try {
                 while (g == gen && MultiViewActivity.running && tasks.isNotEmpty()) {
-                    Thread.sleep(600)
+                    // Every 0.6 s, or right away when a window comes up ([poke]).
+                    wake.tryAcquire(600, java.util.concurrent.TimeUnit.MILLISECONDS); wake.drainPermits()
                     runCatching { synchronized(this) { if (g == gen) adoptNew(ctx) } }.onFailure { Log.w(TAG, "watch", it) }
                 }
             } finally { watching = false }
         }.start()
     }
+
+    private val wake = java.util.concurrent.Semaphore(0)
+
+    /** A window just came up somewhere (the accessibility service saw it): look now, not in 0.6 s. */
+    fun poke() { if (watching) wake.release() }
 
     private fun adoptNew(ctx: Context) {
         val mine = tasks.values.toSet() + adopted.values.flatten()

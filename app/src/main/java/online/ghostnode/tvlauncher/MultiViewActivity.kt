@@ -541,7 +541,7 @@ private fun AppPanel(pkg: String, shown: Boolean, inside: Boolean) {
         if (!shown) return@LaunchedEffect
         val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             if (!AppWindows.supported()) { status = "Apps in panes need the TV's freeform windows setting"; return@withContext false }
-            (AppWindows.place(ctx, pkg, r) != null).also { if (!it) AppWindows.lastError?.let { e -> status = e } }
+            (AppWindows.place(ctx, pkg, r) != null).also { if (!it) AppWindows.errorFor(pkg)?.let { e -> status = e } }
         }
         open = ok
         if (!ok && status == "Opening…") status = "Couldn't open $label"

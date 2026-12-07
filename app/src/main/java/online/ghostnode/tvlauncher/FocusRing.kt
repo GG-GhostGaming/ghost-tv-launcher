@@ -39,11 +39,66 @@ object FocusRing {
         p != null && MultiViewActivity.running && MultiViewActivity.inAppPane && AppWindows.active == p &&
             !tv.getOrPut(p) { Apps.isTv(ctx, p) }
 
-    /** A focus move inside [p] (from the service): ring it now. */
+    /**
+     * A focus move inside [p] (from the service). The app often scrolls right after (a card
+     * half off the pane is brought in), so the ring dims where it is, waits for the focused
+     * view to stop moving, then glides there: it used to glide to the half-in spot mid-scroll
+     * and get dragged along after, looking like it was melting into shape.
+     */
     fun focused(ctx: Context, p: String, node: AccessibilityNodeInfo?) {
         if (!wanted(ctx, p)) return
-        val r = Rect().also { node?.getBoundsInScreen(it) }
-        main.post { follow(ctx, p); place(ctx, r) }
+        main.post { follow(ctx, p); settle() }
+    }
+
+    /** The app scrolled: keep the ring on the focused view, frame by frame, for a moment. */
+    fun scrolled(ctx: Context, p: String) {
+        if (pkg != p || !wanted(ctx, p)) return
+        main.post { trackUntil = android.os.SystemClock.uptimeMillis() + 400; if (!sampling) { sampling = true; main.post(sample) } }
+    }
+
+    // Following the focus closely: settling after a move (wait for it to stop, then glide) or
+    // tracking a scroll (jump with it each frame).
+    private var settling = false
+    private var settleStart = 0L
+    private var stableFor = 0
+    private var lastSeen: Rect? = null
+    private var trackUntil = 0L
+    private var sampling = false
+
+    private fun settle() {
+        settling = true; settleStart = android.os.SystemClock.uptimeMillis(); stableFor = 0; lastSeen = null
+        view?.dim(true)
+        if (!sampling) { sampling = true; main.post(sample) }
+    }
+
+    /** Where the focus is now, in any window, if it's in the followed app. */
+    private fun focusNow(): Rect? {
+        val svc = HomeKeyService.me ?: return null
+        val n = runCatching { svc.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: return null
+        if (n.packageName?.toString() != pkg) return null
+        return Rect().also { n.getBoundsInScreen(it) }
+    }
+
+    private val sample = object : Runnable {
+        override fun run() {
+            val svc = HomeKeyService.me
+            if (svc == null || !wanted(svc, pkg)) { sampling = false; return }
+            val now = android.os.SystemClock.uptimeMillis()
+            val r = focusNow()
+            if (settling) {
+                stableFor = if (r != null && r == lastSeen) stableFor + 1 else 0
+                lastSeen = r
+                // Still for ~100 ms (or given up after 0.7 s): glide there.
+                if (stableFor >= 3 || now - settleStart > 700) {
+                    settling = false
+                    if (r != null) place(svc, r, glide = true) else hideRing()
+                    view?.dim(false)
+                }
+            } else if (now < trackUntil) {
+                if (r != null) place(svc, r, glide = false) else hideRing()
+            }
+            if (settling || now < trackUntil) main.postDelayed(this, 33) else sampling = false
+        }
     }
 
     /** Start following [p]'s focus (you went into its pane). */
@@ -61,11 +116,11 @@ object FocusRing {
             val svc = HomeKeyService.me
             val p = pkg
             if (svc == null || !wanted(svc, p)) { stop(); return }
-            // Where the focus is now (it may have scrolled), in any window: the app's own or a
-            // dialog/player window it opened in the pane.
-            val n = runCatching { svc.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-            if (n != null && n.packageName?.toString() == p) place(svc, Rect().also { n.getBoundsInScreen(it) })
-            else hideRing()
+            // A catch-all for moves nothing told us about (the close following above does the rest).
+            if (!settling && !sampling) {
+                val r = focusNow()
+                if (r != null) place(svc, r, glide = view?.hasRing != true) else hideRing()
+            }
             main.postDelayed(this, 250)
         }
     }
@@ -74,11 +129,12 @@ object FocusRing {
         main.removeCallbacks(tick)
         if (pkg != null) Log.i(TAG, "stopped following $pkg")
         pkg = null
+        settling = false; trackUntil = 0L
         hideRing()
     }
 
     /** Puts the ring at [r] (screen px), clipped to the pane; hides it for nothing or the whole pane. */
-    private fun place(ctx: Context, r: Rect) {
+    private fun place(ctx: Context, r: Rect, glide: Boolean) {
         val p = pkg ?: return
         val pane = AppWindows.paneOf(p)?.let { Rect(it[0], it[1], it[2], it[3]) }
         if (r.isEmpty || pane == null) { hideRing(); return }
@@ -87,7 +143,7 @@ object FocusRing {
         if (inPane.isEmpty || inPane.width() * inPane.height() > pane.width() * pane.height() * 0.85) { hideRing(); return }
         val v = view ?: add(ctx) ?: return
         v.clip.set(pane)
-        v.moveTo(RectF(r).apply { inset(-5f, -5f) })
+        v.moveTo(RectF(r).apply { inset(-5f, -5f) }, glide)
     }
 
     private fun add(ctx: Context): RingView? = runCatching {
@@ -129,11 +185,16 @@ object FocusRing {
             style = Paint.Style.STROKE; strokeWidth = 1.5f * d; this.color = 0xAA000000.toInt()
         }
 
-        fun moveTo(to: RectF) {
+        val hasRing get() = cur != null
+
+        /** Faded while the app is still moving things after a focus move. */
+        fun dim(on: Boolean) { animate().alpha(if (on) 0.3f else 1f).setDuration(if (on) 60 else 90).start() }
+
+        fun moveTo(to: RectF, glide: Boolean) {
             val from = cur
-            if (from == null) { cur = to; invalidate(); return }
             if (from == to) return
             anim?.cancel()
+            if (from == null || !glide) { cur = to; invalidate(); return }
             val start = RectF(from)
             anim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 110; interpolator = DecelerateInterpolator()
