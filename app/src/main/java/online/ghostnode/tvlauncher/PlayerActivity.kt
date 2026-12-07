@@ -110,6 +110,8 @@ class PlayerActivity : ComponentActivity() {
                 .apply { r.testUrl?.let { putExtra("test_url", it) } }
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK), opts)
         }
+        /** Players open in Multiview panes (the pane shows Home again when none is left). */
+        private val livePane = java.util.concurrent.atomic.AtomicInteger(0)
         /** Home pressed: a player in a pane goes with Multiview. */
         fun closePane() { current?.let { if (it.pane != null && !it.isFinishing) it.finish() } }
     }
@@ -142,6 +144,7 @@ class PlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         pane = intent.getFloatArrayExtra("pane")?.takeIf { it.size == 4 }
         // (In a pane its window is the pane: startInPane.)
+        if (pane != null) livePane.incrementAndGet()
         val prefs = Prefs(this)
         jf = Jellyfin(prefs)
         // Test clip (from the adb-only AGENT broadcast): a local file, nothing reported to Jellyfin.
@@ -534,7 +537,7 @@ class PlayerActivity : ComponentActivity() {
         Log.i(TAG, "release at ${player.currentPosition}ms")
         if (current === this) current = null
         // Its Multiview pane shows Home again.
-        if (pane != null && PlayerActivity.current == null) MultiViewActivity.panePlayer.value = null
+        if (pane != null && livePane.decrementAndGet() <= 0) MultiViewActivity.panePlayer.value = null
         window.decorView.removeCallbacks(decoyTick); window.decorView.removeCallbacks(relaunch)
         decoy?.stop(); decoy = null
         DecoyCover.hide()

@@ -114,10 +114,6 @@ object AgentBadge {
             }
             //   --es paneplay <file url>        the same, in the Multiview Home pane you're in
             i.getStringExtra("paneplay")?.let { u -> PanePlay.handler?.invoke(PanePlay.Req("test", 0, u)) }
-            //   --es paneplay <file url>        the same, as if chosen inside the Home pane you're in (PanePlay)
-            i.getStringExtra("paneplay")?.let { u ->
-                Log.i("GhostAgent", "paneplay taken=${PanePlay.handler?.invoke(PanePlay.Req("test", 0, u))}")
-            }
             i.getStringExtra("play")?.let { u ->
                 c.startActivity(Intent(c, PlayerActivity::class.java).putExtra("test_url", u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
