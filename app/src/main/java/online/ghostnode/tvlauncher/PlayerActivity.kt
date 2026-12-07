@@ -136,7 +136,11 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Set: playing in a Multiview pane (see [startInPane]). */
-    private var pane: FloatArray? = null
+    private var pane by mutableStateOf<FloatArray?>(null)
+
+    /** Its Multiview pane moved or changed size (another layout, full screen): drawn to fit it again. The window itself is moved by Multiview. */
+    fun paneMoved(p: FloatArray) { if (pane != null && !p.contentEquals(pane)) pane = p }
+    val inPane get() = pane != null
 
     private lateinit var player: ExoPlayer
     // Published to the system (media_session): Google Home / Cast's now playing,

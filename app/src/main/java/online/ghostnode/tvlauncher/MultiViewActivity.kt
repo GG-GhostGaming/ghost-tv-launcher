@@ -357,6 +357,36 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
             }
         }
     }
+    // The layout changed (2, 3 or 4 panes, a pane full screen): what the Home pane has open
+    // goes with it. A layout without the Home pane closes it (nothing runs out of sight).
+    val homeShown = homeSlot != null && slots.any { it.first == homeSlot }
+    val homeRectF = homeSlot?.let { rects[it] }?.toList()
+    LaunchedEffect(homeShown, homeRectF, playerSlot, homeAppPkg, phase) {
+        if (phase != READY) return@LaunchedEffect
+        if (!homeShown) {
+            if (playerSlot != null) PlayerActivity.closePane()
+            homeAppPkg?.let { p -> MultiViewActivity.homeApp.value = null; kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { AppWindows.close(p) } } }
+            return@LaunchedEffect
+        }
+        val r = homeRectF?.toFloatArray() ?: return@LaunchedEffect
+        delay(150)   // the panes settle (a new layout lays out in a few passes)
+        val dm = ctx.resources.displayMetrics
+        val px = intArrayOf((r[0] * dm.widthPixels).toInt(), (r[1] * dm.heightPixels).toInt(),
+            (r[2] * dm.widthPixels).toInt(), (r[3] * dm.heightPixels).toInt())
+        if (entered == homeSlot) AppWindows.homeRect = px
+        if (playerSlot != null) PlayerActivity.current?.takeIf { it.inPane }?.let { p ->
+            p.paneMoved(r)
+            val id = p.taskId
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ShizukuShell.exec("am task resize $id ${px[0]} ${px[1]} ${px[2]} ${px[3]}")
+            }
+            Log.i(MultiViewActivity.TAG, "pane player task $id at ${px.joinToString()}")
+        }
+        homeAppPkg?.let { p ->
+            if (AppWindows.paneOf(p)?.contentEquals(px) == true) return@let
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppWindows.place(ctx.applicationContext, p, px) }
+        }
+    }
     val anyApp = (st.panels.any { it.startsWith("app:") } || playerSlot != null || homeAppPkg != null) && phase == READY
     val act = ctx as? android.app.Activity
     LaunchedEffect(anyApp) {
