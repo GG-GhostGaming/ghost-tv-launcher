@@ -23,6 +23,8 @@ object HdmiWindow {
     private const val SET_INPUT_COLOR_RANGE = 120
     private const val SET_DYNAMIC_CONTRAST = 47
     private const val GET_DYNAMIC_CONTRAST = 48
+    private const val SET_DBC_LEVEL = 102
+    private const val GET_DBC_LEVEL = 103
     const val PANEL_W = 3840
     const val PANEL_H = 2160
 
@@ -68,14 +70,23 @@ object HdmiWindow {
      * the user's own level back when it closes. Never saved.
      */
     @Volatile private var userContrast: Int? = null
+    @Volatile private var userDbc: Int? = null
+    /**
+     * Also TCL's DBC (dynamic backlight): some picture modes (STANDARD, used for an empty
+     * input or the PC) switch it on and the backlight follows the video's brightness, so a
+     * black input dims everything. Off as well, its level put back by [dynamicContrastRestore].
+     */
     fun dynamicContrastOff() = worker.execute {
         if (userContrast == null) call(GET_DYNAMIC_CONTRAST, 0)?.let { if (it > 0) userContrast = it }
-        call(SET_DYNAMIC_CONTRAST, 0, 0, 0, 0)?.let { Log.i(TAG, "dynamic contrast off (user level $userContrast) -> ${it != 0}") }   // window 0, current mode, 0, exec
+        if (userDbc == null) call(GET_DBC_LEVEL)?.let { if (it > 0) userDbc = it }
+        val dc = call(SET_DYNAMIC_CONTRAST, 0, 0, 0, 0)   // window 0, current mode, 0, exec
+        val dbc = call(SET_DBC_LEVEL, 0, 0, 0)            // current mode, 0, exec
+        Log.i(TAG, "dynamic contrast off -> $dc, DBC off -> $dbc (user levels $userContrast / $userDbc)")
     }
     fun dynamicContrastRestore() = worker.execute {
-        val lvl = userContrast ?: return@execute
-        userContrast = null
-        call(SET_DYNAMIC_CONTRAST, 0, 0, lvl, 0)?.let { Log.i(TAG, "dynamic contrast back to $lvl -> ${it != 0}") }
+        userContrast?.let { call(SET_DYNAMIC_CONTRAST, 0, 0, it, 0); Log.i(TAG, "dynamic contrast back to $it") }
+        userDbc?.let { call(SET_DBC_LEVEL, 0, it, 0); Log.i(TAG, "DBC back to $it") }
+        userContrast = null; userDbc = null
     }
 
     /** One call to TCL's display service with int arguments; its int answer, or null. Worker thread only. */
