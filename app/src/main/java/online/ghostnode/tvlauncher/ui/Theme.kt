@@ -185,6 +185,10 @@ fun Modifier.ignoreHeldOk(): Modifier = composed {
 
 fun Modifier.onHoldOk(onHold: () -> Unit): Modifier = composed {
     var held by remember { mutableStateOf(false) }
+    // Only a press that started here counts. Otherwise, when a hold removes this item and
+    // focus moves on, the next item gets the same held key's repeats, takes them as its
+    // own hold and goes too, one after another (it emptied the quick panel's tiles).
+    var pressedHere by remember { mutableStateOf(false) }
     this.onPreviewKeyEvent { e ->
         val k = e.key
         if (k != androidx.compose.ui.input.key.Key.DirectionCenter && k != androidx.compose.ui.input.key.Key.Enter &&
@@ -192,10 +196,15 @@ fun Modifier.onHoldOk(onHold: () -> Unit): Modifier = composed {
         val n = e.nativeKeyEvent
         when (e.type) {
             androidx.compose.ui.input.key.KeyEventType.KeyDown -> {
-                if (n.repeatCount == 0) { held = false; false }
+                if (n.repeatCount == 0) { held = false; pressedHere = true; false }
+                else if (!pressedHere) true   // a hold that began elsewhere: swallowed, does nothing
                 else { if (!held) { held = true; onHold() }; true }
             }
-            androidx.compose.ui.input.key.KeyEventType.KeyUp -> if (held) { held = false; true } else false
+            androidx.compose.ui.input.key.KeyEventType.KeyUp -> {
+                val began = pressedHere; pressedHere = false
+                // A release whose press began elsewhere isn't a click here either.
+                if (held || !began) { held = false; true } else false
+            }
             else -> false
         }
     }

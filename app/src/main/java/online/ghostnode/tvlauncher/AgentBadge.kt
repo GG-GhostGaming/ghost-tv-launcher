@@ -56,6 +56,19 @@ object AgentBadge {
                 c.startActivity(Intent(c, ProbeActivity::class.java).putExtra("mode", m)
                     .putExtra("secs", i.getIntExtra("probesecs", 25)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
+            //   --es qstiles show|restore       log the quick panel's tiles / put back the set it had on
+            //                                   7 Dec 2026 (+ every smart home device allowed on the panel)
+            i.getStringExtra("qstiles")?.let { m ->
+                val prefs = Prefs(c)
+                if (m == "restore") {
+                    val base = listOf("screensaver", "inputs", "multiview", "picture", "sound", "network", "smarthome",
+                        "bluetooth", "accessibility", "sleep", "power")
+                    val ha = prefs.haShown.keys.filter { prefs.haOnPanel(it) }.map { "ha:$it" }
+                    val keptHa = prefs.qsTiles.filter { it.startsWith("ha:") }
+                    prefs.qsTiles = base + (keptHa + ha).distinct()
+                }
+                android.util.Log.i("GhostAgent", "quick panel tiles: ${prefs.qsTiles.joinToString(",")}")
+            }
             //   --es paneplay <file url>        the same, in the Multiview Home pane you're in
             i.getStringExtra("paneplay")?.let { u -> PanePlay.handler?.invoke(PanePlay.Req("test", 0, u)) }
             i.getStringExtra("play")?.let { u ->
