@@ -97,14 +97,18 @@ class PlayerActivity : ComponentActivity() {
          * and drawn smaller there, over Multiview (which keeps showing around it).
          */
         fun startInPane(ctx: Context, r: PanePlay.Req, pane: FloatArray) {
-            // Started from Multiview itself, so it opens in Multiview's task, right over it. A
-            // new task would land in Home's task (same affinity) and bring Home up over Multiview.
-            val mv = MultiViewActivity.instance?.takeIf { !it.isFinishing }
-            val from: Context = mv ?: ctx
-            from.startActivity(Intent(from, PlayerActivity::class.java)
+            // Its own task (MULTIPLE_TASK: not Home's, which has the same affinity), as a window
+            // exactly over the pane, like an app pane. It used to open in Multiview's own task,
+            // over it: bringing Multiview back (its button) then closed it.
+            val dm = ctx.resources.displayMetrics
+            val b = android.graphics.Rect((pane[0] * dm.widthPixels).toInt(), (pane[1] * dm.heightPixels).toInt(),
+                (pane[2] * dm.widthPixels).toInt(), (pane[3] * dm.heightPixels).toInt())
+            val opts = android.app.ActivityOptions.makeBasic().setLaunchBounds(b).toBundle()
+                .apply { putInt("android.activity.windowingMode", 5) }
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
                 .putExtra("id", r.id).putExtra("start", r.startTicks).putExtra("pane", pane)
                 .apply { r.testUrl?.let { putExtra("test_url", it) } }
-                .apply { if (mv == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK), opts)
         }
         /** Home pressed: a player in a pane goes with Multiview. */
         fun closePane() { current?.let { if (it.pane != null && !it.isFinishing) it.finish() } }
@@ -137,12 +141,7 @@ class PlayerActivity : ComponentActivity() {
         current = this
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         pane = intent.getFloatArrayExtra("pane")?.takeIf { it.size == 4 }
-        if (pane != null) {
-            // See-through around the pane: Multiview stays on screen (and running) under it.
-            if (android.os.Build.VERSION.SDK_INT >= 30) setTranslucent(true)
-            window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-        }
+        // (In a pane its window is the pane: startInPane.)
         val prefs = Prefs(this)
         jf = Jellyfin(prefs)
         // Test clip (from the adb-only AGENT broadcast): a local file, nothing reported to Jellyfin.
@@ -263,10 +262,9 @@ class PlayerActivity : ComponentActivity() {
         setContent { GhostTheme(accent, prefs.uiScale / 100f) {
             val p = pane
             if (p == null) PlayerScreen()
-            else BoxWithConstraints(Modifier.fillMaxSize()) {
-                // Laid out at full-screen width, drawn at the pane's size: the same player, smaller.
-                val w = maxWidth * (p[2] - p[0]); val h = maxHeight * (p[3] - p[1])
-                Box(Modifier.offset(maxWidth * p[0], maxHeight * p[1]).size(w, h).clip(RoundedCornerShape(14.dp))) {
+            else Box(Modifier.fillMaxSize()) {
+                // Its window is the pane: laid out as on a full screen, drawn at the pane's size.
+                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))) {
                     val d = androidx.compose.ui.platform.LocalDensity.current
                     val s = ((p[2] - p[0])).coerceIn(0.2f, 1f)
                     CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density * s, d.fontScale)) {
@@ -535,6 +533,8 @@ class PlayerActivity : ComponentActivity() {
         if (testUrl == null) thread { jf.reportStopped(itemId, pos, session) }
         Log.i(TAG, "release at ${player.currentPosition}ms")
         if (current === this) current = null
+        // Its Multiview pane shows Home again.
+        if (pane != null && PlayerActivity.current == null) MultiViewActivity.panePlayer.value = null
         window.decorView.removeCallbacks(decoyTick); window.decorView.removeCallbacks(relaunch)
         decoy?.stop(); decoy = null
         DecoyCover.hide()

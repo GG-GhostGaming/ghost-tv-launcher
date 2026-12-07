@@ -82,8 +82,17 @@ class MultiViewActivity : ComponentActivity() {
         @Volatile var inAppPane = false
         /** Full Home came up: Multiview, left behind an app, ends (Home restores the picture). */
         fun closeIfOpen() { PlayerActivity.closePane(); endApps(); instance?.let { if (!it.isFinishing) it.finish() }; instance = null; running = false }
-        fun open(ctx: Context) = ctx.startActivity(Intent(ctx, MultiViewActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        /**
+         * Multiview to the front. [quiet]: Ghost TV's own doing (an app pane finished opening, a
+         * nudge): you stay where you are. Otherwise (the Multiview button) you come out of any
+         * pane you're in, a Home pane included, back to choosing panes.
+         */
+        fun open(ctx: Context, quiet: Boolean = false) = ctx.startActivity(Intent(ctx, MultiViewActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT).putExtra("quiet", quiet))
+        /** Bumped by the Multiview button: out of any pane. */
+        val outTick = mutableIntStateOf(0)
+        /** The Home pane (slot) whose player is playing in its own window over it, or null. */
+        val panePlayer = mutableStateOf<Int?>(null)
     }
 
     /** App panes' windows close with Multiview (the apps themselves keep running). */
@@ -132,7 +141,10 @@ class MultiViewActivity : ComponentActivity() {
         if (isTop) { inAppPane = false; AppWindows.active = null; FocusRing.clear() }
     }
     /** Multiview (TV) button while in an app pane: back on top (it may still count as resumed). */
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); inAppPane = false; AppWindows.active = null; FocusRing.clear(); topState.value = true }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); inAppPane = false; AppWindows.active = null; FocusRing.clear(); topState.value = true
+        if (!intent.getBooleanExtra("quiet", false)) outTick.intValue++
+    }
     override fun onPause() { resumedState.value = false; if (isFinishing) running = false; super.onPause() }
     override fun onDestroy() { HdmiWindow.full(); running = false; endAppsHere(); if (instance === this) instance = null; super.onDestroy() }
 }
@@ -258,14 +270,21 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
         PanePlay.handler = if (slot == null) null else { r ->
             val rect = rects[slot]
             if (!MultiViewActivity.foreground || rect == null) false
-            else { PlayerActivity.startInPane(ctx, r, rect); true }
+            else {
+                // Its own window over the pane (like an app pane): the Multiview button brings
+                // Multiview back over it without closing it, and it keeps playing there.
+                MultiViewActivity.panePlayer.value = slot
+                MultiViewActivity.inAppPane = true
+                PlayerActivity.startInPane(ctx, r, rect); true
+            }
         }
         onDispose { PanePlay.handler = null }
     }
     BackHandler { back() }
     // App panes: Multiview turns see-through (the apps' windows are under it) and Home,
     // under everything, draws nothing (it would cover the HDMI picture).
-    val anyApp = st.panels.any { it.startsWith("app:") } && phase == READY
+    val playerSlot by MultiViewActivity.panePlayer
+    val anyApp = (st.panels.any { it.startsWith("app:") } || playerSlot != null) && phase == READY
     val act = ctx as? android.app.Activity
     LaunchedEffect(anyApp) {
         MultiViewActivity.hasApps.value = anyApp
@@ -273,7 +292,17 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
     }
     // Back from an app pane (Back twice there, or the app closed): choosing panes again.
     val resumed by MultiViewActivity.topState
-    LaunchedEffect(resumed) { if (resumed && entered?.let { st.panels[it].startsWith("app:") } == true) entered = null }
+    LaunchedEffect(resumed) { if (resumed && entered?.let { st.panels[it].startsWith("app:") || it == playerSlot } == true) entered = null }
+    // The Multiview button: out of whatever pane you're in (a Home pane eats Back itself).
+    val out by MultiViewActivity.outTick
+    LaunchedEffect(out) { if (out > 0) { entered = null; menuFor = null } }
+    // Back into the Home pane that has a player: the player takes the keys again.
+    LaunchedEffect(entered, playerSlot) {
+        if (entered != null && entered == playerSlot) PlayerActivity.current?.let { p ->
+            MultiViewActivity.inAppPane = true
+            runCatching { ctx.getSystemService(android.app.ActivityManager::class.java).moveTaskToFront(p.taskId, 0) }
+        }
+    }
     // Choosing: the whole screen holds focus and moves the ring itself, so nothing inside a
     // pane (a Home pane's rows) can take focus until you go in.
     LaunchedEffect(phase, entered, menuFor) {
@@ -318,7 +347,7 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
             val w = maxWidth * (s.r - s.l); val h = maxHeight * (s.b - s.t)
             key(idx) {
                 val root = androidx.compose.ui.platform.LocalView.current.rootView
-                Panel(prefs, st.panels[idx], inputs, shown, ring = entered == null && sel == idx, inside = entered == idx,
+                Panel(prefs, st.panels[idx], inputs, shown, ring = entered == null && sel == idx, inside = entered == idx, playing = playerSlot == idx,
                     Modifier.offset(x + gap / 2, y + gap / 2).size(w - gap, h - gap)
                         .onGloballyPositioned { co ->
                             val b = co.boundsInWindow()
@@ -391,7 +420,7 @@ private fun neighbor(slots: List<Pair<Int, Slot>>, from: Int, keyCode: Int): Int
 
 /** One slot. [ring]: the pane being chosen (blinks). [inside]: keys go into this pane. */
 @Composable
-private fun Panel(prefs: Prefs, what: String, inputs: List<Hdmi>, shown: Boolean, ring: Boolean, inside: Boolean, modifier: Modifier) {
+private fun Panel(prefs: Prefs, what: String, inputs: List<Hdmi>, shown: Boolean, ring: Boolean, inside: Boolean, playing: Boolean = false, modifier: Modifier) {
     val shape = RoundedCornerShape(14.dp)
     val accent = LocalAccent.current
     val blink by androidx.compose.animation.core.rememberInfiniteTransition(label = "ring").animateFloat(0.25f, 1f,
@@ -403,6 +432,11 @@ private fun Panel(prefs: Prefs, what: String, inputs: List<Hdmi>, shown: Boolean
                 style = androidx.compose.ui.graphics.drawscope.Stroke(5.dp.toPx()))
         }) {
         when {
+            // Its player's window is under this pane: cut through to it.
+            what == HOME && playing -> Box(Modifier.fillMaxSize().drawBehind {
+                drawRoundRect(Color.Transparent, cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.Clear)
+            })
             what == HOME -> Box(Modifier.fillMaxSize().clip(shape)) { HomePane(prefs, inside) }
             what.startsWith("app:") -> key(what) { AppPanel(what.removePrefix("app:"), shown, inside) }
             what.startsWith("hdmi:") -> {
@@ -567,7 +601,7 @@ private fun AppPanel(pkg: String, shown: Boolean, inside: Boolean) {
         if (!ok && status == "Opening…") status = "Couldn't open $label"
         // If opening it took the keys (an app that wouldn't open behind): back to choosing,
         // unless you're in this pane or another app pane.
-        if (ok && !inside && !MultiViewActivity.inAppPane) MultiViewActivity.open(ctx)
+        if (ok && !inside && !MultiViewActivity.inAppPane) MultiViewActivity.open(ctx, quiet = true)
         // Closed by itself (Back out of the app): show that, and open again on the way in.
         while (open) { delay(4000); open = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppWindows.alive(pkg) } }
         status = "$label closed · OK twice to open it again"

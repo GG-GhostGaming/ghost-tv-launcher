@@ -14,7 +14,7 @@ import android.util.Log
  *
  * Each app fills its pane as a whole picture, not re-laid out for a tiny window: it's marked
  * fixed-size (Android's FORCE_NON_RESIZE_APP compat switch), opened as a window at full-screen
- * size BEHIND Multiview ([openBehind]: Multiview keeps the keys, the pane says "Opening…"),
+ * size BEHIND Multiview ([openBehind]: Multiview keeps the keys, the pane says "Openingâ€¦"),
  * then shrunk onto the pane, so Android scales it evenly (size-compat). An app that won't
  * open behind goes the old way under [LaunchCover]: opened full screen, made a window of the
  * pane's shape by [WinTool] (Android's window-organizer API, run as the shell user) and
@@ -164,7 +164,7 @@ object AppWindows {
                 else -> {
                     // The app opened full screen over Multiview (which stopped): bring Multiview
                     // back on top, unless you're using an app pane.
-                    if (!MultiViewActivity.inAppPane) MultiViewActivity.open(ctx)
+                    if (!MultiViewActivity.inAppPane) MultiViewActivity.open(ctx, quiet = true)
                     t.id
                 }
             }
@@ -206,7 +206,7 @@ object AppWindows {
                 ShizukuShell.exec("am task resize ${t.id} ${rect[0]} ${rect[1]} ${rect[2] - 2} ${rect[3] - 2}")
                 resize(pkg, t.id, rect)
                 Log.i(TAG, "$pkg is a phone/tablet app: opened as a window${if (t.freeform) " behind Multiview" else " (came up full screen first)"}, no restart")
-                if (!t.freeform && !MultiViewActivity.inAppPane) MultiViewActivity.open(ctx)
+                if (!t.freeform && !MultiViewActivity.inAppPane) MultiViewActivity.open(ctx, quiet = true)
                 t.id
             }
         }
@@ -214,7 +214,7 @@ object AppWindows {
 
     /**
      * Starts [pkg] as a window at [bounds] BEHIND Multiview, which keeps the keys and covers it
-     * (its pane shows "Opening…") until it's ready. Android creates an activity started that way
+     * (its pane shows "Openingâ€¦") until it's ready. Android creates an activity started that way
      * but doesn't run it until it next works out what's visible: bringing Multiview (or the app
      * pane you're in) forward again does that. Returns the app's newest task once one of its own
      * windows has drawn (it must have, at its full size, before it is shrunk into the pane: shrunk before it starts, it lays itself out at the pane's size), or after 60 s whatever it has (maybe a full-screen task: its splash
@@ -259,7 +259,8 @@ object AppWindows {
         val out = winTool(ctx, "homeback")
         if (!out.startsWith("OK")) Log.w(TAG, "WinTool homeback: $out")
         val here = active
-        if (MultiViewActivity.inAppPane && here != null) focus(ctx, here) else MultiViewActivity.open(ctx)
+        // (In a pane, its app or player keeps the keys: only nudged by bringing it forward again.)
+        if (MultiViewActivity.inAppPane) { if (here != null) focus(ctx, here) } else MultiViewActivity.open(ctx, quiet = true)
     }
     private val unfixed = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
@@ -498,7 +499,7 @@ object AppWindows {
             if (t.pkg == owner) tasks[owner] = t.id else adopted.getOrPut(owner) { mutableListOf() } += t.id
             Log.i(TAG, "${t.pkg} opened task ${t.id}: put in the $owner pane")
             // In that pane: it keeps the keys. Otherwise Multiview comes back on top.
-            if (!MultiViewActivity.inAppPane) MultiViewActivity.open(ctx)
+            if (!MultiViewActivity.inAppPane) MultiViewActivity.open(ctx, quiet = true)
         }
     }
 }
