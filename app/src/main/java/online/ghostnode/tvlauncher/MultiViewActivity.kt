@@ -229,7 +229,11 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
             val c = cover.value
             if (c > 0f) drawRect(Color.Black.copy(alpha = c))
         } else Modifier.background(Color.Black)), contentAlignment = Alignment.Center) {
-        if (shown) AndroidView(factory = { c ->
+        // Only an input with something on it is opened: while an input with no signal is held
+        // open, TCL's no-signal power saving turns the whole backlight down to ~30% (any
+        // brightness setting). It opens by itself once the device wakes (inputs are re-read
+        // every few seconds) and closes again when it goes to standby.
+        if (shown && input?.state == 0) AndroidView(factory = { c ->
             TvView(c).apply {
                 // On top and never given a picture: no black backdrop layer under it.
                 setZOrderOnTop(true)
