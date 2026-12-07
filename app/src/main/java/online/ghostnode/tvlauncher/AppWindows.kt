@@ -107,7 +107,10 @@ object AppWindows {
         sizes[pkg] = if (tv) 0 else pct
         // Already a window right on this pane (left from before Ghost TV restarted or updated):
         // keep it. Closing it would stop the app and mean a cold start (~10 s).
-        if (have != null && have.freeform && tasks[pkg] == null && have.bounds.contentEquals(rect) && fixedNow(pkg) == true) {
+        // (Only if it's scaled down into it, i.e. laid out big: one that started after it was
+        // shrunk laid itself out at the pane's size.)
+        if (have != null && have.freeform && tasks[pkg] == null && have.bounds.contentEquals(rect) && fixedNow(pkg) == true &&
+            (scaleOf(pkg) ?: 1f) < 0.99f) {
             tasks[pkg] = have.id; placed[pkg] = rect; shapes[pkg] = rect; laidOutAt[pkg] = sizes[pkg] ?: 0
             Log.i(TAG, "$pkg: kept its window already on the pane (task ${have.id})")
             return have.id
@@ -325,6 +328,17 @@ object AppWindows {
             if (bw <= fill[2] && bh <= fill[3]) intArrayOf(0, 0, bw, bh) else fill
         } else fill
     }
+
+    /** How much [pkg]'s main window is scaled down (size-compat), from `dumpsys window`; null if not found. */
+    private fun scaleOf(pkg: String): Float? = runCatching {
+        val out = ShizukuShell.exec("dumpsys window windows | grep -E 'Window #|mGlobalScale='").out
+        var mine = false
+        for (line in out.lineSequence()) {
+            windowRe.find(line)?.let { mine = it.groupValues[2].startsWith("$pkg/"); return@let }
+            if (mine) Regex("mGlobalScale=([0-9.]+)").find(line)?.let { return@runCatching it.groupValues[1].toFloat() }
+        }
+        null
+    }.getOrNull()
 
     private val windowRe = Regex("Window\\{(\\w+) u\\d+ (.*)\\}")
     private val drawRe = Regex("mDrawState=(\\w+)")
