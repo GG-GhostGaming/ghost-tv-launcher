@@ -49,6 +49,7 @@ object AgentBadge {
             when (i.getStringExtra("open")) {
                 "quickpanel" -> QuickPanelActivity.open(c)
                 "switcher" -> AppSwitcherActivity.open(c)
+                "multiview" -> MultiViewActivity.open(c)
             }
             //   --es probe <mode> --ei probesecs N   hidden test screen (ProbeActivity)
             i.getStringExtra("probe")?.let { m ->

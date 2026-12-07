@@ -91,8 +91,27 @@ class Prefs(ctx: Context) {
 
     // Quick settings panel
     var qsTiles: List<String>
-        get() = p.getString("qs_tiles", null)?.split(',')?.filter { it.isNotBlank() } ?: QuickTiles.defaults
+        get() {
+            val saved = p.getString("qs_tiles", null)?.split(',')?.filter { it.isNotBlank() }
+            // Build 86 added the Multiview tile: put it next to Inputs once in an existing panel.
+            if (saved != null && !p.getBoolean("qs_mv_added", false)) {
+                p.edit().putBoolean("qs_mv_added", true).apply()
+                if ("multiview" !in saved) {
+                    val n = saved.toMutableList().apply { add((indexOf("inputs") + 1).coerceIn(0, size), "multiview") }
+                    qsTiles = n; return n
+                }
+            }
+            return saved ?: QuickTiles.defaults
+        }
         set(v) = p.edit().putString("qs_tiles", v.joinToString(",")).apply()
+
+    // Multiview (MultiViewActivity): layout name and what each of its 4 slots shows
+    var mvLayout: String
+        get() = p.getString("mv_layout", "HALVES") ?: "HALVES"
+        set(v) = p.edit().putString("mv_layout", v).apply()
+    var mvPanels: List<String>
+        get() = p.getString("mv_panels", null)?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
+        set(v) = p.edit().putString("mv_panels", v.joinToString(",")).apply()
     var qsLeft: Boolean
         get() = p.getBoolean("qs_left", false)
         set(v) = p.edit().putBoolean("qs_left", v).apply()

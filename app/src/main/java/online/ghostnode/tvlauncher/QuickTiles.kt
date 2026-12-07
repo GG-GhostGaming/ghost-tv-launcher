@@ -32,6 +32,7 @@ object QuickTiles {
 
     val all = listOf(
         Def("inputs", "Inputs", Icons.Rounded.Input, "HDMI and other sources"),
+        Def("multiview", "Multiview", Icons.Rounded.SpaceDashboard, "HDMI and Ghost TV panels side by side"),
         Def("picture", "Display", Icons.Rounded.Monitor, "Picture mode, brightness, colour"),
         Def("sound", "Sound", Icons.Rounded.Speaker, "Sound mode, speakers, eARC"),
         Def("network", "Wi-Fi", Icons.Rounded.Wifi, "Wi-Fi and Ethernet"),
@@ -54,7 +55,7 @@ object QuickTiles {
 
     /** Google TV's order (Screensaver, Inputs, Display, Sound, Wi-Fi, Google Home,
      *  Bluetooth, Accessibility), then Ghost TV extras. */
-    val defaults = listOf("screensaver", "inputs", "picture", "sound", "network", "smarthome",
+    val defaults = listOf("screensaver", "inputs", "multiview", "picture", "sound", "network", "smarthome",
         "bluetooth", "accessibility", "sleep", "power")
 
     fun def(id: String): Def? = byId[id]
@@ -189,6 +190,7 @@ object QuickTiles {
             "gemini" -> SystemActions.openGemini(ctx)
             "smarthome" -> Remaps.perform(ctx, "ghost:SmartHome")
             "recents" -> AppSwitcherActivity.open(ctx)
+            "multiview" -> MultiViewActivity.open(ctx)
             "ghost" -> start(ctx, Intent(ctx, MainActivity::class.java).putExtra("tab", "Settings")
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             "power" -> shell("input keyevent KEYCODE_SLEEP")
