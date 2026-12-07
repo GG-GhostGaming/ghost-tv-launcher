@@ -183,27 +183,51 @@ fun Modifier.ignoreHeldOk(): Modifier = composed {
     this.onPreviewKeyEvent { HeldOk.swallow(it.nativeKeyEvent, openedAt) }
 }
 
+/**
+ * One hold of OK does one thing, app-wide. After a hold has acted, every OK event (repeats,
+ * releases, and presses some remotes resend while the button is down) belongs to that same
+ * hold until OK has been quiet for [QUIET_MS]: swallowed, wherever focus has gone. Without
+ * this, holding OK in Edit tiles removed a tile, focus moved to the next, that one took the
+ * still-held button as its own hold, and so on through the whole panel.
+ */
+object HoldGuard {
+    const val QUIET_MS = 500L
+    private var busy = false        // a hold acted and OK hasn't been quiet since
+    private var lastOk = 0L         // eventTime of the last OK event seen
+    private const val TAG = "GhostHold"
+
+    /** Every OK event an onHoldOk sees. True: part of a finished hold, eat it. */
+    fun absorb(n: android.view.KeyEvent): Boolean {
+        val gap = n.eventTime - lastOk
+        lastOk = n.eventTime
+        if (busy && gap >= QUIET_MS) busy = false
+        if (n.action == android.view.KeyEvent.ACTION_DOWN && n.repeatCount <= 1 || n.action == android.view.KeyEvent.ACTION_UP)
+            android.util.Log.d(TAG, "${if (n.action == 0) "down" else "up"} rep=${n.repeatCount} down@${n.downTime} gap=$gap busy=$busy dev=${n.deviceId}")
+        return busy
+    }
+    fun acted() { busy = true; android.util.Log.i(TAG, "hold acted") }
+}
+
 fun Modifier.onHoldOk(onHold: () -> Unit): Modifier = composed {
     var held by remember { mutableStateOf(false) }
-    // Only a press that started here counts. Otherwise, when a hold removes this item and
-    // focus moves on, the next item gets the same held key's repeats, takes them as its
-    // own hold and goes too, one after another (it emptied the quick panel's tiles).
-    var pressedHere by remember { mutableStateOf(false) }
+    // The press (its downTime) that began on this item; a hold only counts for that press.
+    var myPress by remember { mutableStateOf(-1L) }
     this.onPreviewKeyEvent { e ->
         val k = e.key
         if (k != androidx.compose.ui.input.key.Key.DirectionCenter && k != androidx.compose.ui.input.key.Key.Enter &&
             k != androidx.compose.ui.input.key.Key.NumPadEnter) return@onPreviewKeyEvent false
         val n = e.nativeKeyEvent
+        if (HoldGuard.absorb(n)) { held = false; myPress = -1L; return@onPreviewKeyEvent true }
         when (e.type) {
             androidx.compose.ui.input.key.KeyEventType.KeyDown -> {
-                if (n.repeatCount == 0) { held = false; pressedHere = true; false }
-                else if (!pressedHere) true   // a hold that began elsewhere: swallowed, does nothing
-                else { if (!held) { held = true; onHold() }; true }
+                if (n.repeatCount == 0) { held = false; myPress = n.downTime; false }
+                else if (myPress != n.downTime) true   // a hold that began elsewhere: does nothing
+                else { if (!held) { held = true; HoldGuard.acted(); onHold() }; true }
             }
             androidx.compose.ui.input.key.KeyEventType.KeyUp -> {
-                val began = pressedHere; pressedHere = false
+                val mine = myPress == n.downTime; myPress = -1L
                 // A release whose press began elsewhere isn't a click here either.
-                if (held || !began) { held = false; true } else false
+                if (held || !mine) { held = false; true } else false
             }
             else -> false
         }
