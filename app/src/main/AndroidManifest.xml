@@ -46,6 +46,7 @@
 
         <activity
             android:name=".MultiViewActivity"
+            android:taskAffinity="online.ghostnode.tvlauncher.multiview"
             android:exported="false"
             android:theme="@style/Theme.GhostTV.Player"
             android:launchMode="singleTask"
