@@ -48,7 +48,10 @@ object ShizukuShell {
         }
         val out = p.inputStream.bufferedReader().readText() + p.errorStream.bufferedReader().readText()
         val code = p.waitFor()
-        Log.i(TAG, "exec[$code] $cmd -> ${out.trim().take(300)}")
+        // Read-only queries run every ~0.6 s while Multiview has app panes; logging them all
+        // pushed everything else out of the log within a minute. Log them only when they fail.
+        val query = cmd.startsWith("am stack list") || cmd.startsWith("dumpsys ")
+        if (!query || code != 0) Log.i(TAG, "exec[$code] $cmd -> ${out.trim().take(300)}")
         return Result(code, out.trim())
     }
 

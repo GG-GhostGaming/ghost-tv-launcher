@@ -325,7 +325,8 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
         }
     }
     if (phase == READY) menuFor?.let { slot ->
-        PanelMenu(st, slot, inputs, onDone = { menuFor = null }, onLeave = { menuFor = null; onExit() })
+        PanelMenu(st, slot, inputs, onDone = { menuFor = null }, onLeave = { menuFor = null; onExit() },
+            onEnter = { menuFor = null; entered = slot; lastBack = 0L })
     }
 }
 
@@ -588,7 +589,7 @@ private fun InfoPanel(inputs: List<Hdmi>) {
 // ---- Panel menu -----------------------------------------------------------------------
 
 @Composable
-private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> Unit, onLeave: () -> Unit) {
+private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> Unit, onLeave: () -> Unit, onEnter: () -> Unit) {
     val mctx = LocalContext.current
     val apps = remember { runCatching { Apps.ordered(Apps.load(mctx), Prefs(mctx)) }.getOrDefault(emptyList()).filter { it.pkg != mctx.packageName } }
     val first = remember { FocusRequester() }
@@ -605,6 +606,12 @@ private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> 
                     MenuRow(icon, label, sub, selected, m) { run() }
                 }
                 Text(if (st.zoomed != null) "Full screen" else "Panel ${slot + 1} of ${st.layout.slots.size}", style = Type.heroSub)
+                // First (focused) row: going into the pane, so a slow "OK twice" (the second OK
+                // landing on this menu) still does what was meant. Full screen used to be first,
+                // and it closes the other app panes.
+                val here = st.panels[slot]
+                if (here.startsWith("app:") || here == HOME)
+                    opt(Icons.Rounded.Login, "Use this pane", "Same as OK twice · the Multiview button comes back out") { onEnter() }
                 opt(if (st.zoomed == null) Icons.Rounded.Fullscreen else Icons.Rounded.FullscreenExit,
                     if (st.zoomed == null) "Full screen" else "Back to the layout") {
                     st.zoomed = if (st.zoomed == null) slot else null; onDone()
