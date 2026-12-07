@@ -56,8 +56,6 @@ object AgentBadge {
                 c.startActivity(Intent(c, ProbeActivity::class.java).putExtra("mode", m)
                     .putExtra("secs", i.getIntExtra("probesecs", 25)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
-            //   --es winstart <pkg/cls> [--ei winmode 0|1|2]   start an app full-size as a window, log its bounds
-            i.getStringExtra("winstart")?.let { comp -> val m = i.getIntExtra("winmode", 2); kotlin.concurrent.thread { AppWindows.testStart(c, comp, m) } }
             //   --es paneplay <file url>        the same, in the Multiview Home pane you're in
             i.getStringExtra("paneplay")?.let { u -> PanePlay.handler?.invoke(PanePlay.Req("test", 0, u)) }
             i.getStringExtra("play")?.let { u ->

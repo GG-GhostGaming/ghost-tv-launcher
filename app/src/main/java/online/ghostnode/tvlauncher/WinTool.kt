@@ -1,0 +1,74 @@
+package online.ghostnode.tvlauncher
+
+/**
+ * Runs as the shell user, outside Ghost TV, through Shizuku:
+ * `CLASSPATH=<apk> app_process /system/bin online.ghostnode.tvlauncher.WinTool <cmd> ...`.
+ * It uses Android's window-organizer API (what desktop mode uses), which apps can't reach,
+ * to turn an app's existing full-screen task into a window at given bounds. That way an app
+ * opens normally first (splash screens that hand over to a new task included), lays itself
+ * out at full-screen size, and then gets scaled down into its pane.
+ *
+ *   tasks                  list tasks: id mode bounds top-activity
+ *   win <id> <l> <t> <r> <b>   make task <id> a freeform window at those bounds
+ */
+object WinTool {
+    private const val FREEFORM = 5
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        try {
+            when (args.getOrNull(0)) {
+                "tasks" -> for (t in tasks()) println(describe(t))
+                "win" -> {
+                    val id = args[1].toInt()
+                    val r = android.graphics.Rect(args[2].toInt(), args[3].toInt(), args[4].toInt(), args[5].toInt())
+                    val t = tasks().firstOrNull { field(it, "taskId") == id } ?: run { println("ERR no task $id"); return }
+                    val token = field(t, "token")
+                    val wctCls = Class.forName("android.window.WindowContainerTransaction")
+                    val tokCls = Class.forName("android.window.WindowContainerToken")
+                    val wct = wctCls.getConstructor().newInstance()
+                    wctCls.getMethod("setWindowingMode", tokCls, Int::class.javaPrimitiveType).invoke(wct, token, FREEFORM)
+                    wctCls.getMethod("setBounds", tokCls, android.graphics.Rect::class.java).invoke(wct, token, r)
+                    val org = atm().javaClass.getMethod("getWindowOrganizerController").invoke(atm())
+                    org.javaClass.methods.first { it.name == "applyTransaction" && it.parameterTypes.size == 1 }.invoke(org, wct)
+                    println("OK $id")
+                }
+                else -> println("ERR usage: tasks | win <id> <l> <t> <r> <b>")
+            }
+        } catch (t: Throwable) {
+            println("ERR $t"); (t.cause ?: t).printStackTrace(System.out)
+        }
+    }
+
+    private fun atm(): Any = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!!
+
+    @Suppress("UNCHECKED_CAST")
+    private fun tasks(): List<Any> {
+        val a = atm()
+        val m = a.javaClass.methods.first { it.name == "getTasks" }
+        val args: Array<Any?> = when (m.parameterTypes.size) {
+            4 -> arrayOf(100, false, false, -1)
+            3 -> arrayOf(100, false, false)
+            else -> arrayOf(100)
+        }
+        return m.invoke(a, *args) as List<Any>
+    }
+
+    private fun field(o: Any, name: String): Any? {
+        var c: Class<*>? = o.javaClass
+        while (c != null) {
+            runCatching { return c!!.getDeclaredField(name).apply { isAccessible = true }.get(o) }
+            c = c.superclass
+        }
+        return null
+    }
+
+    private fun describe(t: Any): String {
+        val cfg = field(t, "configuration") as? android.content.res.Configuration
+        val wc = cfg?.let { field(it, "windowConfiguration") }
+        val mode = wc?.let { runCatching { it.javaClass.getMethod("getWindowingMode").invoke(it) }.getOrNull() }
+        val bounds = wc?.let { runCatching { it.javaClass.getMethod("getBounds").invoke(it) }.getOrNull() }
+        val top = (field(t, "topActivity") as? android.content.ComponentName)?.flattenToShortString()
+        return "${field(t, "taskId")} mode=$mode bounds=$bounds top=$top"
+    }
+}
