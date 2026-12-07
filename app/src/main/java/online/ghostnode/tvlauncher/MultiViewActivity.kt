@@ -176,7 +176,8 @@ private fun Panel(what: String, inputs: List<Hdmi>, shown: Boolean, modifier: Mo
         when {
             what.startsWith("hdmi:") -> {
                 val id = what.removePrefix("hdmi:")
-                HdmiPanel(id, inputs.firstOrNull { it.id == id }, shown)
+                // A new input is a new TvView: an AndroidView never re-runs its factory.
+                key(id) { HdmiPanel(id, inputs.firstOrNull { it.id == id }, shown) }
             }
             what == INFO -> InfoPanel(inputs)
             else -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
