@@ -25,6 +25,8 @@ object AppWindows {
     private const val FREEFORM = 5
     /** Tasks Ghost TV opened in panes: package -> task id. */
     private val tasks = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** Where each was last put. */
+    private val placed = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
 
     /** Freeform windows are on (TV settings); otherwise apps can't go in panes. */
     fun supported(): Boolean = runCatching {
@@ -93,7 +95,8 @@ object AppWindows {
         val launch = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg) ?: return null
         val have = tasksOf(pkg).firstOrNull()
         if (have != null && have.freeform) {
-            if (!have.bounds.contentEquals(rect)) resize(pkg, have.id, rect) else tasks[pkg] = have.id
+            // (Android may keep a window taller than asked, its minimum: compare with what we asked.)
+            if (tasks[pkg] != have.id || !placed[pkg].contentEquals(rect)) resize(pkg, have.id, rect)
             return have.id
         }
         // Fixed-size first (that restarts the app, so any full-screen task of it goes too),
@@ -138,7 +141,7 @@ object AppWindows {
 
     private fun resize(pkg: String, id: Int, rect: IntArray): Int {
         ShizukuShell.exec("am task resize $id ${rect[0]} ${rect[1]} ${rect[2]} ${rect[3]}")
-        tasks[pkg] = id
+        tasks[pkg] = id; placed[pkg] = rect
         Log.i(TAG, "$pkg task $id at ${rect.joinToString()}")
         return id
     }
