@@ -202,7 +202,8 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
     fun req(id: String) = reqs.getOrPut(id) { FocusRequester() }
     var focusTarget by remember { mutableStateOf<Pair<String, Long>?>(null) }
     var focusedId by remember { mutableStateOf<String?>(null) }   // tile (or "add:" option) that has focus
-    var anyFocus by remember { mutableStateOf(false) }
+    var gearFocused by remember { mutableStateOf(false) }
+    var keyed by remember { mutableStateOf(false) }   // a key was pressed here: stop steering first focus
     fun tracked(id: String) = Modifier.focusRequester(req(id))
         .onFocusChanged { if (it.isFocused) focusedId = id else if (focusedId == id) focusedId = null }
     val firstReq = remember { FocusRequester() }   // "All settings", focused first like Google TV
@@ -243,7 +244,8 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
     // Retried until it takes: on this slow TV one frame isn't always enough, and with
     // nothing focused the first Down went nowhere (it took an Up to get focus in).
     LaunchedEffect(Unit) {
-        repeat(90) { androidx.compose.runtime.withFrameNanos { }; if (anyFocus) return@LaunchedEffect; runCatching { firstReq.requestFocus() } }
+        // (Android also gives the window a first focus of its own, the volume row: overridden.)
+        repeat(90) { androidx.compose.runtime.withFrameNanos { }; if (gearFocused || keyed) return@LaunchedEffect; runCatching { firstReq.requestFocus() } }
     }
     LaunchedEffect(focusTarget) {
         val id = focusTarget?.first ?: return@LaunchedEffect
@@ -300,10 +302,10 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
         return
     }
 
-    Column(Modifier.fillMaxSize().onFocusChanged { anyFocus = it.hasFocus }.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
+    Column(Modifier.fillMaxSize().onPreviewKeyEvent { keyed = true; false }.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
 
-        Header(prefs, net, sleep, firstReq,
+        Header(prefs, net, sleep, firstReq, { gearFocused = it },
             onSettings = { SystemActions.openSettings(ctx); onLaunched() },
             onGhost = { QuickTiles.run(ctx, prefs, "ghost"); onLaunched() })
 
@@ -411,7 +413,7 @@ private fun TileGrid(cols: Int, gap: androidx.compose.ui.unit.Dp, modifier: Modi
 private data class TileInfo(val label: String, val icon: ImageVector?, val image: ImageBitmap?, val sub: String?, val on: Boolean?, val mono: Boolean = false)
 
 @Composable
-private fun Header(prefs: Prefs, net: String, sleep: Int, settingsFocus: FocusRequester, onSettings: () -> Unit, onGhost: () -> Unit) {
+private fun Header(prefs: Prefs, net: String, sleep: Int, settingsFocus: FocusRequester, onGearFocus: (Boolean) -> Unit, onSettings: () -> Unit, onGhost: () -> Unit) {
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(5_000) } }
     val time = remember(prefs.clock24h) { SimpleDateFormat(if (prefs.clock24h) "HH:mm" else "h:mm a", Locale.getDefault()) }
@@ -427,7 +429,7 @@ private fun Header(prefs: Prefs, net: String, sleep: Int, settingsFocus: FocusRe
         // "All settings" gear (focused first) and the avatar (Ghost TV settings), like Google TV.
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             var f by remember { mutableStateOf(false) }
-            Box(Modifier.size(62.dp).focusRequester(settingsFocus).focusGlow(CircleShape, 1.1f) { f = it }
+            Box(Modifier.size(62.dp).focusRequester(settingsFocus).focusGlow(CircleShape, 1.1f) { f = it; onGearFocus(it) }
                 .background(if (f) Color(0xFFE3F1FF) else TileBg)
                 .clickable(interactionSource = null, indication = null, onClick = onSettings), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.Settings, "All settings", tint = if (f) Color(0xFF0B1A2A) else TextHi, modifier = Modifier.size(34.dp))
@@ -457,13 +459,13 @@ private fun Tile(info: TileInfo, lifted: Boolean, editing: Boolean, modifier: Mo
         else -> TileBg
     }
     val fg = if (focused || lifted) Color(0xFF0B1A2A) else TextHi
-    Row(modifier.height(108.dp).focusGlow(shape, if (lifted) 1.08f else 1.04f) { focused = it }.background(bg)
+    Box(modifier.height(108.dp).focusGlow(shape, if (lifted) 1.08f else 1.04f) { focused = it }.background(bg)
         .then(if (editing && !focused) Modifier.border(1.dp, Color(0x40FFFFFF), shape) else Modifier)
         // Hold OK is handled once, here. (combinedClickable's onLongClick fired it a second
         // time: hold to start editing, and the second call, now editing, removed the tile.)
         .onHoldOk(onLong)
-        .clickable(interactionSource = null, indication = null, onClick = onClick)
-        .padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        .clickable(interactionSource = null, indication = null, onClick = onClick)) {
+    Row(Modifier.fillMaxSize().padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         when {
             info.image != null && info.mono -> Icon(androidx.compose.ui.graphics.painter.BitmapPainter(info.image), null, tint = fg, modifier = Modifier.size(40.dp))
             info.image != null -> Image(info.image, null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
@@ -475,7 +477,10 @@ private fun Tile(info: TileInfo, lifted: Boolean, editing: Boolean, modifier: Mo
             if (info.sub != null) Text(info.sub, style = Type.small.copy(fontSize = 17.sp, color = if (focused || lifted) Color(0x990B1A2A) else TextMid),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (editing) Icon(if (lifted) Icons.Rounded.OpenWith else Icons.Rounded.DragIndicator, null, tint = fg.copy(alpha = 0.6f), modifier = Modifier.size(22.dp))
+    }
+    // In a corner, not beside the label (there it squeezed labels into breaking mid-word).
+    if (editing) Icon(if (lifted) Icons.Rounded.OpenWith else Icons.Rounded.DragIndicator, null, tint = fg.copy(alpha = 0.6f),
+        modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp).size(18.dp))
     }
 }
 
