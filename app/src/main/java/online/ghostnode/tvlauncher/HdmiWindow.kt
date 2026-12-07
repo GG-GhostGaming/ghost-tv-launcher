@@ -90,7 +90,7 @@ object HdmiWindow {
     }
 
     /** One call to TCL's display service with int arguments; its int answer, or null. Worker thread only. */
-    private fun call(code: Int, vararg args: Int): Int? {
+    internal fun call(code: Int, vararg args: Int): Int? {
         if (!ShizukuShell.hasPermission()) return null
         val b = binder ?: return null
         val data = Parcel.obtain(); val reply = Parcel.obtain()

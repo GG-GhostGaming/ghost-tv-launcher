@@ -58,6 +58,8 @@ import java.util.Locale
 class MultiViewActivity : ComponentActivity() {
     companion object {
         const val TAG = "GhostMulti"
+        /** Between create and destroy: Home doesn't restore picture settings meanwhile. */
+        @Volatile var running = false
         fun open(ctx: Context) = ctx.startActivity(Intent(ctx, MultiViewActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
@@ -67,6 +69,7 @@ class MultiViewActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        running = true
         val prefs = Prefs(this)
         // See-through window: the HDMI picture lives on the hardware video plane under
         // every app window, so the HDMI panel is a hole cut through to it.
@@ -80,8 +83,10 @@ class MultiViewActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); shown = true }
-    override fun onStop() { super.onStop(); shown = false; HdmiWindow.full(); HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO); HdmiWindow.dynamicContrastRestore() }
-    override fun onDestroy() { HdmiWindow.full(); super.onDestroy() }
+    // Left without the closing screen (Home, another app): close for good. Home then puts
+    // the picture settings back (RestorePqActivity), and coming back sets them up again.
+    override fun onStop() { super.onStop(); shown = false; HdmiWindow.full(); if (!isFinishing) finish() }
+    override fun onDestroy() { HdmiWindow.full(); running = false; super.onDestroy() }
 }
 
 // ---- Layouts and panels -------------------------------------------------------------
@@ -144,10 +149,20 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
     val first = remember { FocusRequester() }
     // Inputs plugged in / woken up meanwhile.
     LaunchedEffect(Unit) { while (true) { delay(5000); inputs = hdmiInputs(ctx) } }
-    LaunchedEffect(Unit) { delay(150); runCatching { first.requestFocus() } }
-    BackHandler { if (st.zoomed != null) st.zoomed = null else onExit() }
+    // Setting up (each connected input's picture profile made Multiview's, behind a cover),
+    // then the layout, then closing (the user's own settings put back, behind the cover).
+    var phase by remember { mutableIntStateOf(PREPARING) }
+    val mainHdmi = st.panels.firstOrNull { it.startsWith("hdmi:") }?.removePrefix("hdmi:")
+    BackHandler {
+        when {
+            phase == CLOSING -> {}
+            st.zoomed != null -> st.zoomed = null
+            else -> { menuFor = null; phase = CLOSING }
+        }
+    }
+    LaunchedEffect(phase) { if (phase == READY) { delay(150); runCatching { first.requestFocus() } } }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+    if (phase == READY) BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val gap = if (st.zoomed != null || st.layout == MvLayout.FULL) 0.dp else 12.dp
         val slots = st.zoomed?.let { listOf(it to Slot(0f, 0f, 1f, 1f)) } ?: st.layout.slots.mapIndexed { i, s -> i to s }
         for ((idx, s) in slots) {
@@ -162,10 +177,33 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
         }
     }
 
-    menuFor?.let { slot ->
+    // The layout fades in from the cover.
+    val reveal = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(phase) { if (phase == READY) reveal.animateTo(0f, androidx.compose.animation.core.tween(400)) else reveal.snapTo(1f) }
+    if (phase == READY && reveal.value > 0f) Box(Modifier.fillMaxSize().background(Bg.copy(alpha = reveal.value)))
+
+    key(phase) {
+        when (phase) {
+            PREPARING -> {
+                // The main panel's input last: Multiview then opens it without another switch.
+                val todo = remember { connectedHdmi(ctx).sortedBy { it == mainHdmi } }
+                PqCover(restore = false, inputs = todo, text = "Setting up Multiview") { phase = READY }
+            }
+            CLOSING -> {
+                val todo = remember { PqProfile.pending(ctx).intersect(connectedHdmi(ctx).toSet()).toList() }
+                PqCover(restore = true, inputs = todo, text = "Closing Multiview") { onExit() }
+            }
+        }
+    }
+
+    if (phase == READY) menuFor?.let { slot ->
         PanelMenu(st, slot, inputs, onDone = { menuFor = null })
     }
 }
+
+private const val PREPARING = 0
+private const val READY = 1
+private const val CLOSING = 2
 
 /** One slot: a focusable frame around its content. */
 @Composable
@@ -202,10 +240,19 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
     val root = androidx.compose.ui.platform.LocalView.current.rootView
     var rect by remember(id) { mutableStateOf<IntArray?>(null) }
     LaunchedEffect(rect) { rect?.let { HdmiWindow.set(it[0], it[1], it[2], it[3]) } }
-    LaunchedEffect(live) { if (live) HdmiWindow.colorRange(HdmiWindow.RANGE_LIMITED) }
-    // The TV re-applies the input's picture mode (Dynamic Contrast on) a second or two after
-    // every switch, live or not (an empty input never goes live): turn it off after each.
-    LaunchedEffect(id, live) { for (d in longArrayOf(0, 1500, 3500, 7000)) { delay(d); HdmiWindow.dynamicContrastOff() } }
+    // Multiview's picture profile (PqProfile): inputs were prepared behind the setup screen;
+    // one that woke up since is prepared now. Then, while it shows, anything that changes
+    // those settings (the TV's picture menu, the TV itself) is set back.
+    val appCtx = LocalContext.current.applicationContext
+    LaunchedEffect(live) {
+        if (!live) return@LaunchedEffect
+        delay(900)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { PqProfile.prepareCurrent(appCtx, id) } }
+        while (true) {
+            delay(2000)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { PqProfile.enforce() } }
+        }
+    }
     // The picture is covered until the hardware window has moved to this panel, then fades
     // in: otherwise a full-screen frame shows through the hole first and then snaps to size.
     // The same on every move (layout change, full screen).
@@ -223,7 +270,6 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
     }
     // Leaving puts the picture back full screen (MultiViewActivity.onStop); switching inputs
     // doesn't, or the new input would open full screen for a moment.
-    DisposableEffect(id) { onDispose { HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO) } }
     Box(Modifier.fillMaxSize().then(if (live) Modifier.drawBehind {
             drawRect(Color.Transparent, blendMode = androidx.compose.ui.graphics.BlendMode.Clear)
             val c = cover.value

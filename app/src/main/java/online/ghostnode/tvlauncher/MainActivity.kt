@@ -123,6 +123,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         GhostLog.ensureRunning(this)
+        RestorePqActivity.maybeStart(this) // Multiview's picture settings left behind (crash, Home)
         refreshKey++ // pick up installed/removed apps and new Jellyfin items
         // Self-heal: Home takeover enabled but the service isn't running.
         ui.postDelayed({

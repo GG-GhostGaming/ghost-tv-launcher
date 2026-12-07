@@ -245,6 +245,10 @@ class Prefs(ctx: Context) {
         get() = p.getLong("sleep_at", 0L)
         set(v) = p.edit().putLong("sleep_at", v).apply()
 
+    /** Raw string values for helpers that keep their own format. Written with commit(): on disk before it returns. */
+    fun raw(key: String): String? = p.getString(key, null)
+    fun putRaw(key: String, v: String?) { p.edit().apply { if (v == null) remove(key) else putString(key, v) }.commit() }
+
     companion object {
         const val HA_TAB = 1
         const val HA_PANEL = 2
