@@ -97,10 +97,14 @@ class PlayerActivity : ComponentActivity() {
          * and drawn smaller there, over Multiview (which keeps showing around it).
          */
         fun startInPane(ctx: Context, r: PanePlay.Req, pane: FloatArray) {
-            ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
+            // Started from Multiview itself, so it opens in Multiview's task, right over it. A
+            // new task would land in Home's task (same affinity) and bring Home up over Multiview.
+            val mv = MultiViewActivity.instance?.takeIf { !it.isFinishing }
+            val from: Context = mv ?: ctx
+            from.startActivity(Intent(from, PlayerActivity::class.java)
                 .putExtra("id", r.id).putExtra("start", r.startTicks).putExtra("pane", pane)
                 .apply { r.testUrl?.let { putExtra("test_url", it) } }
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                .apply { if (mv == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
         }
         /** Home pressed: a player in a pane goes with Multiview. */
         fun closePane() { current?.let { if (it.pane != null && !it.isFinishing) it.finish() } }

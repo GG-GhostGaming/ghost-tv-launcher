@@ -70,7 +70,8 @@ class MultiViewActivity : ComponentActivity() {
         @Volatile var running = false
         /** On screen (started): a Home pane may take play requests. */
         @Volatile var foreground = false
-        private var instance: MultiViewActivity? = null
+        var instance: MultiViewActivity? = null
+            private set
         /** Resumed (has the keys): an app pane you were in gave them back. */
         val resumedState = mutableStateOf(false)
         /** Some pane shows another app: Multiview is see-through, and Home behind it draws nothing. */
