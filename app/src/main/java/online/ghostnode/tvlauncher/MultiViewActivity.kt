@@ -80,7 +80,7 @@ class MultiViewActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); shown = true }
-    override fun onStop() { super.onStop(); shown = false; HdmiWindow.full() }
+    override fun onStop() { super.onStop(); shown = false; HdmiWindow.full(); HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO) }
     override fun onDestroy() { HdmiWindow.full(); super.onDestroy() }
 }
 
@@ -203,8 +203,9 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
     var rect by remember(id) { mutableStateOf<IntArray?>(null) }
     LaunchedEffect(rect) { rect?.let { HdmiWindow.set(it[0], it[1], it[2], it[3]) } }
     // Opening the stream can put the window back to full screen: say it again once it's up.
+    LaunchedEffect(live) { if (live) HdmiWindow.colorRange(HdmiWindow.RANGE_LIMITED) }
     LaunchedEffect(live) { if (live) for (d in longArrayOf(0, 400, 1500, 4000)) { delay(d); rect?.let { HdmiWindow.set(it[0], it[1], it[2], it[3], force = true) } } }
-    DisposableEffect(id) { onDispose { HdmiWindow.full() } }
+    DisposableEffect(id) { onDispose { HdmiWindow.full(); HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO) } }
     Box(Modifier.fillMaxSize().then(if (live) Modifier.drawBehind {
             drawRect(Color.Transparent, blendMode = androidx.compose.ui.graphics.BlendMode.Clear)
         } else Modifier.background(Color.Black)), contentAlignment = Alignment.Center) {

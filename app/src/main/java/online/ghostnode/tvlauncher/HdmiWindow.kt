@@ -20,6 +20,7 @@ object HdmiWindow {
     private const val TAG = "GhostHdmiWin"
     private const val DESC = "com.tcl.tv.display.ITvDisplayManagerService"
     private const val SET_DISPLAY_WINDOW = 22
+    private const val SET_INPUT_COLOR_RANGE = 120
     const val PANEL_W = 3840
     const val PANEL_H = 2160
 
@@ -46,6 +47,27 @@ object HdmiWindow {
     }
 
     fun full() = set(0, 0, PANEL_W, PANEL_H, force = true)
+
+    /**
+     * Colour range of the main window: 0 limited, 1 full, 2 auto. Under an app TCL's auto
+     * mode treats limited-range HDMI (16-235) as full, so it looks grey and washed out
+     * (TCL's own TV app gets it right through the compositor path we're denied). Never saved.
+     */
+    const val RANGE_LIMITED = 0
+    const val RANGE_AUTO = 2
+    fun colorRange(range: Int) = worker.execute {
+        if (!ShizukuShell.hasPermission()) return@execute
+        val b = binder ?: return@execute
+        val data = Parcel.obtain(); val reply = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(DESC)
+            data.writeInt(0); data.writeInt(range); data.writeInt(0)   // window 0, range, EN_ACT_EXEC (not saved)
+            b.transact(SET_INPUT_COLOR_RANGE, data, reply, 0)
+            reply.readException()
+            Log.i(TAG, "setInputColorRange $range -> ${reply.readInt() != 0}")
+        } catch (t: Throwable) { Log.w(TAG, "setInputColorRange failed", t) }
+        finally { data.recycle(); reply.recycle() }
+    }
 
     private fun send(r: IntArray): Boolean {
         if (!ShizukuShell.hasPermission()) { Log.w(TAG, "no Shizuku"); return false }
