@@ -74,6 +74,9 @@ class HomeKeyService : AccessibilityService() {
         }
     }
 
+    private val heldKeys = setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+        KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BACK)
+
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         val e = event ?: return false
         val code = e.keyCode
@@ -83,6 +86,14 @@ class HomeKeyService : AccessibilityService() {
 
         captureListener?.let { l ->
             if (e.action == KeyEvent.ACTION_UP) { captureListener = null; l(code) }
+            return true
+        }
+
+        // Multiview setting up an app pane behind the cover: the app opening would get the keys.
+        // Arrows, OK and Back are kept for Multiview instead (given to it when the cover is down).
+        if (LaunchCover.up && MultiViewActivity.running && !MultiViewActivity.inAppPane && e.deviceId != android.view.KeyCharacterMap.VIRTUAL_KEYBOARD &&
+            code in heldKeys) {
+            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) LaunchCover.hold(code)
             return true
         }
 

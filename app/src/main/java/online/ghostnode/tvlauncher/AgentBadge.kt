@@ -58,6 +58,11 @@ object AgentBadge {
             }
             //   --es qstiles show|restore       log the quick panel's tiles / put back the set it had on
             //                                   7 Dec 2026 (+ every smart home device allowed on the panel)
+            //   --es mvsize <pkg>=<pct>         a Multiview phone app's size (0 auto, 100, 85, 70, 55)
+            i.getStringExtra("mvsize")?.let { v ->
+                val pkg = v.substringBefore('='); val pct = v.substringAfter('=').toIntOrNull() ?: 0
+                Prefs(c).setMvSize(pkg, pct); Log.i("GhostAgent", "mvsize $pkg = ${Prefs(c).mvSize(pkg)} (apps ${Prefs(c).mvApps})")
+            }
             i.getStringExtra("qstiles")?.let { m ->
                 val prefs = Prefs(c)
                 if (m == "restore") {

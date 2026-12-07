@@ -735,10 +735,13 @@ private fun MultiviewAppsPage(prefs: Prefs) {
                         // in a bigger window and scaled down into the pane.
                         var size by remember(a.pkg) { mutableIntStateOf(prefs.mvSize(a.pkg)) }
                         Row(Modifier.padding(start = 48.dp)) {
-                            SettingRow(Icons.Rounded.FormatSize, "Size in panes: $size%",
-                                if (size >= 100) "As the app draws itself · select to make it smaller"
-                                else "Smaller, scaled into the pane (opens once more to apply) · select to change") {
-                                size = when { size > 85 -> 85; size > 70 -> 70; size > 55 -> 55; else -> 100 }
+                            SettingRow(Icons.Rounded.FormatSize, "Size in panes: " + if (size == 0) "Auto" else "$size%",
+                                when {
+                                    size == 0 -> "Laid out like a tablet filling the screen, then scaled into the pane like TV apps · select to change"
+                                    size >= 100 -> "As the app draws itself for the pane: biggest, opens fastest · select to change"
+                                    else -> "Laid out ${100 * 100 / size}% as big as the pane, then scaled into it · select to change"
+                                } + " (applies the next time it opens)") {
+                                size = when (size) { 0 -> 100; 100 -> 85; 85 -> 70; 70 -> 55; else -> 0 }
                                 prefs.setMvSize(a.pkg, size)
                             }
                         }

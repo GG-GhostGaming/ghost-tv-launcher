@@ -143,7 +143,7 @@ object AppWindows {
      */
     private fun placePhone(ctx: Context, pkg: String, launch: Intent, rect: IntArray, g: Int, have: T?): Int? {
         // (A window from when it was set smaller is scaled: that one is opened again.)
-        if (have != null && have.freeform && tasks[pkg] == have.id && (laidOutAt[pkg] ?: 100) !in 1..99) {
+        if (have != null && have.freeform && tasks[pkg] == have.id && (laidOutAt[pkg] ?: 100) >= 100) {
             if (!placed[pkg].contentEquals(rect)) resize(pkg, have.id, rect)
             return have.id
         }

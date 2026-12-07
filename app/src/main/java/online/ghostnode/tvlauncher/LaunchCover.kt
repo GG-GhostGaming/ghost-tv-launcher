@@ -21,7 +21,16 @@ import android.widget.ImageView
 object LaunchCover {
     private const val TAG = "GhostCover"
     private val main = Handler(Looper.getMainLooper())
-    private var view: View? = null
+    @Volatile private var view: View? = null
+    /** Up now (keys pressed meanwhile are kept for Multiview, see [hold]). */
+    val up: Boolean get() = view != null
+    private val held = java.util.concurrent.ConcurrentLinkedQueue<Int>()
+
+    /**
+     * A remote key pressed while the cover is up (an app is opening behind it and would get
+     * it): kept, and given to Multiview once the cover is down, so you can carry on choosing.
+     */
+    fun hold(code: Int) { if (held.size < 12) held.add(code) }
     private var users = 0
     private val lock = Any()
     private var failsafeFired = false
@@ -103,6 +112,14 @@ object LaunchCover {
             view = null
             runCatching { v.context.getSystemService(WindowManager::class.java).removeView(v) }
             Log.i(TAG, "cover down")
+            val keys = generateSequence { held.poll() }.toList()
+            if (keys.isNotEmpty()) kotlin.concurrent.thread {
+                // To Multiview (Ghost TV's own window, so no permission is needed), once it's in front.
+                Thread.sleep(250)
+                val inst = android.app.Instrumentation()
+                Log.i(TAG, "keys pressed while covered, now: ${keys.joinToString { android.view.KeyEvent.keyCodeToString(it) }}")
+                for (k in keys) { runCatching { inst.sendKeyDownUpSync(k) }; Thread.sleep(120) }
+            }
         }
     }
 }
