@@ -107,7 +107,7 @@ class ProbeActivity : Activity() {
             override fun onVideoUnavailable(inputId: String, reason: Int) = st("video unavailable reason=$reason")
             override fun onVideoSizeChanged(inputId: String, width: Int, height: Int) = st("video ${width}x$height")
             override fun onTracksChanged(inputId: String, tracks: MutableList<android.media.tv.TvTrackInfo>?) =
-                st("tracks ${tracks?.joinToString { "${it.type}:${it.id}:${it.videoWidth}x${it.videoHeight}@${it.videoFrameRate}:${it.language}" }}")
+                st("tracks ${tracks?.joinToString { t -> if (t.type == android.media.tv.TvTrackInfo.TYPE_VIDEO) "video:${t.id}:${t.videoWidth}x${t.videoHeight}@${t.videoFrameRate}" else "${t.type}:${t.id}:${t.language}" }}")
             override fun onContentBlocked(inputId: String, rating: android.media.tv.TvContentRating) = st("blocked $rating")
             override fun onTimeShiftStatusChanged(inputId: String, status: Int) = st("timeshift $status")
         })
