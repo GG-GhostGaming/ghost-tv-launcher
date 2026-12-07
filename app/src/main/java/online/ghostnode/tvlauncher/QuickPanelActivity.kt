@@ -349,9 +349,13 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
                             onLong = {
                                 if (editing) {
                                     // Remove; focus the tile that takes its place (or the one before).
+                                    // Focus goes to its neighbour first, then it's removed: focus is never
+                                    // without a home (it jumped up the panel and back, a glitch).
                                     val at = tiles.indexOf(id)
+                                    val next = tiles.getOrNull(at + 1) ?: tiles.getOrNull(at - 1)
+                                    next?.let { runCatching { req(it).requestFocus() } }
                                     tiles.remove(id); save(); lifted = null
-                                    (tiles.getOrNull(at) ?: tiles.lastOrNull())?.let { focusTarget = it to System.nanoTime() }
+                                    next?.let { focusTarget = it to System.nanoTime() }
                                 }
                                 else if (id == "sleep") { QuickTiles.setSleep(ctx, prefs, 0); sleep = 0 }
                                 // Lights etc.: brightness / temperature / volume panel (Edit tiles from there).
@@ -365,9 +369,11 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
         }
 
         if (editing) AddTiles(tiles, cols, apps, appTiles, ha, haClient.configured, { tracked("add:$it") }) { id, next ->
+            // The option being added goes away: focus moves to the next option first, so it's never lost.
+            val to = next?.let { "add:$it" } ?: id
+            runCatching { req(to).requestFocus() }
             tiles.add(id); save()
-            // The option just added goes away: keep focus on the list (next option), not lost.
-            focusTarget = (next?.let { "add:$it" } ?: id) to System.nanoTime()
+            focusTarget = to to System.nanoTime()
         }
 
         haDetail?.let { hid -> ha[hid]?.let { e ->
