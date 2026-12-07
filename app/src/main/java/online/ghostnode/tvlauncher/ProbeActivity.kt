@@ -55,6 +55,11 @@ class ProbeActivity : Activity() {
             "hdmi2" -> { hdmi.getOrNull(0)?.let { tv(it, r(20, 290, 930, 523), "A") }; hdmi.getOrNull(1)?.let { tv(it, r(970, 290, 930, 523), "B") } }
             "hdmi3" -> hdmi.take(3).forEachIndexed { i, info -> tv(info, r(20 + i * 633, 360, 613, 345), "ABC"[i].toString()) }
             "hdmiclip" -> { hdmi.getOrNull(0)?.let { tv(it, r(20, 290, 930, 523), "A") }; clip(r(970, 290, 930, 523), "clip") }
+            "hdmitex" -> { hdmi.getOrNull(0)?.let { tv(it, r(20, 290, 930, 523), "A") }; clip(r(970, 290, 930, 523), "tex", texture = true) }
+            "tex2" -> { clip(r(20, 290, 930, 523), "tex1", texture = true); clip(r(970, 290, 930, 523), "tex2", texture = true) }
+            "tex4" -> { hdmi.getOrNull(0)?.let { tv(it, r(0, 0, W / 2, H / 2), "A") }
+                clip(r(W / 2, 0, W / 2, H / 2), "tex1", texture = true); clip(r(0, H / 2, W / 2, H / 2), "tex2", texture = true)
+                clip(r(W / 2, H / 2, W / 2, H / 2), "tex3", texture = true) }
             "clip2" -> { clip(r(20, 290, 930, 523), "clip1"); clip(r(970, 290, 930, 523), "clip2") }
             "quad" -> {
                 hdmi.getOrNull(0)?.let { tv(it, r(0, 0, W / 2, H / 2), "A") }
@@ -117,15 +122,16 @@ class ProbeActivity : Activity() {
         return v
     }
 
-    private fun clip(at: Rect, name: String) {
+    private fun clip(at: Rect, name: String, texture: Boolean = false) {
         frame(at)
-        val sv = SurfaceView(this)
+        val sv: View = if (texture) android.view.TextureView(this) else SurfaceView(this)
         root.addView(sv, FrameLayout.LayoutParams(at.width(), at.height()).apply { leftMargin = at.left; topMargin = at.top })
         val tag = label(at, "$name: starting")
         val f = java.io.File(getExternalFilesDir(null), "clip.mp4")
         val p = ExoPlayer.Builder(this).build()
         players.add(p)
-        p.setVideoSurfaceView(sv); p.volume = 0f; p.repeatMode = Player.REPEAT_MODE_ONE
+        if (sv is SurfaceView) p.setVideoSurfaceView(sv) else p.setVideoTextureView(sv as android.view.TextureView)
+        p.volume = 0f; p.repeatMode = Player.REPEAT_MODE_ONE
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(s: Int) { log("$name state=$s"); tag.text = "$name: state $s" }
             override fun onRenderedFirstFrame() { log("$name first frame"); tag.text = "$name: playing (decoder)" }
