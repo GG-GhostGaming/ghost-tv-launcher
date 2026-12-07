@@ -50,6 +50,11 @@ object AgentBadge {
                 "quickpanel" -> QuickPanelActivity.open(c)
                 "switcher" -> AppSwitcherActivity.open(c)
             }
+            //   --es probe <mode> --ei probesecs N   hidden test screen (ProbeActivity)
+            i.getStringExtra("probe")?.let { m ->
+                c.startActivity(Intent(c, ProbeActivity::class.java).putExtra("mode", m)
+                    .putExtra("secs", i.getIntExtra("probesecs", 25)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             i.getStringExtra("play")?.let { u ->
                 c.startActivity(Intent(c, PlayerActivity::class.java).putExtra("test_url", u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
