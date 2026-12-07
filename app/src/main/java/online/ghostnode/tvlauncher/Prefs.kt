@@ -33,6 +33,13 @@ class Prefs(ctx: Context) {
     var mvOnHome: Set<String>
         get() = p.getStringSet("mv_on_home", emptySet())!!
         set(v) = p.edit().putStringSet("mv_on_home", v).apply()
+    /** Phone/tablet apps' size in panes, percent (100 = as the app draws itself; less = smaller). */
+    fun mvSize(pkg: String): Int = p.getStringSet("mv_sizes", emptySet())!!
+        .firstOrNull { it.startsWith("$pkg=") }?.substringAfter('=')?.toIntOrNull() ?: 100
+    fun setMvSize(pkg: String, pct: Int) {
+        val rest = p.getStringSet("mv_sizes", emptySet())!!.filterNot { it.startsWith("$pkg=") }.toSet()
+        p.edit().putStringSet("mv_sizes", if (pct == 100) rest else rest + "$pkg=$pct").apply()
+    }
     var mvSeeded: Boolean
         get() = p.getBoolean("mv_seeded", false)
         set(v) = p.edit().putBoolean("mv_seeded", v).apply()

@@ -92,10 +92,15 @@ object AppWindows {
         val pm = ctx.packageManager
         val launch = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg) ?: return null
         val have = tasksOf(pkg).firstOrNull()
-        if (!Apps.isTv(ctx, pkg)) return placePhone(ctx, pkg, launch, rect, g, have)
+        val tv = Apps.isTv(ctx, pkg)
+        // A phone/tablet app at its own size resizes like any window. Made smaller, it goes the
+        // TV apps' way: laid out in a bigger window, then scaled down into the pane.
+        val pct = if (tv) 100 else Prefs(ctx).mvSize(pkg)
+        if (!tv && pct >= 100) return placePhone(ctx, pkg, launch, rect, g, have)
+        sizes[pkg] = if (tv) 0 else pct
         if (have != null && have.freeform && tasks[pkg] == have.id) {
             // Already a window: the same shape just moves/scales; another shape lays it out again.
-            if (sameShape(shapes[pkg], rect)) {
+            if (sameShape(shapes[pkg], rect) && laidOutAt[pkg] == sizes[pkg]) {
                 // (Android may keep a window taller than asked, its minimum: compare with what we asked.)
                 if (!placed[pkg].contentEquals(rect)) resize(pkg, have.id, rect)
                 return have.id
@@ -137,7 +142,8 @@ object AppWindows {
      * restart, and no full-screen moment (which stopped the other panes' apps for a second).
      */
     private fun placePhone(ctx: Context, pkg: String, launch: Intent, rect: IntArray, g: Int, have: T?): Int? {
-        if (have != null && have.freeform && tasks[pkg] == have.id) {
+        // (A window from when it was set smaller is scaled: that one is opened again.)
+        if (have != null && have.freeform && tasks[pkg] == have.id && (laidOutAt[pkg] ?: 100) !in 1..99) {
             if (!placed[pkg].contentEquals(rect)) resize(pkg, have.id, rect)
             return have.id
         }
@@ -162,7 +168,7 @@ object AppWindows {
                         val out = winTool(ctx, "win ${t.id} ${rect[0]} ${rect[1]} ${rect[2]} ${rect[3]}")
                         if (!out.startsWith("OK")) Log.w(TAG, "WinTool win for $pkg: $out")
                     }
-                    shapes[pkg] = rect
+                    shapes[pkg] = rect; laidOutAt[pkg] = 100
                     ShizukuShell.exec("am task resize ${t.id} ${rect[0]} ${rect[1]} ${rect[2] - 2} ${rect[3] - 2}")
                     resize(pkg, t.id, rect)
                     Log.i(TAG, "$pkg is a phone/tablet app: opened as a window, no restart")
@@ -173,6 +179,10 @@ object AppWindows {
         }
     }
     private val unfixed = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    /** Size each app is placed at (percent; 0 = a TV app, filling the screen first) and was laid out at. */
+    private val sizes = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val laidOutAt = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     /** Pane each app was last laid out for (its shape). */
     private val shapes = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
@@ -190,8 +200,16 @@ object AppWindows {
      */
     private fun reshape(ctx: Context, pkg: String, id: Int, pane: IntArray): Boolean {
         val w = pane[2] - pane[0]; val h = pane[3] - pane[1]
-        val big = if (w * 1080L > h * 1920L) intArrayOf(0, 0, 1920, (1920L * h / w).toInt())
+        val fill = if (w * 1080L > h * 1920L) intArrayOf(0, 0, 1920, (1920L * h / w).toInt())
             else intArrayOf(0, 0, (1080L * w / h).toInt(), 1080)
+        // TV apps: the pane's shape filling the screen. Phone apps made smaller: the pane's size
+        // divided by the size (70% = laid out 1/0.7 as big), at most filling the screen.
+        val pct = sizes[pkg] ?: 0
+        val big = if (pct in 1..99) {
+            val bw = (w * 100L / pct).toInt(); val bh = (h * 100L / pct).toInt()
+            if (bw <= fill[2] && bh <= fill[3]) intArrayOf(0, 0, bw, bh) else fill
+        } else fill
+        laidOutAt[pkg] = pct
         val out = winTool(ctx, "win $id ${big[0]} ${big[1]} ${big[2]} ${big[3]}")
         if (!out.startsWith("OK")) Log.w(TAG, "WinTool win for $pkg: $out")
         val now = tasksOf(pkg).firstOrNull { it.id == id }

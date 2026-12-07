@@ -730,6 +730,19 @@ private fun MultiviewAppsPage(prefs: Prefs) {
                         if (on) { allowed = allowed - a.pkg; onHome = onHome - a.pkg } else allowed = allowed + a.pkg
                         saved()
                     }
+                    if (on && !a.tv) {
+                        // Phone apps draw for a hand-held screen: big on a TV. Smaller = laid out
+                        // in a bigger window and scaled down into the pane.
+                        var size by remember(a.pkg) { mutableIntStateOf(prefs.mvSize(a.pkg)) }
+                        Row(Modifier.padding(start = 48.dp)) {
+                            SettingRow(Icons.Rounded.FormatSize, "Size in panes: $size%",
+                                if (size >= 100) "As the app draws itself · select to make it smaller"
+                                else "Smaller, scaled into the pane (opens once more to apply) · select to change") {
+                                size = when { size > 85 -> 85; size > 70 -> 70; size > 55 -> 55; else -> 100 }
+                                prefs.setMvSize(a.pkg, size)
+                            }
+                        }
+                    }
                     if (on) {
                         val home = a.pkg in onHome
                         Row(Modifier.padding(start = 48.dp)) {
