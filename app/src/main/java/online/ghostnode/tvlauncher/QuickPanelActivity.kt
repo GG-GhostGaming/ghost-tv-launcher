@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -204,6 +205,9 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
     fun save() { prefs.qsTiles = tiles.toList() + hiddenHa }
     var editing by remember { mutableStateOf(false) }
     var lifted by remember { mutableStateOf<String?>(null) }
+    // The lifted tile has been moved down past the last row, onto the Remove box: OK removes it.
+    var toRemove by remember { mutableStateOf(false) }
+    LaunchedEffect(lifted) { if (lifted == null) toRemove = false }
     var detail by remember { mutableStateOf<StatusBarNotification?>(null) }
     val reqs = remember { HashMap<String, FocusRequester>() }
     fun req(id: String) = reqs.getOrPut(id) { FocusRequester() }
@@ -265,14 +269,27 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
     BackHandler {
         when {
             detail != null -> detail = null
+            toRemove -> toRemove = false
             lifted != null -> lifted = null
             editing -> editing = false
             else -> onClose()
         }
     }
 
+    fun removeTile(id: String) {
+        // Focus goes to its neighbour first, then it's removed: focus is never without a home.
+        val at = tiles.indexOf(id)
+        val next = tiles.getOrNull(at + 1) ?: tiles.getOrNull(at - 1)
+        next?.let { runCatching { req(it).requestFocus() } }
+        tiles.remove(id); save(); lifted = null; toRemove = false
+        next?.let { focusTarget = it to System.nanoTime() }
+    }
+
     fun press(id: String) {
-        if (editing) { lifted = if (lifted == id) null else id; return }
+        if (editing) {
+            if (lifted == id && toRemove) { removeTile(id); return }
+            lifted = if (lifted == id) null else id; return
+        }
         if (id == "restart") {
             val now = System.currentTimeMillis()
             if (now - restartArmed > 4000) { restartArmed = now; return }
@@ -332,7 +349,11 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (editing) Text("Edit tiles", style = Type.rowTitle, modifier = Modifier.weight(1f))
             }
-            if (editing) Text(if (lifted != null) "Move with the arrows, OK to drop" else "OK picks a tile up to move it. Hold OK to remove it.", style = Type.small)
+            if (editing) Text(when {
+                toRemove -> "OK removes it. Up puts it back."
+                lifted != null -> "Move with the arrows, OK to drop. Down past the last row to remove it."
+                else -> "OK picks a tile up to move or remove it."
+            }, style = Type.small)
             // One parent for every tile (not a Row per line): a tile moved to another line is
             // the same node, so it keeps focus. With a Row per line it was rebuilt, focus fell
             // out of the panel and the next arrows went astray.
@@ -340,6 +361,14 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
                 val id = lifted ?: return@onPreviewKeyEvent false
                 val i = tiles.indexOf(id)
                 if (i < 0) { lifted = null; return@onPreviewKeyEvent false }
+                if (toRemove) {
+                    // On the Remove box: Up puts it back, other arrows do nothing (OK removes it).
+                    when (e.key) {
+                        Key.DirectionUp -> { if (e.type == KeyEventType.KeyDown) toRemove = false; return@onPreviewKeyEvent true }
+                        Key.DirectionLeft, Key.DirectionRight, Key.DirectionDown -> return@onPreviewKeyEvent true
+                        else -> return@onPreviewKeyEvent false
+                    }
+                }
                 val j = when (e.key) {
                     Key.DirectionLeft -> i - 1; Key.DirectionRight -> i + 1
                     Key.DirectionUp -> i - cols; Key.DirectionDown -> i + cols
@@ -352,6 +381,8 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
                         j > tiles.lastIndex && e.key == Key.DirectionDown && i / cols < tiles.lastIndex / cols -> tiles.lastIndex
                         else -> i
                     }
+                    // Down from the last row: onto the Remove box.
+                    if (e.key == Key.DirectionDown && j > tiles.lastIndex && t == i) toRemove = true
                     if (t != i) { tiles.removeAt(i); tiles.add(t, id); save(); focusTarget = id to System.nanoTime() }
                 }
                 true
@@ -362,16 +393,9 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
                         Tile(info, lifted = lifted == id, editing = editing, modifier = tracked(id),
                             onClick = { press(id) },
                             onLong = {
-                                if (editing) {
-                                    // Remove; focus the tile that takes its place (or the one before).
-                                    // Focus goes to its neighbour first, then it's removed: focus is never
-                                    // without a home (it jumped up the panel and back, a glitch).
-                                    val at = tiles.indexOf(id)
-                                    val next = tiles.getOrNull(at + 1) ?: tiles.getOrNull(at - 1)
-                                    next?.let { runCatching { req(it).requestFocus() } }
-                                    tiles.remove(id); save(); lifted = null
-                                    next?.let { focusTarget = it to System.nanoTime() }
-                                }
+                                // In Edit tiles a hold is just OK (picks up / drops): nothing is removed
+                                // by holding; removing is moving it onto the Remove box.
+                                if (editing) press(id)
                                 else if (id == "sleep") { QuickTiles.setSleep(ctx, prefs, 0); sleep = 0 }
                                 // Lights etc.: brightness / temperature / volume panel (Edit tiles from there).
                                 else if (id.startsWith("ha:") && ha[id.removePrefix("ha:")] != null) haDetail = id.removePrefix("ha:")
@@ -381,6 +405,7 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
                 }
             }
             if (tiles.isEmpty()) Text("No tiles. Add some below.", style = Type.body)
+            if (editing && lifted != null) RemoveBox(toRemove)
         }
 
         if (editing) AddTiles(tiles, cols, apps, appTiles, ha, haClient.configured, { tracked("add:$it") }) { id, next ->
@@ -413,6 +438,24 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
                 onLaunched()
             }
         }
+    }
+}
+
+/** Where a lifted tile is moved to be removed: shown only while a tile is lifted, lit while it's on it. */
+@Composable
+private fun RemoveBox(active: Boolean) {
+    val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    LaunchedEffect(active) { if (active) runCatching { bring.bringIntoView() } }
+    val shape = RoundedCornerShape(28.dp)
+    val red = Color(0xFFE5484D)
+    Row(Modifier.fillMaxWidth().height(84.dp).bringIntoViewRequester(bring).clip(shape)
+        .background(if (active) red else Color.Transparent)
+        .border(2.dp, if (active) red else red.copy(alpha = 0.5f), shape)
+        .padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.Delete, null, tint = if (active) Color.White else red, modifier = Modifier.size(32.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(if (active) "Press OK to remove" else "Remove (move a tile down here)",
+            style = Type.label.copy(color = if (active) Color.White else red.copy(alpha = 0.9f), fontSize = 22.sp))
     }
 }
 
