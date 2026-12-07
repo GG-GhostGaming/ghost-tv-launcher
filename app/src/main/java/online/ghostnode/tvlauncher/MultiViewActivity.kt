@@ -202,12 +202,29 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
     val root = androidx.compose.ui.platform.LocalView.current.rootView
     var rect by remember(id) { mutableStateOf<IntArray?>(null) }
     LaunchedEffect(rect) { rect?.let { HdmiWindow.set(it[0], it[1], it[2], it[3]) } }
-    // Opening the stream can put the window back to full screen: say it again once it's up.
     LaunchedEffect(live) { if (live) HdmiWindow.colorRange(HdmiWindow.RANGE_LIMITED) }
-    LaunchedEffect(live) { if (live) for (d in longArrayOf(0, 400, 1500, 4000)) { delay(d); rect?.let { HdmiWindow.set(it[0], it[1], it[2], it[3], force = true) } } }
-    DisposableEffect(id) { onDispose { HdmiWindow.full(); HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO) } }
+    // The picture is covered until the hardware window has moved to this panel, then fades
+    // in: otherwise a full-screen frame shows through the hole first and then snaps to size.
+    // The same on every move (layout change, full screen).
+    val cover = remember(id) { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(live, rect) {
+        val r = rect
+        if (!live || r == null) { cover.snapTo(1f); return@LaunchedEffect }
+        if (cover.value < 1f) cover.animateTo(1f, androidx.compose.animation.core.tween(120))
+        HdmiWindow.set(r[0], r[1], r[2], r[3], force = true)
+        delay(450)
+        HdmiWindow.set(r[0], r[1], r[2], r[3], force = true)
+        delay(150)
+        cover.animateTo(0f, androidx.compose.animation.core.tween(320))
+        for (d in longArrayOf(1500, 4000)) { delay(d); HdmiWindow.set(r[0], r[1], r[2], r[3], force = true) }
+    }
+    // Leaving puts the picture back full screen (MultiViewActivity.onStop); switching inputs
+    // doesn't, or the new input would open full screen for a moment.
+    DisposableEffect(id) { onDispose { HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO) } }
     Box(Modifier.fillMaxSize().then(if (live) Modifier.drawBehind {
             drawRect(Color.Transparent, blendMode = androidx.compose.ui.graphics.BlendMode.Clear)
+            val c = cover.value
+            if (c > 0f) drawRect(Color.Black.copy(alpha = c))
         } else Modifier.background(Color.Black)), contentAlignment = Alignment.Center) {
         if (shown) AndroidView(factory = { c ->
             TvView(c).apply {
