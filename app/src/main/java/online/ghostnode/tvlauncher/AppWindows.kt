@@ -33,43 +33,75 @@ object AppWindows {
         return (pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg))?.component
     }
 
-    /** The package's task: (id, freeform?) from the window manager's dump, or null. */
-    private fun find(pkg: String): Pair<Int, Boolean>? {
-        val out = ShizukuShell.exec("dumpsys activity activities | grep -E '[*] Task\\{[^ ]+ #[0-9]+ type=standard A=[0-9]+:$pkg[ :]' | head -1").out
-        val m = Regex("#(\\d+) .*mode=(\\w+)").find(out) ?: return null
-        return m.groupValues[1].toInt() to (m.groupValues[2] == "freeform")
+    /** One of the package's tasks, from `am stack list`. */
+    private data class T(val id: Int, val top: ComponentName?, val bounds: IntArray, val freeform: Boolean)
+
+    /** The package's tasks, newest first. */
+    private fun tasksOf(pkg: String): List<T> {
+        val out = ShizukuShell.exec("am stack list").out
+        val res = mutableListOf<T>()
+        var freeform = false
+        val taskRe = Regex("""taskId=(\d+): \S+ bounds=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\].*topActivity=ComponentInfo\{([^}]+)\}""")
+        for (line in out.lineSequence()) {
+            if (line.startsWith("RootTask")) freeform = false
+            if ("mWindowingMode=" in line && line.trimStart().startsWith("configuration")) freeform = "mWindowingMode=freeform" in line
+            val m = taskRe.find(line) ?: continue
+            val top = ComponentName.unflattenFromString(m.groupValues[6])
+            if (top?.packageName != pkg) continue
+            res += T(m.groupValues[1].toInt(), top, IntArray(4) { m.groupValues[2 + it].toInt() }, freeform)
+        }
+        return res.sortedByDescending { it.id }
     }
+
+    /** The package's task: (id, freeform?), or null. */
+    private fun find(pkg: String): Pair<Int, Boolean>? = tasksOf(pkg).firstOrNull()?.let { it.id to it.freeform }
 
     /** Why the last [place] failed, for the pane to show. */
     @Volatile var lastError: String? = null
 
+    /** Starts [comp] full-size as a window and waits for the package's task to settle. */
+    private fun open(ctx: Context, pkg: String, comp: ComponentName): T? {
+        if (!startFull(ctx, comp)) ShizukuShell.exec("am start --windowingMode $FREEFORM -n ${comp.flattenToShortString()}")
+        var t: T? = null
+        for (i in 0 until 20) { Thread.sleep(150); t = tasksOf(pkg).firstOrNull(); if (t != null) break }
+        // A splash screen may hand over to the real screen in a new task: look again.
+        Thread.sleep(1500)
+        return tasksOf(pkg).firstOrNull() ?: t
+    }
+
     /**
      * Opens [pkg] as a window over [rect] (screen px: l, t, r, b), or moves its window
      * there. Returns the task id, or null if it couldn't ([lastError] says why).
-     * Apps that open through a splash screen which starts the real screen in a new task
-     * (SmartTube) end up full screen: Android gives that task no window, and moving it into
-     * one by hand (nesting tasks) leaves the TV's window manager in a broken state, so
-     * those are closed again and reported instead.
+     * Many apps open through a splash screen that starts the real screen in a new task
+     * (YouTube, SmartTube): that task doesn't get the full-screen start size (or isn't a
+     * window at all), so it's closed and the real screen is started directly instead.
+     * Moving a task into a window by hand (nesting tasks) leaves the TV's window manager
+     * broken, so that is never done; an app that still won't open in a window is closed
+     * and reported.
      */
+    @Synchronized
     fun place(ctx: Context, pkg: String, rect: IntArray): Int? {
         lastError = null
         val comp = component(ctx, pkg) ?: return null
-        var t = find(pkg)
-        if (t == null || !t.second) {
+        var t = tasksOf(pkg).firstOrNull()
+        if (t == null || !t.freeform) {
             // Not open, or open full screen: (re)open it as a window. A full-screen task of
             // the app is closed first (its window can't change mode from here).
-            if (t != null) ShizukuShell.exec("am stack remove ${t.first}")
+            for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
             fixedSize(pkg)
-            if (!startFull(ctx, comp)) ShizukuShell.exec("am start --windowingMode $FREEFORM -n ${comp.flattenToShortString()}")
-            for (i in 0 until 20) { Thread.sleep(150); t = find(pkg); if (t != null) break }
-            // A splash screen may hand over to the real screen in a new task: look again.
-            Thread.sleep(1500); t = find(pkg) ?: t
+            t = open(ctx, pkg, comp)
+            val top = t?.top
+            if (t != null && top != null && top != comp && (!t.freeform || !isFull(t.bounds))) {
+                Log.i(TAG, "$pkg handed over to ${top.flattenToShortString()} in task ${t.id}: starting that directly")
+                for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
+                t = if (startFull(ctx, top)) { Thread.sleep(1500); tasksOf(pkg).firstOrNull() } else open(ctx, pkg, comp)
+            }
         }
-        val id = t?.first ?: run { Log.w(TAG, "no task for $pkg"); lastError = "It didn't open"; return null }
-        if (!t.second) {
-            Log.w(TAG, "$pkg opened full screen (splash screen into a new task): closing it")
-            ShizukuShell.exec("am stack remove $id")
-            lastError = "This app won't open in a window (it starts through its own splash screen)"
+        val id = t?.id ?: run { Log.w(TAG, "no task for $pkg"); lastError = "It didn't open"; return null }
+        if (!t.freeform) {
+            Log.w(TAG, "$pkg opened full screen: closing it")
+            for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
+            lastError = "This app won't open in a window"
             return null
         }
         ShizukuShell.exec("am task resize $id ${rect[0]} ${rect[1]} ${rect[2]} ${rect[3]}")
@@ -77,6 +109,8 @@ object AppWindows {
         Log.i(TAG, "$pkg task $id at ${rect.joinToString()}")
         return id
     }
+
+    private fun isFull(b: IntArray) = b[0] <= 0 && b[1] <= 0 && b[2] - b[0] >= 1900 && b[3] - b[1] >= 1060
 
     private val fixed = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
