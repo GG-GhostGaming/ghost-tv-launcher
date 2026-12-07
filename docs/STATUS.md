@@ -243,3 +243,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 122: adb-only test hook holdok <ms>: Ghost TV sends itself a held OK (down, repeats, up) to check hold behaviour exactly as the remote does it.
 - Build 123: Hold OK guarded app-wide (HoldGuard): after a hold acts, every OK event belongs to it until OK is quiet for 0.5 s, so one hold can't act twice whatever the remote sends (build 121's per-item check still let a held OK wipe tile after tile in Edit tiles on the real remote). OK events are logged (GhostHold) to see what the remote sends.
 - Build 124: Edit tiles: removing (or adding) a tile moves focus to its neighbour first, then changes the list, so focus never drops out and jumps up the panel and back.
+- Build 125: The Edit tiles button now puts focus on the first tile (it stayed on the button, which the Add list pushes to the bottom of the panel, so Down did nothing until Up).

@@ -388,7 +388,9 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
             Text("Ghost TV", style = Type.label.copy(fontSize = 24.sp, color = TextMid), modifier = Modifier.weight(1f).padding(start = 12.dp))
             Chip(if (editing) Icons.Rounded.Check else Icons.Rounded.Edit, if (editing) "Done" else "Edit tiles") {
                 editing = !editing; lifted = null
-                if (!editing) tiles.firstOrNull()?.let { focusTarget = it to System.nanoTime() }
+                // Either way, onto the first tile. (Into Edit tiles it stayed on this button, which
+                // the Add list pushes to the very bottom: Down had nowhere to go until you pressed Up.)
+                tiles.firstOrNull()?.let { focusTarget = it to System.nanoTime() }
             }
             if (!editing) Chip(Icons.Rounded.Tune, "Panel options") {
                 ctx.startActivity(Intent(ctx, MainActivity::class.java).putExtra("tab", "Settings").putExtra("settings_page", "QuickPanel")
