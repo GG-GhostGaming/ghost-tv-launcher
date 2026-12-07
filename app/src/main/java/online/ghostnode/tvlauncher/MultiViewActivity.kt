@@ -537,13 +537,9 @@ private fun AppPanel(pkg: String, shown: Boolean, inside: Boolean) {
             }
         }
         .then(if (open) Modifier.drawBehind {
-            // The app's window is the biggest 16:9 area centred in the pane (AppWindows): cut
-            // just that, with the selector's rounded corners.
-            val w = size.width; val h = size.height
-            val fw = if (w * 9 > h * 16) h * 16 / 9 else w
-            val fh = if (w * 9 > h * 16) h else w * 9 / 16
-            drawRoundRect(Color.Transparent, topLeft = androidx.compose.ui.geometry.Offset((w - fw) / 2, (h - fh) / 2),
-                size = androidx.compose.ui.geometry.Size(fw, fh), cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
+            // The app's window fills the pane (AppWindows): cut it out, with the selector's
+            // rounded corners.
+            drawRoundRect(Color.Transparent, cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
                 blendMode = androidx.compose.ui.graphics.BlendMode.Clear)
         } else Modifier),
         contentAlignment = Alignment.Center) {

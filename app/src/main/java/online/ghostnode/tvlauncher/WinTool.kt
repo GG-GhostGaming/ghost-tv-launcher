@@ -10,6 +10,8 @@ package online.ghostnode.tvlauncher
  *
  *   tasks                  list tasks: id mode bounds top-activity
  *   win <id> <l> <t> <r> <b>   make task <id> a freeform window at those bounds
+ *   restart <id>           restart task <id>'s app in place, so it lays itself out again for
+ *                          the window's current size (Android's size-compat "restart" button)
  */
 object WinTool {
     private const val FREEFORM = 5
@@ -33,7 +35,16 @@ object WinTool {
                     org.javaClass.methods.first { it.name == "applyTransaction" && it.parameterTypes.size == 1 }.invoke(org, wct)
                     println("OK $id")
                 }
-                else -> println("ERR usage: tasks | win <id> <l> <t> <r> <b>")
+                "restart" -> {
+                    val id = args[1].toInt()
+                    val t = tasks().firstOrNull { field(it, "taskId") == id } ?: run { println("ERR no task $id"); return }
+                    val token = field(t, "token")
+                    val wo = atm().javaClass.getMethod("getWindowOrganizerController").invoke(atm())
+                    val to = wo.javaClass.getMethod("getTaskOrganizerController").invoke(wo)
+                    to.javaClass.methods.first { it.name == "restartTaskTopActivityProcessIfVisible" }.invoke(to, token)
+                    println("OK $id")
+                }
+                else -> println("ERR usage: tasks | win <id> <l> <t> <r> <b> | restart <id>")
             }
         } catch (t: Throwable) {
             println("ERR $t"); (t.cause ?: t).printStackTrace(System.out)

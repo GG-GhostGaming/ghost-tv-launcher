@@ -143,6 +143,14 @@ object AgentBadge {
         }.onFailure { Log.w("GhostAgent", "chime", it) }
     }
 
+    /** Puts the badge back on top (another overlay, like [LaunchCover], went over it). */
+    fun raise() { main.post {
+        val v = view ?: return@post
+        val wm = HeadsUp.service?.getSystemService(WindowManager::class.java) ?: return@post
+        runCatching { val lp = v.layoutParams; wm.removeView(v); wm.addView(v, lp) }
+            .onFailure { Log.w("GhostAgent", "raise", it) }
+    } }
+
     fun hide() { main.post {
         main.removeCallbacks(autoHide)
         pulse?.cancel(); pulse = null
