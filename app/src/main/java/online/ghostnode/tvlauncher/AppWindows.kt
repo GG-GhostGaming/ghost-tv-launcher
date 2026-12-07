@@ -7,8 +7,11 @@ import android.util.Log
 
 /**
  * Other apps inside Multiview panes, as Android "freeform" windows that Ghost TV places
- * exactly over a pane (needs the TV's developer settings enable_freeform_support=1 and
- * force_resizable_activities=1, read at boot). Multiview sits on top, see-through where an
+ * exactly over a pane (needs the TV's developer settings enable_freeform_support=1, read at
+ * boot, and enable_non_resizable_multi_window=1). Each app is shrunk as a whole picture, not
+ * re-laid out for the small window: it's marked fixed-size (Android's FORCE_NON_RESIZE_APP
+ * compat switch, so force_resizable_activities must be 0) and started at full-screen size,
+ * so when the window is made pane-sized Android scales it down (size-compat mode). Multiview sits on top, see-through where an
  * app pane is, so the app shows through; going into the pane brings the app's window to
  * the front, so it gets the remote's keys. All through the shell (Shizuku): `am start
  * --windowingMode 5` (freeform), `am task resize`, and `am stack remove` when Multiview
@@ -56,7 +59,8 @@ object AppWindows {
             // Not open, or open full screen: (re)open it as a window. A full-screen task of
             // the app is closed first (its window can't change mode from here).
             if (t != null) ShizukuShell.exec("am stack remove ${t.first}")
-            ShizukuShell.exec("am start --windowingMode $FREEFORM -n ${comp.flattenToShortString()}")
+            fixedSize(pkg)
+            if (!startFull(ctx, comp)) ShizukuShell.exec("am start --windowingMode $FREEFORM -n ${comp.flattenToShortString()}")
             for (i in 0 until 20) { Thread.sleep(150); t = find(pkg); if (t != null) break }
             // A splash screen may hand over to the real screen in a new task: look again.
             Thread.sleep(1500); t = find(pkg) ?: t
@@ -73,6 +77,33 @@ object AppWindows {
         Log.i(TAG, "$pkg task $id at ${rect.joinToString()}")
         return id
     }
+
+    private val fixed = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    /** Marks [pkg] fixed-size, so a smaller window scales it down instead of re-laying it out. */
+    private fun fixedSize(pkg: String) {
+        if (!fixed.add(pkg)) return
+        ShizukuShell.exec("settings put global force_resizable_activities 0; settings put global enable_non_resizable_multi_window 1; am compat enable FORCE_NON_RESIZE_APP $pkg")
+    }
+
+    /**
+     * Starts [comp] as a window the size of the whole screen: the size the app lays itself
+     * out for, which Android then keeps and scales from. `am start` can't give a size, so
+     * Ghost TV starts it itself, with the launch bounds and the window mode in the options.
+     */
+    private fun startFull(ctx: Context, comp: ComponentName): Boolean = runCatching {
+        val m = ctx.resources.displayMetrics
+        val dm = (ctx.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager)
+            .getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        val size = android.graphics.Point().also { @Suppress("DEPRECATION") dm.getRealSize(it) }
+        val b = android.app.ActivityOptions.makeBasic()
+            .setLaunchBounds(android.graphics.Rect(0, 0, size.x.takeIf { it > 0 } ?: m.widthPixels, size.y.takeIf { it > 0 } ?: m.heightPixels))
+            .toBundle()
+        b.putInt("android.activity.windowingMode", FREEFORM)
+        ctx.startActivity(Intent(Intent.ACTION_MAIN).setComponent(comp).addCategory(Intent.CATEGORY_LAUNCHER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), b)
+        true
+    }.onFailure { Log.w(TAG, "start ${comp.flattenToShortString()}", it) }.getOrDefault(false)
 
     /** Still open? */
     fun alive(pkg: String): Boolean = find(pkg) != null

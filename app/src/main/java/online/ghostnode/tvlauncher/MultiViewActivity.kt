@@ -410,9 +410,11 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
     // Leaving puts the picture back full screen (MultiViewActivity.onStop); switching inputs
     // doesn't, or the new input would open full screen for a moment.
     Box(Modifier.fillMaxSize().then(if (live) Modifier.drawBehind {
-            drawRect(Color.Transparent, blendMode = androidx.compose.ui.graphics.BlendMode.Clear)
+            // Rounded like the pane's frame: the corners keep the pane's colour over the picture.
+            val cr = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx())
+            drawRoundRect(Color.Transparent, cornerRadius = cr, blendMode = androidx.compose.ui.graphics.BlendMode.Clear)
             val c = cover.value
-            if (c > 0f) drawRect(Color.Black.copy(alpha = c))
+            if (c > 0f) drawRoundRect(Color.Black.copy(alpha = c), cornerRadius = cr)
         } else Modifier.background(Color.Black)), contentAlignment = Alignment.Center) {
         // Only an input with something on it is opened: while an input with no signal is held
         // open, TCL's no-signal power saving turns the whole backlight down to ~30% (any
@@ -533,7 +535,7 @@ private fun AppPanel(pkg: String, shown: Boolean, inside: Boolean) {
                 if (!r.contentEquals(rect)) rect = r
             }
         }
-        .then(if (open) Modifier.drawBehind { drawRect(Color.Transparent, blendMode = androidx.compose.ui.graphics.BlendMode.Clear) } else Modifier),
+        .then(if (open) Modifier.drawBehind { drawRoundRect(Color.Transparent, cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()), blendMode = androidx.compose.ui.graphics.BlendMode.Clear) } else Modifier),
         contentAlignment = Alignment.Center) {
         if (!open) Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Rounded.Apps, null, tint = TextMid, modifier = Modifier.size(56.dp))
