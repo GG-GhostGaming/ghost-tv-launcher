@@ -214,7 +214,7 @@ object AppWindows {
      * (its pane shows "Opening…") until it's ready. Android creates an activity started that way
      * but doesn't run it until it next works out what's visible: bringing Multiview (or the app
      * pane you're in) forward again does that. Returns the app's newest task once one of its own
-     * windows has drawn, or after 15 s whatever it has (maybe a full-screen task: its splash
+     * windows has drawn, or after 25 s whatever it has (maybe a full-screen task: its splash
      * screen handed over to one); null if it didn't start.
      */
     private fun openBehind(ctx: Context, pkg: String, launch: Intent, bounds: IntArray, g: Int): T? {
@@ -232,7 +232,7 @@ object AppWindows {
         var kicks = 0; var ok = 0
         while (g == gen) {
             val el = android.os.SystemClock.uptimeMillis() - t0
-            if (el > 15_000) break
+            if (el > 25_000) break
             if ((kicks == 0 && el > 300) || (kicks == 1 && el > 3000) || (kicks == 2 && el > 7000)) { kicks++; kick(ctx) }
             val ws = windowsOf(pkg)
             val ready = ws.none { it.second } && ws.any { it.first !in before && it.third == "HAS_DRAWN" }
@@ -251,6 +251,10 @@ object AppWindows {
 
     /** Has Android work out what's visible again ([openBehind]), leaving you where you are. */
     private fun kick(ctx: Context) {
+        // Opened from Home, Home's screen is still there under Multiview, and the app was created
+        // under it: hidden, so never started. Home goes to the bottom, under the apps.
+        val out = winTool(ctx, "homeback")
+        if (!out.startsWith("OK")) Log.w(TAG, "WinTool homeback: $out")
         val here = active
         if (MultiViewActivity.inAppPane && here != null) focus(ctx, here) else MultiViewActivity.open(ctx)
     }

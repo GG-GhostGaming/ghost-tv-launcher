@@ -12,6 +12,9 @@ package online.ghostnode.tvlauncher
  *   win <id> <l> <t> <r> <b>   make task <id> a freeform window at those bounds
  *   restart <id>           restart task <id>'s app in place, so it lays itself out again for
  *                          the window's current size (Android's size-compat "restart" button)
+ *   homeback               move the Home screen's root task to the bottom, under app windows
+ *                          (an app opened behind Multiview is otherwise created under Home,
+ *                          which hides it, so Android never starts it)
  */
 object WinTool {
     private const val FREEFORM = 5
@@ -44,7 +47,20 @@ object WinTool {
                     to.javaClass.methods.first { it.name == "restartTaskTopActivityProcessIfVisible" }.invoke(to, token)
                     println("OK $id")
                 }
-                else -> println("ERR usage: tasks | win <id> <l> <t> <r> <b> | restart <id>")
+                "homeback" -> {
+                    val wo = atm().javaClass.getMethod("getWindowOrganizerController").invoke(atm())
+                    val to = wo.javaClass.getMethod("getTaskOrganizerController").invoke(wo)
+                    @Suppress("UNCHECKED_CAST")
+                    val roots = to.javaClass.methods.first { it.name == "getRootTasks" }.invoke(to, 0, intArrayOf(2 /* ACTIVITY_TYPE_HOME */)) as List<Any>
+                    if (roots.isEmpty()) { println("OK none"); return }
+                    val wctCls = Class.forName("android.window.WindowContainerTransaction")
+                    val tokCls = Class.forName("android.window.WindowContainerToken")
+                    val wct = wctCls.getConstructor().newInstance()
+                    for (r in roots) wctCls.getMethod("reorder", tokCls, Boolean::class.javaPrimitiveType).invoke(wct, field(r, "token"), false)
+                    wo.javaClass.methods.first { it.name == "applyTransaction" && it.parameterTypes.size == 1 }.invoke(wo, wct)
+                    println("OK ${roots.map { field(it, "taskId") }}")
+                }
+                else -> println("ERR usage: tasks | win <id> <l> <t> <r> <b> | restart <id> | homeback")
             }
         } catch (t: Throwable) {
             println("ERR $t"); (t.cause ?: t).printStackTrace(System.out)
