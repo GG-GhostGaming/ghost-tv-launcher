@@ -24,6 +24,19 @@ class Prefs(ctx: Context) {
         get() = p.getStringSet("hidden", emptySet())!!
         set(v) = p.edit().putStringSet("hidden", v).apply()
 
+    // Multiview apps: the only apps a pane can show. They're kept off Home and Apps (apart from
+    // the normal hidden apps) unless also listed in mvOnHome. mvSeeded: the list was started
+    // from the apps already in panes (once, when this list was added).
+    var mvApps: Set<String>
+        get() = p.getStringSet("mv_apps", emptySet())!!
+        set(v) = p.edit().putStringSet("mv_apps", v).apply()
+    var mvOnHome: Set<String>
+        get() = p.getStringSet("mv_on_home", emptySet())!!
+        set(v) = p.edit().putStringSet("mv_on_home", v).apply()
+    var mvSeeded: Boolean
+        get() = p.getBoolean("mv_seeded", false)
+        set(v) = p.edit().putBoolean("mv_seeded", v).apply()
+
     // Jellyfin
     var jfServer: String
         get() = p.getString("jf_server", "")!!

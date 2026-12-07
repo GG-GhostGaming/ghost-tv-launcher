@@ -14,6 +14,8 @@ data class AppEntry(
     val icon: ImageBitmap,
     val banner: ImageBitmap?,
     val launch: Intent,
+    /** A TV app (has a TV launcher entry); false = a phone or tablet app. */
+    val tv: Boolean,
 )
 
 /** Loads launchable apps once and caches bitmaps (decoded at display size). */
@@ -37,7 +39,7 @@ object Apps {
                 val launch = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg) ?: continue
                 val ai = ri.activityInfo.applicationInfo
                 val banner = (ri.activityInfo.loadBanner(pm) ?: ai.loadBanner(pm))?.bmp(320, 180)
-                val e = AppEntry(pkg, ri.loadLabel(pm).toString(), ri.loadIcon(pm).bmp(176, 176), banner, launch)
+                val e = AppEntry(pkg, ri.loadLabel(pm).toString(), ri.loadIcon(pm).bmp(176, 176), banner, launch, isTv(ctx, pkg))
                 cache[pkg] = e
                 out.add(e)
             }
@@ -47,9 +49,22 @@ object Apps {
 
     fun invalidate() = cache.clear()
 
-    /** Pinned apps first (in saved order), then the rest. Hidden apps removed. */
+    /**
+     * TV app or phone/tablet app. Google Play only gives an app to TVs if it has a TV launcher
+     * entry (Android's LEANBACK_LAUNCHER category), so that entry is what makes a TV app; apps
+     * built for both (a file manager, say) count as TV apps. A phone or tablet app has only the
+     * ordinary launcher entry. Phone apps resize like any window, so in a Multiview pane they
+     * lay themselves out for it; TV apps assume the whole screen and are scaled into the pane.
+     */
+    fun isTv(ctx: Context, pkg: String): Boolean =
+        ctx.packageManager.getLeanbackLaunchIntentForPackage(pkg) != null
+
+    /** Multiview apps that are kept off Home and Apps. */
+    fun mvOnly(prefs: Prefs): Set<String> = prefs.mvApps - prefs.mvOnHome
+
+    /** Pinned apps first (in saved order), then the rest. Hidden apps and Multiview-only apps removed. */
     fun ordered(all: List<AppEntry>, prefs: Prefs): List<AppEntry> {
-        val hidden = prefs.hidden
+        val hidden = prefs.hidden + mvOnly(prefs)
         val byPkg = all.associateBy { it.pkg }
         val pinned = prefs.pinned.mapNotNull { byPkg[it] }.filter { it.pkg !in hidden }
         val rest = all.filter { it.pkg !in hidden && it.pkg !in prefs.pinned }

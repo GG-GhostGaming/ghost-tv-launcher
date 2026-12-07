@@ -183,6 +183,12 @@ private class MvState(private val prefs: Prefs, inputs: List<Hdmi>) {
             // First time: the first connected HDMI next to the clock.
             add(inputs.firstOrNull { it.state == 0 }?.let { "hdmi:${it.id}" } ?: INFO); add(INFO); add(EMPTY); add(EMPTY)
         } else addAll((saved + List(4) { EMPTY }).take(4))
+        // When the Multiview apps list was added: start it with the apps already in panes,
+        // and keep them on Home (they were ordinary apps until now).
+        if (!prefs.mvSeeded) {
+            val inPanes = filter { it.startsWith("app:") }.map { it.removePrefix("app:") }.toSet()
+            prefs.mvApps = prefs.mvApps + inPanes; prefs.mvOnHome = prefs.mvOnHome + inPanes; prefs.mvSeeded = true
+        }
     }
     var zoomed by mutableStateOf<Int?>(null)
 
@@ -591,7 +597,10 @@ private fun InfoPanel(inputs: List<Hdmi>) {
 @Composable
 private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> Unit, onLeave: () -> Unit, onEnter: () -> Unit) {
     val mctx = LocalContext.current
-    val apps = remember { runCatching { Apps.ordered(Apps.load(mctx), Prefs(mctx)) }.getOrDefault(emptyList()).filter { it.pkg != mctx.packageName } }
+    // Only the Multiview apps (Settings > Multiview apps), phone and tablet apps first.
+    val mvApps = remember { Prefs(mctx).mvApps }
+    val apps = remember { runCatching { Apps.load(mctx) }.getOrDefault(emptyList())
+        .filter { it.pkg != mctx.packageName && it.pkg in mvApps }.sortedBy { it.tv } }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
     val grid = androidx.compose.ui.platform.LocalDensity.current
@@ -622,7 +631,10 @@ private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> 
                     selected = st.panels[slot] == "hdmi:${i.id}") { st.set(slot, "hdmi:${i.id}"); onDone() }
                 opt(Icons.Rounded.Home, "Home screen", "Your Home, scaled to fit", selected = st.panels[slot] == HOME) { st.set(slot, HOME); onDone() }
                 Text("Apps", style = Type.rowTitle, modifier = Modifier.padding(top = 10.dp))
-                for (a in apps) opt(Icons.Rounded.Apps, a.label, "In a window in this pane", selected = st.panels[slot] == "app:${a.pkg}") {
+                if (apps.isEmpty()) Text("No Multiview apps yet. Add them in Ghost TV Settings > Multiview apps.", style = Type.body)
+                for (a in apps) opt(if (a.tv) Icons.Rounded.Tv else Icons.Rounded.TabletAndroid, a.label,
+                    if (a.tv) "TV app · scaled to fit the pane" else "Phone/tablet app · fits itself to the pane",
+                    selected = st.panels[slot] == "app:${a.pkg}") {
                     // One window per app.
                     for (i in st.panels.indices) if (i != slot && st.panels[i] == "app:${a.pkg}") st.panels[i] = EMPTY
                     st.set(slot, "app:${a.pkg}"); onDone()

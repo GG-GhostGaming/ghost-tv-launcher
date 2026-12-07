@@ -92,6 +92,7 @@ object AppWindows {
         val pm = ctx.packageManager
         val launch = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg) ?: return null
         val have = tasksOf(pkg).firstOrNull()
+        if (!Apps.isTv(ctx, pkg)) return placePhone(ctx, pkg, launch, rect, g, have)
         if (have != null && have.freeform && tasks[pkg] == have.id) {
             // Already a window: the same shape just moves/scales; another shape lays it out again.
             if (sameShape(shapes[pkg], rect)) {
@@ -129,6 +130,49 @@ object AppWindows {
             }
         }
     }
+
+    /**
+     * A phone or tablet app: those resize like any window, so it opens straight into the pane
+     * as a window of the pane's size and lays itself out for it. No fixed-size switch, no
+     * restart, and no full-screen moment (which stopped the other panes' apps for a second).
+     */
+    private fun placePhone(ctx: Context, pkg: String, launch: Intent, rect: IntArray, g: Int, have: T?): Int? {
+        if (have != null && have.freeform && tasks[pkg] == have.id) {
+            if (!placed[pkg].contentEquals(rect)) resize(pkg, have.id, rect)
+            return have.id
+        }
+        return LaunchCover.during(ctx) {
+            // Was it a TV app's fixed-size switch before (a test install)? Off again.
+            if (fixed.remove(pkg) || unfixed.add(pkg)) ShizukuShell.exec("am compat reset FORCE_NON_RESIZE_APP $pkg")
+            for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
+            val opts = android.app.ActivityOptions.makeBasic()
+                .setLaunchBounds(android.graphics.Rect(rect[0], rect[1], rect[2], rect[3])).toBundle()
+                // ActivityOptions.setLaunchWindowingMode is hidden from apps; its bundle key works.
+                .apply { putInt("android.activity.windowingMode", FREEFORM) }
+            val started = runCatching { ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts) }
+                .onFailure { Log.w(TAG, "start $pkg", it) }.isSuccess
+            val t = if (started) settle(pkg) else null
+            when {
+                !started -> { lastError = "It didn't open"; null }
+                g != gen -> { for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}"); null }
+                t == null -> { lastError = "It didn't open"; null }
+                else -> {
+                    // A splash screen's hand-over task may have come up full screen: make it a window.
+                    if (!t.freeform) {
+                        val out = winTool(ctx, "win ${t.id} ${rect[0]} ${rect[1]} ${rect[2]} ${rect[3]}")
+                        if (!out.startsWith("OK")) Log.w(TAG, "WinTool win for $pkg: $out")
+                    }
+                    shapes[pkg] = rect
+                    ShizukuShell.exec("am task resize ${t.id} ${rect[0]} ${rect[1]} ${rect[2] - 2} ${rect[3] - 2}")
+                    resize(pkg, t.id, rect)
+                    Log.i(TAG, "$pkg is a phone/tablet app: opened as a window, no restart")
+                    if (!MultiViewActivity.inAppPane) MultiViewActivity.open(ctx)
+                    t.id
+                }
+            }
+        }
+    }
+    private val unfixed = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
     /** Pane each app was last laid out for (its shape). */
     private val shapes = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
