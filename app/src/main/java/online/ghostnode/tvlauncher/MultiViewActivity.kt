@@ -68,6 +68,11 @@ class MultiViewActivity : ComponentActivity() {
         const val TAG = "GhostMulti"
         /** Between create and destroy: Home doesn't restore picture settings meanwhile. */
         @Volatile var running = false
+        /** On screen (started): a Home pane may take play requests. */
+        @Volatile var foreground = false
+        private var instance: MultiViewActivity? = null
+        /** Full Home came up: Multiview, left behind an app, ends (Home restores the picture). */
+        fun closeIfOpen() { instance?.let { if (!it.isFinishing) it.finish() }; instance = null; running = false }
         fun open(ctx: Context) = ctx.startActivity(Intent(ctx, MultiViewActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
@@ -77,7 +82,7 @@ class MultiViewActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        running = true
+        running = true; instance = this
         val prefs = Prefs(this)
         // See-through window: the HDMI picture lives on the hardware video plane under
         // every app window, so the HDMI panel is a hole cut through to it.
@@ -97,13 +102,14 @@ class MultiViewActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() { super.onStart(); shown = true }
-    // Left without the closing screen (Home, another app): close for good. Home then puts
-    // the picture settings back (PqRestore), and coming back sets them up again.
+    override fun onStart() { super.onStart(); shown = true; foreground = true }
+    // Multiview stands in for Home while it's open: an app opened from it comes back here on
+    // Back (HDMI let go meanwhile). The Home button ends it (MainActivity: closeIfOpen), and
+    // Home puts the picture settings back (PqRestore).
     // Not running from the moment it's leaving: Home resumes (and restores) before onDestroy.
     override fun onPause() { if (isFinishing) running = false; super.onPause() }
-    override fun onStop() { super.onStop(); running = false; shown = false; HdmiWindow.full(); if (!isFinishing) finish() }
-    override fun onDestroy() { HdmiWindow.full(); running = false; super.onDestroy() }
+    override fun onStop() { super.onStop(); foreground = false; shown = false; HdmiWindow.full() }
+    override fun onDestroy() { HdmiWindow.full(); running = false; if (instance === this) instance = null; super.onDestroy() }
 }
 
 // ---- Layouts and panels -------------------------------------------------------------
@@ -166,12 +172,15 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
     var menuFor by remember { mutableStateOf<Int?>(null) }
     // Choosing: the arrows move a blinking ring between panes, OK opens the pane's menu,
     // OK twice goes into the pane. In a pane: keys work inside it, Back twice comes out.
-    // Choosing, Back twice leaves Multiview.
+    // Choosing, Back does nothing (Multiview stands in for Home); the Home button leaves.
     var sel by remember { mutableIntStateOf(0) }
     var entered by remember { mutableStateOf<Int?>(null) }
     val rootFocus = remember { FocusRequester() }
     var lastBack by remember { mutableLongStateOf(0L) }
     var okJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var backJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    /** What's playing in which Home pane (slot index). */
+    val plays = remember { mutableStateMapOf<Int, PanePlay.Req>() }
     val scope = rememberCoroutineScope()
     // Inputs plugged in / woken up meanwhile.
     LaunchedEffect(Unit) { while (true) { delay(5000); inputs = hdmiInputs(ctx) } }
@@ -185,12 +194,29 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
         val now = android.os.SystemClock.uptimeMillis()
         val twice = now - lastBack < 650
         lastBack = if (twice) 0L else now
+        val e = entered
         when {
-            entered != null -> if (twice) entered = null
+            // Twice: out of the pane (a video in it keeps playing). Once, with a video
+            // playing in it: the video stops (unless a second Back follows).
+            e != null -> if (twice) { backJob?.cancel(); entered = null }
+                else if (plays[e] != null) backJob = scope.launch { delay(650); plays.remove(e) }
             st.zoomed != null -> { st.zoomed = null; lastBack = 0L }
-            twice -> onExit() // Home puts the picture settings back, in the background (PqRestore)
+            // Choosing panes: Multiview is Home for now, and Back on Home does nothing.
+            // The Home button (or "Leave Multiview" in a pane's menu) leaves.
         }
     }
+    // While you're in a Home pane, Ghost TV's player opens in it (PlayerActivity.start).
+    val enteredHome = entered?.takeIf { st.panels[it] == HOME }
+    DisposableEffect(enteredHome) {
+        val slot = enteredHome
+        PanePlay.handler = if (slot == null) null else { r ->
+            if (!MultiViewActivity.foreground) false
+            else { android.os.Handler(android.os.Looper.getMainLooper()).post { plays[slot] = r }; true }
+        }
+        onDispose { PanePlay.handler = null }
+    }
+    // A pane changed to something else: its video ends.
+    LaunchedEffect(st.panels.toList()) { plays.keys.filter { st.panels[it] != HOME }.forEach { plays.remove(it) } }
     BackHandler { back() }
     // Choosing: the whole screen holds focus and moves the ring itself, so nothing inside a
     // pane (a Home pane's rows) can take focus until you go in.
@@ -236,6 +262,7 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
             val w = maxWidth * (s.r - s.l); val h = maxHeight * (s.b - s.t)
             key(idx) {
                 Panel(prefs, st.panels[idx], inputs, shown, ring = entered == null && sel == idx, inside = entered == idx,
+                    play = plays[idx], onPlayEnded = { plays.remove(idx) },
                     Modifier.offset(x + gap / 2, y + gap / 2).size(w - gap, h - gap))
             }
         }
@@ -256,7 +283,7 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
         }
     }
     if (phase == READY) menuFor?.let { slot ->
-        PanelMenu(st, slot, inputs, onDone = { menuFor = null })
+        PanelMenu(st, slot, inputs, onDone = { menuFor = null }, onLeave = { menuFor = null; onExit() })
     }
 }
 
@@ -283,7 +310,8 @@ private fun neighbor(slots: List<Pair<Int, Slot>>, from: Int, keyCode: Int): Int
 
 /** One slot. [ring]: the pane being chosen (blinks). [inside]: keys go into this pane. */
 @Composable
-private fun Panel(prefs: Prefs, what: String, inputs: List<Hdmi>, shown: Boolean, ring: Boolean, inside: Boolean, modifier: Modifier) {
+private fun Panel(prefs: Prefs, what: String, inputs: List<Hdmi>, shown: Boolean, ring: Boolean, inside: Boolean,
+                  play: PanePlay.Req?, onPlayEnded: () -> Unit, modifier: Modifier) {
     val shape = RoundedCornerShape(14.dp)
     val accent = LocalAccent.current
     val blink by androidx.compose.animation.core.rememberInfiniteTransition(label = "ring").animateFloat(0.25f, 1f,
@@ -295,7 +323,11 @@ private fun Panel(prefs: Prefs, what: String, inputs: List<Hdmi>, shown: Boolean
                 style = androidx.compose.ui.graphics.drawscope.Stroke(5.dp.toPx()))
         }) {
         when {
-            what == HOME -> Box(Modifier.fillMaxSize().clip(shape)) { HomePane(prefs, inside) }
+            what == HOME -> Box(Modifier.fillMaxSize().clip(shape)) {
+                // A video playing here sits over Home and takes the keys while you're in.
+                HomePane(prefs, inside && play == null)
+                if (play != null) key(play) { PanePlayer(play, focus = inside, onEnded = onPlayEnded) }
+            }
             what.startsWith("hdmi:") -> {
                 val id = what.removePrefix("hdmi:")
                 // A new input is a new TvView: an AndroidView never re-runs its factory.
@@ -453,7 +485,7 @@ private fun InfoPanel(inputs: List<Hdmi>) {
 // ---- Panel menu -----------------------------------------------------------------------
 
 @Composable
-private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> Unit) {
+private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> Unit, onLeave: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
     val grid = androidx.compose.ui.platform.LocalDensity.current
@@ -482,6 +514,8 @@ private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> 
                 Text("Layout", style = Type.rowTitle, modifier = Modifier.padding(top = 10.dp))
                 for (l in MvLayout.values()) opt(l.icon, l.label, "${l.slots.size} panel${if (l.slots.size > 1) "s" else ""}",
                     selected = st.layout == l) { st.layout(l); onDone() }
+                Spacer(Modifier.height(6.dp))
+                opt(Icons.Rounded.ExitToApp, "Leave Multiview", "Back to Home (the Home button does the same)") { onLeave() }
             }
         }
     }

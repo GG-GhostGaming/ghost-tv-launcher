@@ -85,6 +85,8 @@ class PlayerActivity : ComponentActivity() {
         var current: PlayerActivity? = null; private set
         val JF_BLUE = Color(0xFF00A4DC) // Jellyfin web accent
         fun start(ctx: Context, itemId: String, startTicks: Long) {
+            // From a Home pane in Multiview: plays in that pane.
+            if (PanePlay.handler?.invoke(PanePlay.Req(itemId, startTicks)) == true) return
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
                 .putExtra("id", itemId).putExtra("start", startTicks)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
