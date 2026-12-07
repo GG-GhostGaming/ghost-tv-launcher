@@ -29,6 +29,8 @@ object AppWindows {
     private const val SCREEN_W = 1920
     /** Tasks Ghost TV opened in panes: package -> task id. */
     private val tasks = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** Being put in a pane right now (its window isn't another app's to take in). */
+    private val placing = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
     /** Where each was last put. */
     private val placed = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
 
@@ -84,15 +86,20 @@ object AppWindows {
      * Multiview); the old full-screen ways go one at a time. Dropped if Multiview ends meanwhile.
      */
     fun place(ctx: Context, pkg: String, rect: IntArray): Int? {
+        // Not before what was open in TV mode is gone (beginSession).
+        runCatching { ready.await(10, java.util.concurrent.TimeUnit.SECONDS) }
         val g = gen
         errors.remove(pkg)
-        return synchronized(locks.getOrPut(pkg) { Any() }) {
-            when {
-                g != gen || !MultiViewActivity.running -> null
-                pkg in refused -> { errors[pkg] = NO_WINDOW; null }
-                else -> placeNow(ctx, pkg, rect, g)
+        placing += pkg
+        return try {
+            synchronized(locks.getOrPut(pkg) { Any() }) {
+                when {
+                    g != gen || !MultiViewActivity.running -> null
+                    pkg in refused -> { errors[pkg] = NO_WINDOW; null }
+                    else -> placeNow(ctx, pkg, rect, g)
+                }
             }
-        }.also { if (it != null) watch(ctx) }
+        } finally { placing -= pkg }.also { if (it != null) watch(ctx) }
     }
 
     private fun placeNow(ctx: Context, pkg: String, rect: IntArray, g: Int): Int? {
@@ -427,12 +434,53 @@ object AppWindows {
         Log.i(TAG, "closed $pkg tasks $ids")
     }
 
-    fun closeAll() { gen++; active = null; for (p in tasks.keys.toList()) close(p) }
+    fun closeAll() { gen++; active = null; homeRect = null; for (p in tasks.keys.toList()) close(p) }
+
+    // ---- Multiview is a mode of its own ----------------------------------------------------
+    // TV mode is the default and Multiview a mode: nothing crosses over. Starting it closes
+    // every app window left from TV mode (Ghost TV's own player included); ending it closes
+    // every window opened in it. What you see is what's running (system parts aside).
+
+    /** Opened once [beginSession]'s clean-up is done: panes open only after it. */
+    @Volatile private var ready = java.util.concurrent.CountDownLatch(0)
+    /** Never closed: the system's own. Home, recents and the like aren't standard tasks anyway. */
+    private val KEEP = setOf("android", "com.android.systemui")
+
+    /** Multiview starts ([keep]: its own task). */
+    fun beginSession(ctx: Context, keep: Int) {
+        Prefs(ctx).mvActive = true
+        val l = java.util.concurrent.CountDownLatch(1); ready = l
+        Thread { try { sweep(ctx, keep, "TV mode") } catch (e: Exception) { Log.w(TAG, "begin", e) } finally { l.countDown() } }.start()
+    }
+
+    /** Multiview ended (Home came back): everything it opened goes. Also after Ghost TV restarted mid-session. */
+    fun endSession(ctx: Context) {
+        val prefs = Prefs(ctx)
+        if (!prefs.mvActive) return
+        prefs.mvActive = false
+        Thread { runCatching { closeAll(); sweep(ctx, -1, "Multiview") }.onFailure { Log.w(TAG, "end", it) } }.start()
+    }
+
+    /** Closes every app task but [keep] and the system's. */
+    private fun sweep(ctx: Context, keep: Int, from: String) {
+        val gone = mutableListOf<String>()
+        for (t in allTasks()) {
+            if (!t.standard || t.id == keep || t.pkg in KEEP) continue
+            ShizukuShell.exec("am stack remove ${t.id}")
+            gone += "${t.pkg}#${t.id}"
+        }
+        seen.clear(); adopted.clear()
+        Log.i(TAG, "closed what was left from $from: $gone")
+    }
+
+    /** The Home pane you're in (px), or null: windows something there opens go into it. */
+    @Volatile var homeRect: IntArray? = null
 
     // ---- Windows opened from inside a pane go into that pane -------------------------------
 
     /** The app pane you're in (its package), or null: new windows opened then go into it. */
     @Volatile var active: String? = null
+    private const val HOME = "#home"
     /** Tasks taken into a pane that aren't its app's own: pane package -> task ids. */
     private val adopted = java.util.concurrent.ConcurrentHashMap<String, MutableList<Int>>()
     /** Tasks that were there before (not ours to move). */
@@ -471,7 +519,7 @@ object AppWindows {
         seen.clear(); runCatching { allTasks().forEach { seen += it.id } }
         Thread {
             try {
-                while (g == gen && MultiViewActivity.running && tasks.isNotEmpty()) {
+                while (g == gen && MultiViewActivity.running && (tasks.isNotEmpty() || homeRect != null)) {
                     // Every 0.6 s, or right away when a window comes up ([poke]).
                     wake.tryAcquire(600, java.util.concurrent.TimeUnit.MILLISECONDS); wake.drainPermits()
                     runCatching { synchronized(this) { if (g == gen) adoptNew(ctx) } }.onFailure { Log.w(TAG, "watch", it) }
@@ -489,8 +537,9 @@ object AppWindows {
         val mine = tasks.values.toSet() + adopted.values.flatten()
         for (t in allTasks()) {
             if (t.id in seen || t.id in mine || t.freeform || !t.standard || !t.visible || t.pkg == ctx.packageName) continue
-            val owner = if (t.pkg in tasks.keys) t.pkg else active
-            val pane = owner?.let { placed[it] }
+            if (t.pkg in placing) continue
+            val owner = if (t.pkg in tasks.keys) t.pkg else active ?: homeRect?.let { HOME }
+            val pane = owner?.let { if (it == HOME) homeRect else placed[it] }
             if (owner == null || pane == null) { seen += t.id; continue }   // not from a pane: leave it
             val out = winTool(ctx, "win ${t.id} ${pane[0]} ${pane[1]} ${pane[2]} ${pane[3]}")
             if (!out.startsWith("OK")) { Log.w(TAG, "adopt ${t.pkg} task ${t.id}: $out"); seen += t.id; continue }
@@ -498,6 +547,15 @@ object AppWindows {
             ShizukuShell.exec("am task resize ${t.id} ${pane[0]} ${pane[1]} ${pane[2]} ${pane[3]}")
             if (t.pkg == owner) tasks[owner] = t.id else adopted.getOrPut(owner) { mutableListOf() } += t.id
             Log.i(TAG, "${t.pkg} opened task ${t.id}: put in the $owner pane")
+            if (owner == HOME) {
+                // Something the Home pane opened (not its own app launching, which places the app
+                // itself): that pane's app now, on top there with the keys, closed with Multiview.
+                tasks[t.pkg] = t.id; placed[t.pkg] = pane; adopted[HOME]?.remove(t.id)
+                MultiViewActivity.homeApp.value = t.pkg
+                MultiViewActivity.inAppPane = true; active = t.pkg
+                runCatching { ctx.getSystemService(android.app.ActivityManager::class.java).moveTaskToFront(t.id, 0) }
+                continue
+            }
             // In that pane: it keeps the keys. Otherwise Multiview comes back on top.
             if (!MultiViewActivity.inAppPane) MultiViewActivity.open(ctx, quiet = true)
         }

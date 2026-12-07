@@ -52,6 +52,10 @@ class Prefs(ctx: Context) {
         val rest = p.getStringSet("mv_rects", emptySet())!!.filterNot { it.startsWith("$key=") }.toSet()
         p.edit().putStringSet("mv_rects", rest + "$key=${r.joinToString(",")}").apply()
     }
+    /** Multiview is on (or was, when Ghost TV stopped): Home ending it closes what it opened. */
+    var mvActive: Boolean
+        get() = p.getBoolean("mv_active", false)
+        set(v) = p.edit().putBoolean("mv_active", v).commit().let { }
     var mvSeeded: Boolean
         get() = p.getBoolean("mv_seeded", false)
         set(v) = p.edit().putBoolean("mv_seeded", v).apply()

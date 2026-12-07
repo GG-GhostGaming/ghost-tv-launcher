@@ -11,4 +11,13 @@ object PanePlay {
     data class Req(val id: String, val startTicks: Long, val testUrl: String? = null)
     /** Returns true if a pane took it. */
     @Volatile var handler: ((Req) -> Boolean)? = null
+    /** Opening an app (package) from a Home pane: it opens in that pane. Returns true if a pane took it. */
+    @Volatile var launch: ((String) -> Boolean)? = null
+
+    /** An app from Home: in the Home pane you're in (Multiview), else as usual, full screen. */
+    fun openApp(ctx: android.content.Context, i: android.content.Intent) {
+        val pkg = i.component?.packageName ?: i.`package`
+        if (pkg != null && launch?.invoke(pkg) == true) return
+        ctx.startActivity(i)
+    }
 }

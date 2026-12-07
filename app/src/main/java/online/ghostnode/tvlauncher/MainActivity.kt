@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         GhostLog.ensureRunning(this)
-        MultiViewActivity.closeIfOpen() // Home pressed while in Multiview: Multiview ends
+        MultiViewActivity.closeIfOpen(this) // Home pressed while in Multiview: Multiview ends
         PqRestore.check(this) // Multiview's picture settings, put back behind Home
         refreshKey++ // pick up installed/removed apps and new Jellyfin items
         // Self-heal: Home takeover enabled but the service isn't running.

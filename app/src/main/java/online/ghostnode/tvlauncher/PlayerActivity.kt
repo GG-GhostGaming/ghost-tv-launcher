@@ -87,9 +87,13 @@ class PlayerActivity : ComponentActivity() {
         fun start(ctx: Context, itemId: String, startTicks: Long) {
             // From a Home pane in Multiview: plays in that pane.
             if (PanePlay.handler?.invoke(PanePlay.Req(itemId, startTicks)) == true) return
+            stopAll()
+            // Its own full-screen task, never an old one (a player left in a Multiview pane
+            // window came back there, small, with what it had played).
+            val opts = android.app.ActivityOptions.makeBasic().toBundle().apply { putInt("android.activity.windowingMode", 1) }
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
                 .putExtra("id", itemId).putExtra("start", startTicks)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK), opts)
         }
         /**
          * The same player inside a Multiview pane: [pane] = left, top, right, bottom as
@@ -100,6 +104,7 @@ class PlayerActivity : ComponentActivity() {
             // Its own task (MULTIPLE_TASK: not Home's, which has the same affinity), as a window
             // exactly over the pane, like an app pane. It used to open in Multiview's own task,
             // over it: bringing Multiview back (its button) then closed it.
+            stopAll()
             val dm = ctx.resources.displayMetrics
             val b = android.graphics.Rect((pane[0] * dm.widthPixels).toInt(), (pane[1] * dm.heightPixels).toInt(),
                 (pane[2] * dm.widthPixels).toInt(), (pane[3] * dm.heightPixels).toInt())
@@ -113,7 +118,21 @@ class PlayerActivity : ComponentActivity() {
         /** Players open in Multiview panes (the pane shows Home again when none is left). */
         private val livePane = java.util.concurrent.atomic.AtomicInteger(0)
         /** Home pressed: a player in a pane goes with Multiview. */
-        fun closePane() { current?.let { if (it.pane != null && !it.isFinishing) it.finish() } }
+        fun closePane() { for (p in live.toList()) if (p.pane != null) p.stopNow() }
+        /**
+         * One player at a time (one decoder: two overlapping have reset this TV). Cameras will be
+         * the one exception, with their own player.
+         */
+        private val live = mutableListOf<PlayerActivity>()
+        /** Every player stops now and goes: before another opens, or a mode changes. */
+        fun stopAll() { for (p in live.toList()) p.stopNow() }
+    }
+
+    /** Stops playing right away (lets go of the decoder) and closes. */
+    private fun stopNow() {
+        live.remove(this)
+        if (::player.isInitialized) runCatching { player.stop() }
+        if (!isFinishing) finishAndRemoveTask()
     }
 
     /** Set: playing in a Multiview pane (see [startInPane]). */
@@ -140,6 +159,9 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // One player: any other stops before this one takes the decoder.
+        for (p in live.toList()) if (p !== this) p.stopNow()
+        live += this
         current = this
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         pane = intent.getFloatArrayExtra("pane")?.takeIf { it.size == 4 }
@@ -536,6 +558,7 @@ class PlayerActivity : ComponentActivity() {
         if (testUrl == null) thread { jf.reportStopped(itemId, pos, session) }
         Log.i(TAG, "release at ${player.currentPosition}ms")
         if (current === this) current = null
+        live.remove(this)
         // Its Multiview pane shows Home again.
         if (pane != null && livePane.decrementAndGet() <= 0) MultiViewActivity.panePlayer.value = null
         window.decorView.removeCallbacks(decoyTick); window.decorView.removeCallbacks(relaunch)

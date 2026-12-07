@@ -710,7 +710,7 @@ private fun AppsRow(prefs: Prefs, apps: List<AppEntry>, first: FocusRequester?, 
                             .onHoldOk { if (moving == null) menuFor = a }
                             .combinedClickable(interactionSource = null, indication = null,
                                 onLongClick = { if (moving == null) menuFor = a },
-                                onClick = { if (moving == null) ctx.startActivity(a.launch) }),
+                                onClick = { if (moving == null) online.ghostnode.tvlauncher.PanePlay.openApp(ctx, a.launch) }),
                             contentAlignment = Alignment.Center) {
                             Image(a.icon, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         }
@@ -748,7 +748,7 @@ private fun AppsTab(prefs: Prefs, apps: List<AppEntry>, onAppsChanged: () -> Uni
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusGlow(shape, edge = true)
                     .background(Surface1)
                     .onHoldOk { menuFor = a }
-                    .clickable(interactionSource = null, indication = null, onClick = { ctx.startActivity(a.launch) }),
+                    .clickable(interactionSource = null, indication = null, onClick = { online.ghostnode.tvlauncher.PanePlay.openApp(ctx, a.launch) }),
                     contentAlignment = Alignment.Center) {
                     if (a.banner != null) Image(a.banner, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     else Image(a.icon, a.label, modifier = Modifier.size(72.dp))
@@ -792,7 +792,7 @@ private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: ()
                     MenuPill(label, m) { run() }
                 }
                 if (onMove != null) opt("Move") { onDone(); onMove() }
-                opt("Open") { onDone(); ctx.startActivity(a.launch) }
+                opt("Open") { onDone(); online.ghostnode.tvlauncher.PanePlay.openApp(ctx, a.launch) }
                 if (onMove == null) opt(if (pinned) "Remove from Your apps front" else "Add to front of Your apps") {
                     prefs.pinned = if (pinned) prefs.pinned - a.pkg else listOf(a.pkg) + prefs.pinned; onDone()
                 }
