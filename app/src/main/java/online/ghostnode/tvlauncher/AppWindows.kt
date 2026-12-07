@@ -13,17 +13,20 @@ import android.util.Log
  * into the pane brings the app's window to the front, so it gets the remote's keys.
  *
  * Each app fills its pane as a whole picture, not re-laid out for a tiny window: it's marked
- * fixed-size (Android's FORCE_NON_RESIZE_APP compat switch) and opened normally full screen
- * (splash screens that hand over to a new task included); [WinTool] (Android's
- * window-organizer API, run as the shell user) turns its task into a window of the pane's
- * shape at full-screen size and restarts it in place, and the window is then shrunk onto the
- * pane, so Android scales it evenly (size-compat). [LaunchCover] hides all of that.
+ * fixed-size (Android's FORCE_NON_RESIZE_APP compat switch), opened as a window at full-screen
+ * size BEHIND Multiview ([openBehind]: Multiview keeps the keys, the pane says "Opening…"),
+ * then shrunk onto the pane, so Android scales it evenly (size-compat). An app that won't
+ * open behind goes the old way under [LaunchCover]: opened full screen, made a window of the
+ * pane's shape by [WinTool] (Android's window-organizer API, run as the shell user) and
+ * restarted in place.
  * Never by nesting tasks (`am stack move-task`): that breaks the TV's window manager.
  * `am stack remove` closes the window when Multiview ends (the app itself isn't stopped).
  */
 object AppWindows {
     private const val TAG = "GhostAppWin"
     private const val FREEFORM = 5
+    /** The TV's screen in px (Android's logical size here). */
+    private const val SCREEN_W = 1920
     /** Tasks Ghost TV opened in panes: package -> task id. */
     private val tasks = java.util.concurrent.ConcurrentHashMap<String, Int>()
     /** Where each was last put. */
@@ -107,12 +110,30 @@ object AppWindows {
             }
             return LaunchCover.during(ctx) { reshape(ctx, pkg, have.id, rect); have.id }
         }
+        // Fixed-size first (that restarts the app, so any full-screen task of it goes too), then
+        // opened behind Multiview at the size it's laid out at, just off the right edge (Android
+        // keeps a strip of it on screen, behind Multiview), and shrunk into the pane: Android
+        // scales it evenly. No full-screen moment, no restart, and you keep using Multiview.
+        fixedSize(pkg)
+        for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
+        val big = bigFor(pkg, rect)
+        val behind = openBehind(ctx, pkg, launch, intArrayOf(SCREEN_W, 0, SCREEN_W + big[2], big[3]), g)
+        if (g != gen) { Log.i(TAG, "Multiview ended while opening $pkg"); for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}"); return null }
+        if (behind != null && behind.freeform) {
+            laidOutAt[pkg] = sizes[pkg] ?: 0; shapes[pkg] = rect
+            // (One resize to a slightly different size first: Android skips a resize to the same bounds.)
+            ShizukuShell.exec("am task resize ${behind.id} ${rect[0]} ${rect[1]} ${rect[2] - 2} ${rect[3] - 2}")
+            resize(pkg, behind.id, rect)
+            // Its first frames at the new size (apps often draw a blank one, then content).
+            Thread.sleep(600)
+            Log.i(TAG, "$pkg opened behind Multiview, laid out at ${big[2]}x${big[3]}, no restart")
+            return behind.id
+        }
+        // It wouldn't (it came up full screen, e.g. its splash screen handed over to a new task):
+        // the old way, under the cover: full screen, made a window, restarted in place.
+        Log.i(TAG, "$pkg didn't open behind as a window (${behind?.let { "task ${it.id} full screen" } ?: "no task"}): the old way")
         return LaunchCover.during(ctx) {
-            // Fixed-size first (that restarts the app, so any full-screen task of it goes too),
-            // then open it normally, full screen.
-            fixedSize(pkg)
-            for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
-            val started = runCatching { ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            val started = behind != null || runCatching { ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 .onFailure { Log.w(TAG, "start $pkg", it) }.isSuccess
             val t = if (started) settle(pkg) else null
             when {
@@ -147,36 +168,70 @@ object AppWindows {
             if (!placed[pkg].contentEquals(rect)) resize(pkg, have.id, rect)
             return have.id
         }
-        return LaunchCover.during(ctx) {
-            // Was it a TV app's fixed-size switch before (a test install)? Off again.
-            if (fixed.remove(pkg) || unfixed.add(pkg)) ShizukuShell.exec("am compat reset FORCE_NON_RESIZE_APP $pkg")
-            for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
-            val opts = android.app.ActivityOptions.makeBasic()
-                .setLaunchBounds(android.graphics.Rect(rect[0], rect[1], rect[2], rect[3])).toBundle()
-                // ActivityOptions.setLaunchWindowingMode is hidden from apps; its bundle key works.
-                .apply { putInt("android.activity.windowingMode", FREEFORM) }
-            val started = runCatching { ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts) }
-                .onFailure { Log.w(TAG, "start $pkg", it) }.isSuccess
-            val t = if (started) settle(pkg) else null
-            when {
-                !started -> { lastError = "It didn't open"; null }
-                g != gen -> { for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}"); null }
-                t == null -> { lastError = "It didn't open"; null }
-                else -> {
-                    // A splash screen's hand-over task may have come up full screen: make it a window.
-                    if (!t.freeform) {
-                        val out = winTool(ctx, "win ${t.id} ${rect[0]} ${rect[1]} ${rect[2]} ${rect[3]}")
-                        if (!out.startsWith("OK")) Log.w(TAG, "WinTool win for $pkg: $out")
-                    }
-                    shapes[pkg] = rect; laidOutAt[pkg] = 100
-                    ShizukuShell.exec("am task resize ${t.id} ${rect[0]} ${rect[1]} ${rect[2] - 2} ${rect[3] - 2}")
-                    resize(pkg, t.id, rect)
-                    Log.i(TAG, "$pkg is a phone/tablet app: opened as a window, no restart")
-                    if (!MultiViewActivity.inAppPane) MultiViewActivity.open(ctx)
-                    t.id
+        // Was it a TV app's fixed-size switch before (a test install)? Off again.
+        if (fixed.remove(pkg) || unfixed.add(pkg)) ShizukuShell.exec("am compat reset FORCE_NON_RESIZE_APP $pkg")
+        for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}")
+        // Opened behind Multiview, right where the pane is.
+        val t = openBehind(ctx, pkg, launch, rect, g)
+        return when {
+            g != gen -> { for (o in tasksOf(pkg)) ShizukuShell.exec("am stack remove ${o.id}"); null }
+            t == null -> { lastError = "It didn't open"; null }
+            else -> {
+                // A splash screen's hand-over task may have come up full screen: make it a window.
+                if (!t.freeform) {
+                    val out = winTool(ctx, "win ${t.id} ${rect[0]} ${rect[1]} ${rect[2]} ${rect[3]}")
+                    if (!out.startsWith("OK")) Log.w(TAG, "WinTool win for $pkg: $out")
                 }
+                shapes[pkg] = rect; laidOutAt[pkg] = 100
+                ShizukuShell.exec("am task resize ${t.id} ${rect[0]} ${rect[1]} ${rect[2] - 2} ${rect[3] - 2}")
+                resize(pkg, t.id, rect)
+                Log.i(TAG, "$pkg is a phone/tablet app: opened as a window${if (t.freeform) " behind Multiview" else " (came up full screen first)"}, no restart")
+                if (!t.freeform && !MultiViewActivity.inAppPane) MultiViewActivity.open(ctx)
+                t.id
             }
         }
+    }
+
+    /**
+     * Starts [pkg] as a window at [bounds] BEHIND Multiview, which keeps the keys and covers it
+     * (its pane shows "Opening…") until it's ready. Android creates an activity started that way
+     * but doesn't run it until it next works out what's visible: bringing Multiview (or the app
+     * pane you're in) forward again does that. Returns the app's newest task once one of its own
+     * windows has drawn, or after 15 s whatever it has (maybe a full-screen task: its splash
+     * screen handed over to one); null if it didn't start.
+     */
+    private fun openBehind(ctx: Context, pkg: String, launch: Intent, bounds: IntArray, g: Int): T? {
+        val opts = android.app.ActivityOptions.makeBasic()
+            .setLaunchBounds(android.graphics.Rect(bounds[0], bounds[1], bounds[2], bounds[3])).toBundle().apply {
+                // Both hidden from apps (ActivityOptions.setLaunchWindowingMode / setAvoidMoveToFront); their keys work.
+                putInt("android.activity.windowingMode", FREEFORM)
+                putBoolean("android.activity.avoidMoveToFront", true)
+            }
+        val before = windowsOf(pkg).map { it.first }.toSet()
+        val started = runCatching { ctx.startActivity(Intent(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts) }
+            .onFailure { Log.w(TAG, "start $pkg", it) }.isSuccess
+        if (!started) return null
+        val t0 = android.os.SystemClock.uptimeMillis()
+        var kicks = 0; var ok = 0
+        while (g == gen) {
+            val el = android.os.SystemClock.uptimeMillis() - t0
+            if (el > 15_000) break
+            if ((kicks == 0 && el > 300) || (kicks == 1 && el > 3000) || (kicks == 2 && el > 7000)) { kicks++; kick(ctx) }
+            val ws = windowsOf(pkg)
+            val ready = ws.none { it.second } && ws.any { it.first !in before && it.third == "HAS_DRAWN" }
+            if (ready) { if (++ok >= 2) break } else ok = 0
+            Thread.sleep(150)
+        }
+        val t = tasksOf(pkg).firstOrNull()
+        Log.i(TAG, "$pkg started behind in ${android.os.SystemClock.uptimeMillis() - t0} ms (${if (ok >= 2) "drawn" else "not drawn yet"}, " +
+            "$kicks nudges): ${t?.let { "task ${it.id}${if (it.freeform) " window" else " FULL SCREEN"} at ${it.bounds.joinToString()}" } ?: "no task"}")
+        return t
+    }
+
+    /** Has Android work out what's visible again ([openBehind]), leaving you where you are. */
+    private fun kick(ctx: Context) {
+        val here = active
+        if (MultiViewActivity.inAppPane && here != null) focus(ctx, here) else MultiViewActivity.open(ctx)
     }
     private val unfixed = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
@@ -199,17 +254,8 @@ object AppWindows {
      * it evenly, so its video keeps its proportions). False if it won't become a window.
      */
     private fun reshape(ctx: Context, pkg: String, id: Int, pane: IntArray): Boolean {
-        val w = pane[2] - pane[0]; val h = pane[3] - pane[1]
-        val fill = if (w * 1080L > h * 1920L) intArrayOf(0, 0, 1920, (1920L * h / w).toInt())
-            else intArrayOf(0, 0, (1080L * w / h).toInt(), 1080)
-        // TV apps: the pane's shape filling the screen. Phone apps made smaller: the pane's size
-        // divided by the size (70% = laid out 1/0.7 as big), at most filling the screen.
-        val pct = sizes[pkg] ?: 0
-        val big = if (pct in 1..99) {
-            val bw = (w * 100L / pct).toInt(); val bh = (h * 100L / pct).toInt()
-            if (bw <= fill[2] && bh <= fill[3]) intArrayOf(0, 0, bw, bh) else fill
-        } else fill
-        laidOutAt[pkg] = pct
+        val big = bigFor(pkg, pane)
+        laidOutAt[pkg] = sizes[pkg] ?: 0
         val out = winTool(ctx, "win $id ${big[0]} ${big[1]} ${big[2]} ${big[3]}")
         if (!out.startsWith("OK")) Log.w(TAG, "WinTool win for $pkg: $out")
         val now = tasksOf(pkg).firstOrNull { it.id == id }
@@ -237,6 +283,22 @@ object AppWindows {
         // Its first frames at the new size (apps often draw a blank one, then content).
         Thread.sleep(600)
         return true
+    }
+
+    /**
+     * The window [pkg] is laid out in for [pane] (0, 0, w, h): TV apps (and phone apps at Auto)
+     * the pane's shape filling the screen; phone apps made smaller the pane's size divided by
+     * the size (70% = laid out 1/0.7 as big), at most filling the screen.
+     */
+    private fun bigFor(pkg: String, pane: IntArray): IntArray {
+        val w = pane[2] - pane[0]; val h = pane[3] - pane[1]
+        val fill = if (w * 1080L > h * 1920L) intArrayOf(0, 0, SCREEN_W, (1920L * h / w).toInt())
+            else intArrayOf(0, 0, (1080L * w / h).toInt(), 1080)
+        val pct = sizes[pkg] ?: 0
+        return if (pct in 1..99) {
+            val bw = (w * 100L / pct).toInt(); val bh = (h * 100L / pct).toInt()
+            if (bw <= fill[2] && bh <= fill[3]) intArrayOf(0, 0, bw, bh) else fill
+        } else fill
     }
 
     private val windowRe = Regex("Window\\{(\\w+) u\\d+ (.*)\\}")
@@ -294,6 +356,9 @@ object AppWindows {
         if (!fixed.add(pkg)) return
         ShizukuShell.exec("settings put global force_resizable_activities 0; settings put global enable_non_resizable_multi_window 1; am compat enable FORCE_NON_RESIZE_APP $pkg")
     }
+
+    /** Where [pkg]'s pane window was last put (screen px), or null. */
+    fun paneOf(pkg: String): IntArray? = placed[pkg]
 
     /** Still open? */
     fun alive(pkg: String): Boolean = find(pkg) != null

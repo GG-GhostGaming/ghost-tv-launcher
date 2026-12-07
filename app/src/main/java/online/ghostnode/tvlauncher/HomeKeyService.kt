@@ -55,7 +55,7 @@ class HomeKeyService : AccessibilityService() {
         rikka.shizuku.Shizuku.addBinderReceivedListenerSticky { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this); kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) } }, 3000) }
         serviceInfo = serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
-            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED
+            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
         Log.i(TAG, "service connected")
@@ -82,6 +82,9 @@ class HomeKeyService : AccessibilityService() {
                 val r = android.graphics.Rect(); event.source?.getBoundsInScreen(r)
                 Log.i("GhostFocus", "${AccessibilityEvent.eventTypeToString(event.eventType)} ${event.packageName} ${event.className} $r win=${event.windowId}")
             }
+            // Inside a phone app's Multiview pane: ring what's focused (FocusRing).
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED && MultiViewActivity.inAppPane)
+                event.packageName?.toString()?.let { FocusRing.focused(this, it, event.source) }
             return
         }
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return

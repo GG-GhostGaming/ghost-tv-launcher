@@ -129,10 +129,10 @@ class MultiViewActivity : ComponentActivity() {
     override fun onTopResumedActivityChanged(isTop: Boolean) {
         super.onTopResumedActivityChanged(isTop)
         topState.value = isTop
-        if (isTop) { inAppPane = false; AppWindows.active = null }
+        if (isTop) { inAppPane = false; AppWindows.active = null; FocusRing.clear() }
     }
     /** Multiview (TV) button while in an app pane: back on top (it may still count as resumed). */
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); inAppPane = false; AppWindows.active = null; topState.value = true }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); inAppPane = false; AppWindows.active = null; FocusRing.clear(); topState.value = true }
     override fun onPause() { resumedState.value = false; if (isFinishing) running = false; super.onPause() }
     override fun onDestroy() { HdmiWindow.full(); running = false; endAppsHere(); if (instance === this) instance = null; super.onDestroy() }
 }
@@ -545,8 +545,9 @@ private fun AppPanel(pkg: String, shown: Boolean, inside: Boolean) {
         }
         open = ok
         if (!ok && status == "Opening…") status = "Couldn't open $label"
-        // Opening it gave it the keys: back to choosing, unless you're in this pane.
-        if (ok && !inside) MultiViewActivity.open(ctx)
+        // If opening it took the keys (an app that wouldn't open behind): back to choosing,
+        // unless you're in this pane or another app pane.
+        if (ok && !inside && !MultiViewActivity.inAppPane) MultiViewActivity.open(ctx)
         // Closed by itself (Back out of the app): show that, and open again on the way in.
         while (open) { delay(4000); open = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppWindows.alive(pkg) } }
         status = "$label closed · OK twice to open it again"
@@ -560,6 +561,7 @@ private fun AppPanel(pkg: String, shown: Boolean, inside: Boolean) {
             if (!AppWindows.alive(pkg)) { if (AppWindows.place(ctx, pkg, r) != null) open = true }
             AppWindows.focus(ctx, pkg)
         }
+        FocusRing.follow(ctx, pkg)
     }
     DisposableEffect(pkg) { onDispose { kotlin.concurrent.thread { runCatching { AppWindows.close(pkg) } } } }
     Box(Modifier.fillMaxSize()
