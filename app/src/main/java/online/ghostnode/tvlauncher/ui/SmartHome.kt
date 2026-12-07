@@ -183,7 +183,7 @@ private fun Tile(icon: ImageVector, title: String, sub: String, on: Boolean, dim
     val shape = RoundedCornerShape(18.dp)
     var m = Modifier.height(150.dp).focusGlow(shape, 1.06f)
         .background(if (on) accent.copy(alpha = 0.85f) else Surface1)
-    m = if (onLong != null) m.onHoldOk(onLong).combinedClickable(interactionSource = null, indication = null, onLongClick = onLong, onClick = onClick)
+    m = if (onLong != null) m.onHoldOk(onLong).clickable(interactionSource = null, indication = null, onClick = onClick)
         else m.clickable(interactionSource = null, indication = null, onClick = onClick)
     val fg = if (on) Color.Black else if (dim) TextMid else TextHi
     Column(m.padding(18.dp)) {

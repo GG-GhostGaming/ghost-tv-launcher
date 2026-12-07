@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -200,6 +201,10 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
     val reqs = remember { HashMap<String, FocusRequester>() }
     fun req(id: String) = reqs.getOrPut(id) { FocusRequester() }
     var focusTarget by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var focusedId by remember { mutableStateOf<String?>(null) }   // tile (or "add:" option) that has focus
+    var anyFocus by remember { mutableStateOf(false) }
+    fun tracked(id: String) = Modifier.focusRequester(req(id))
+        .onFocusChanged { if (it.isFocused) focusedId = id else if (focusedId == id) focusedId = null }
     val firstReq = remember { FocusRequester() }   // "All settings", focused first like Google TV
 
     // Live state for the tiles.
@@ -235,8 +240,15 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
                 .let { entered.await(); ha = it }
     }
     // Focus while still hidden, so the focus change isn't redrawn during the slide.
-    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; runCatching { firstReq.requestFocus() } }
-    LaunchedEffect(focusTarget) { focusTarget?.let { delay(16); runCatching { req(it.first).requestFocus() } } }
+    // Retried until it takes: on this slow TV one frame isn't always enough, and with
+    // nothing focused the first Down went nowhere (it took an Up to get focus in).
+    LaunchedEffect(Unit) {
+        repeat(90) { androidx.compose.runtime.withFrameNanos { }; if (anyFocus) return@LaunchedEffect; runCatching { firstReq.requestFocus() } }
+    }
+    LaunchedEffect(focusTarget) {
+        val id = focusTarget?.first ?: return@LaunchedEffect
+        repeat(30) { androidx.compose.runtime.withFrameNanos { }; if (focusedId == id) return@LaunchedEffect; runCatching { req(id).requestFocus() } }
+    }
 
     BackHandler {
         when {
@@ -288,7 +300,7 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
         return
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
+    Column(Modifier.fillMaxSize().onFocusChanged { anyFocus = it.hasFocus }.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
 
         Header(prefs, net, sleep, firstReq,
@@ -304,46 +316,56 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
                 if (editing) Text("Edit tiles", style = Type.rowTitle, modifier = Modifier.weight(1f))
             }
             if (editing) Text(if (lifted != null) "Move with the arrows, OK to drop" else "OK picks a tile up to move it. Hold OK to remove it.", style = Type.small)
-            Column(Modifier.onPreviewKeyEvent { e ->
+            // One parent for every tile (not a Row per line): a tile moved to another line is
+            // the same node, so it keeps focus. With a Row per line it was rebuilt, focus fell
+            // out of the panel and the next arrows went astray.
+            TileGrid(cols, 12.dp, Modifier.onPreviewKeyEvent { e ->
                 val id = lifted ?: return@onPreviewKeyEvent false
                 val i = tiles.indexOf(id)
+                if (i < 0) { lifted = null; return@onPreviewKeyEvent false }
                 val j = when (e.key) {
                     Key.DirectionLeft -> i - 1; Key.DirectionRight -> i + 1
                     Key.DirectionUp -> i - cols; Key.DirectionDown -> i + cols
                     else -> return@onPreviewKeyEvent false
                 }
                 if (e.type == KeyEventType.KeyDown) {
-                    val t = j.coerceIn(0, tiles.lastIndex)
+                    // Down into a short last line goes to its end; past the last line, nothing.
+                    val t = when {
+                        j in tiles.indices -> j
+                        j > tiles.lastIndex && e.key == Key.DirectionDown && i / cols < tiles.lastIndex / cols -> tiles.lastIndex
+                        else -> i
+                    }
                     if (t != i) { tiles.removeAt(i); tiles.add(t, id); save(); focusTarget = id to System.nanoTime() }
                 }
                 true
-            }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                tiles.chunked(cols).forEachIndexed { r, row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEachIndexed { c, id ->
-                            key(id) {
-                                val info = tileInfo(id) ?: TileInfo(id, Icons.Rounded.HelpOutline, null, null, null)
-                                val m = Modifier.weight(1f).focusRequester(req(id))
-                                Tile(info, lifted = lifted == id, editing = editing, modifier = m,
-                                    onClick = { press(id) },
-                                    onLong = {
-                                        if (editing) { tiles.remove(id); save(); lifted = null; tiles.firstOrNull()?.let { focusTarget = it to System.nanoTime() } }
-                                        else if (id == "sleep") { QuickTiles.setSleep(ctx, prefs, 0); sleep = 0 }
-                                        // Lights etc.: brightness / temperature / volume panel (Edit tiles from there).
-                                        else if (id.startsWith("ha:") && ha[id.removePrefix("ha:")] != null) haDetail = id.removePrefix("ha:")
-                                        else { editing = true; focusTarget = id to System.nanoTime() }
-                                    })
-                            }
-                        }
-                        repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+            }) {
+                tiles.forEach { id ->
+                    key(id) {
+                        val info = tileInfo(id) ?: TileInfo(id, Icons.Rounded.HelpOutline, null, null, null)
+                        Tile(info, lifted = lifted == id, editing = editing, modifier = tracked(id),
+                            onClick = { press(id) },
+                            onLong = {
+                                if (editing) {
+                                    // Remove; focus the tile that takes its place (or the one before).
+                                    val at = tiles.indexOf(id)
+                                    tiles.remove(id); save(); lifted = null
+                                    (tiles.getOrNull(at) ?: tiles.lastOrNull())?.let { focusTarget = it to System.nanoTime() }
+                                }
+                                else if (id == "sleep") { QuickTiles.setSleep(ctx, prefs, 0); sleep = 0 }
+                                // Lights etc.: brightness / temperature / volume panel (Edit tiles from there).
+                                else if (id.startsWith("ha:") && ha[id.removePrefix("ha:")] != null) haDetail = id.removePrefix("ha:")
+                                else { editing = true; focusTarget = id to System.nanoTime() }
+                            })
                     }
                 }
-                if (tiles.isEmpty()) Text("No tiles. Add some below.", style = Type.body)
             }
+            if (tiles.isEmpty()) Text("No tiles. Add some below.", style = Type.body)
         }
 
-        if (editing) AddTiles(tiles, cols, apps, appTiles, ha, haClient.configured) { id ->
+        if (editing) AddTiles(tiles, cols, apps, appTiles, ha, haClient.configured, { tracked("add:$it") }) { id, next ->
             tiles.add(id); save()
+            // The option just added goes away: keep focus on the list (next option), not lost.
+            focusTarget = (next?.let { "add:$it" } ?: id) to System.nanoTime()
         }
 
         haDetail?.let { hid -> ha[hid]?.let { e ->
@@ -365,6 +387,23 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                 onLaunched()
             }
+        }
+    }
+}
+
+/** Tiles in [cols] equal columns, all children of one layout (so moving one keeps its node and focus). */
+@Composable
+private fun TileGrid(cols: Int, gap: androidx.compose.ui.unit.Dp, modifier: Modifier, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { ms, c ->
+        val g = gap.roundToPx()
+        val w = ((c.maxWidth - g * (cols - 1)) / cols).coerceAtLeast(0)
+        val ps = ms.map { it.measure(androidx.compose.ui.unit.Constraints(minWidth = w, maxWidth = w)) }
+        val rows = ps.chunked(cols)
+        val hs = rows.map { r -> r.maxOf { it.height } }
+        val h = hs.sum() + g * (hs.size - 1).coerceAtLeast(0)
+        layout(c.maxWidth, h) {
+            var y = 0
+            rows.forEachIndexed { r, row -> row.forEachIndexed { k, p -> p.place(k * (w + g), y) }; y += hs[r] + g }
         }
     }
 }
@@ -420,8 +459,10 @@ private fun Tile(info: TileInfo, lifted: Boolean, editing: Boolean, modifier: Mo
     val fg = if (focused || lifted) Color(0xFF0B1A2A) else TextHi
     Row(modifier.height(108.dp).focusGlow(shape, if (lifted) 1.08f else 1.04f) { focused = it }.background(bg)
         .then(if (editing && !focused) Modifier.border(1.dp, Color(0x40FFFFFF), shape) else Modifier)
+        // Hold OK is handled once, here. (combinedClickable's onLongClick fired it a second
+        // time: hold to start editing, and the second call, now editing, removed the tile.)
         .onHoldOk(onLong)
-        .combinedClickable(interactionSource = null, indication = null, onLongClick = onLong, onClick = onClick)
+        .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         when {
             info.image != null && info.mono -> Icon(androidx.compose.ui.graphics.painter.BitmapPainter(info.image), null, tint = fg, modifier = Modifier.size(40.dp))
@@ -491,7 +532,8 @@ private fun Chip(icon: ImageVector, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AddTiles(tiles: List<String>, cols: Int, apps: Map<String, AppEntry>, appTiles: Map<String, TileInfo>, ha: Map<String, HomeAssistant.Entity>, haOn: Boolean, add: (String) -> Unit) {
+private fun AddTiles(tiles: List<String>, cols: Int, apps: Map<String, AppEntry>, appTiles: Map<String, TileInfo>, ha: Map<String, HomeAssistant.Entity>, haOn: Boolean,
+                     mod: (String) -> Modifier, add: (id: String, next: String?) -> Unit) {
     val options = buildList {
         QuickTiles.all.filter { it.id !in tiles }.forEach { add(Triple(it.id, TileInfo(it.label, it.icon, null, it.hint, null), "Tiles")) }
         // Tiles that installed apps offer, like a phone's "Add tiles" list.
@@ -500,6 +542,8 @@ private fun AddTiles(tiles: List<String>, cols: Int, apps: Map<String, AppEntry>
         apps.values.sortedBy { it.label.lowercase() }.filter { "app:${it.pkg}" !in tiles }
             .forEach { add(Triple("app:${it.pkg}", TileInfo(it.label, null, it.icon, null, null), "Apps")) }
     }
+    val order = options.map { it.first }
+    fun pick(id: String) { val k = order.indexOf(id); add(id, order.getOrNull(k + 1) ?: order.getOrNull(k - 1)) }
     options.groupBy { it.third }.forEach { (group, list) ->
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Add: $group", style = Type.rowTitle)
@@ -508,8 +552,8 @@ private fun AddTiles(tiles: List<String>, cols: Int, apps: Map<String, AppEntry>
                     row.forEach { (id, info, _) ->
                         key(id) {
                             Box(Modifier.weight(1f).graphicsLayer { alpha = 0.85f }) {
-                                Tile(info.copy(sub = info.sub ?: "Add"), lifted = false, editing = false, modifier = Modifier.fillMaxWidth(),
-                                    onClick = { add(id) }, onLong = { add(id) })
+                                Tile(info.copy(sub = info.sub ?: "Add"), lifted = false, editing = false, modifier = mod(id).fillMaxWidth(),
+                                    onClick = { pick(id) }, onLong = { pick(id) })
                             }
                         }
                     }
@@ -562,8 +606,7 @@ private fun NotificationRow(ctx: Context, n: StatusBarNotification, onDetail: (S
     val shape = RoundedCornerShape(24.dp)
     Row(Modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.background(if (focused) Color(0xFFE3F1FF) else TileBg)
         .onHoldOk { GhostNotifications.dismiss(n.key) }
-        .combinedClickable(interactionSource = null, indication = null,
-            onLongClick = { GhostNotifications.dismiss(n.key) }, onClick = { onDetail(n) })
+        .clickable(interactionSource = null, indication = null, onClick = { onDetail(n) })
         .padding(horizontal = 22.dp, vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) {
         val fg = if (focused) Color(0xFF0B1A2A) else TextHi
         if (icon != null) Image(icon, null, Modifier.size(64.dp).clip(CircleShape))

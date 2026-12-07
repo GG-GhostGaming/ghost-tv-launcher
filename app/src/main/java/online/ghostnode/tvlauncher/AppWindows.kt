@@ -152,16 +152,50 @@ object AppWindows {
         if (!out.startsWith("OK")) Log.w(TAG, "WinTool win for $pkg: $out")
         val now = tasksOf(pkg).firstOrNull { it.id == id }
         if (now == null || !now.freeform) return false
+        val before = windowsOf(pkg).map { it.first }.toSet()
         val r = winTool(ctx, "restart $id")
         if (!r.startsWith("OK")) Log.w(TAG, "WinTool restart for $pkg: $r")
-        // Give it time to come back (same task, its window drawn again).
-        for (i in 0 until 16) { Thread.sleep(250); if (i >= 6 && tasksOf(pkg).any { it.id == id }) break }
+        // Wait until it's back: a new window of its own (not its splash) that has drawn. A fixed
+        // wait uncovered slow apps (SmartTube) while they were still coming back: a flash.
+        val t0 = android.os.SystemClock.uptimeMillis()
+        Thread.sleep(500)
+        var ok = 0
+        while (android.os.SystemClock.uptimeMillis() - t0 < 8000) {
+            val ws = windowsOf(pkg)
+            val ready = ws.isNotEmpty() && ws.none { it.second } && ws.any { it.first !in before && it.third == "HAS_DRAWN" }
+            if (ready) { if (++ok >= 2) break } else ok = 0
+            Thread.sleep(150)
+        }
+        Log.i(TAG, "$pkg back after restart in ${android.os.SystemClock.uptimeMillis() - t0} ms (${if (ok >= 2) "drawn" else "timed out"})")
         shapes[pkg] = pane
         // The window-organizer move leaves the picture where it was; a resize puts it right
         // (one to a slightly different size first: Android skips a resize to the same bounds).
         ShizukuShell.exec("am task resize $id ${pane[0]} ${pane[1]} ${pane[2] - 2} ${pane[3] - 2}")
         resize(pkg, id, pane)
+        // Its first frames at the new size (apps often draw a blank one, then content).
+        Thread.sleep(600)
         return true
+    }
+
+    private val windowRe = Regex("Window\\{(\\w+) u\\d+ (.*)\\}")
+    private val drawRe = Regex("mDrawState=(\\w+)")
+
+    /** [pkg]'s windows from `dumpsys window`: (window id, is a splash screen, draw state). */
+    private fun windowsOf(pkg: String): List<Triple<String, Boolean, String>> {
+        val out = runCatching { ShizukuShell.exec("dumpsys window windows | grep -E 'Window #|mDrawState='").out }.getOrDefault("")
+        val res = ArrayList<Triple<String, Boolean, String>>()
+        var cur: Pair<String, Boolean>? = null
+        for (line in out.lineSequence()) {
+            val w = windowRe.find(line)
+            if (w != null) {
+                val name = w.groupValues[2]
+                cur = if (name.startsWith("$pkg/") || name == "Splash Screen $pkg") w.groupValues[1] to name.startsWith("Splash") else null
+                continue
+            }
+            val d = drawRe.find(line) ?: continue
+            cur?.let { res += Triple(it.first, it.second, d.groupValues[1]) }; cur = null
+        }
+        return res
     }
 
     private fun resize(pkg: String, id: Int, rect: IntArray): Int {

@@ -24,21 +24,29 @@ object LaunchCover {
     private var view: View? = null
     private var users = 0
     private val lock = Any()
-    private val failsafe = Runnable { synchronized(lock) { users = 0 }; remove() }
+    private var failsafeFired = false
+    private val failsafe = Runnable { synchronized(lock) { users = 0 }; failsafeFired = true; remove() }
+    private val removeLater = Runnable { remove() }
 
     /** Runs [block] (off the main thread) with the cover up. */
     fun <T> during(ctx: Context, block: () -> T): T {
         show(ctx)
-        try { return block() } finally {
-            // Give the window a moment to draw where it now is before uncovering.
-            Thread.sleep(350)
-            hide()
-        }
+        try { return block() } finally { hide() }
     }
 
     private fun show(ctx: Context) {
         val first = synchronized(lock) { users++ == 0 }
         if (!first) return
+        // Still up from the pane just set up (it lingers a moment): keep that one. Taking a new
+        // picture meant uncovering, then covering again a second later.
+        val kept = java.util.concurrent.CountDownLatch(1)
+        var reuse = false
+        main.post {
+            if (view != null) { main.removeCallbacks(removeLater); main.removeCallbacks(failsafe); main.postDelayed(failsafe, 25_000); reuse = true }
+            kept.countDown()
+        }
+        kept.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        if (reuse) { Log.i(TAG, "cover kept"); return }
         val bmp = runCatching {
             // Straight from the shell as text (a file the shell writes isn't readable here).
             val t0 = android.os.SystemClock.uptimeMillis()
@@ -81,12 +89,16 @@ object LaunchCover {
 
     private fun hide() {
         val last = synchronized(lock) { users = (users - 1).coerceAtLeast(0); users == 0 }
-        if (last) remove()
+        // A moment for the window to settle where it now is, and for the next pane (if one
+        // is being set up right after) to take the cover over.
+        if (last) main.postDelayed(removeLater, 700)
     }
 
     private fun remove() {
         main.post {
-            main.removeCallbacks(failsafe)
+            if (synchronized(lock) { users } > 0 && view != null && !failsafeFired) return@post
+            failsafeFired = false
+            main.removeCallbacks(failsafe); main.removeCallbacks(removeLater)
             val v = view ?: return@post
             view = null
             runCatching { v.context.getSystemService(WindowManager::class.java).removeView(v) }

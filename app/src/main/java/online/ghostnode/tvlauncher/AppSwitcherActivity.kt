@@ -199,7 +199,7 @@ private fun Switcher(closing: Boolean, onDone: () -> Unit, onClosed: () -> Unit,
 private fun Card(a: RunningApps.App, e: AppEntry?, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     Column(modifier.fillMaxWidth().focusGlow(shape, 1.08f).clip(shape).background(Surface1)
-        .onHoldOk(onLong).combinedClickable(interactionSource = null, indication = null, onLongClick = onLong, onClick = onClick)) {
+        .onHoldOk(onLong).clickable(interactionSource = null, indication = null, onClick = onClick)) {
         Box(Modifier.fillMaxWidth().height(169.dp).background(Color(0xFF22242B)), contentAlignment = Alignment.Center) {
             when {
                 e?.banner != null -> Image(e.banner, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

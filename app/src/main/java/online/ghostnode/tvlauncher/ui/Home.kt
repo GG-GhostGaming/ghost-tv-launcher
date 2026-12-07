@@ -748,7 +748,7 @@ private fun AppsTab(prefs: Prefs, apps: List<AppEntry>, onAppsChanged: () -> Uni
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusGlow(shape, edge = true)
                     .background(Surface1)
                     .onHoldOk { menuFor = a }
-                    .combinedClickable(interactionSource = null, indication = null, onLongClick = { menuFor = a }, onClick = { ctx.startActivity(a.launch) }),
+                    .clickable(interactionSource = null, indication = null, onClick = { ctx.startActivity(a.launch) }),
                     contentAlignment = Alignment.Center) {
                     if (a.banner != null) Image(a.banner, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     else Image(a.icon, a.label, modifier = Modifier.size(72.dp))
