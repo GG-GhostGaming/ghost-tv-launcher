@@ -323,6 +323,9 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
                         .onGloballyPositioned { co ->
                             val b = co.boundsInWindow()
                             if (root.width > 0 && root.height > 0) rects[idx] = floatArrayOf(b.left / root.width, b.top / root.height, b.right / root.width, b.bottom / root.height)
+                            // Remembered (as the app pane takes it), so next time its app opens early.
+                            if (st.zoomed == null && b.width > 0f) prefs.setMvRect("${st.layout.name}|$idx",
+                                intArrayOf(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()))
                         })
             }
         }
@@ -336,6 +339,23 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
     key(phase) {
         when (phase) {
             PREPARING -> {
+                // Apps in panes start opening now, hidden behind Multiview where their pane was
+                // last time: their ~10 s start overlaps the picture setup. (When the layout comes
+                // up, each pane finds its window already there, or moves it if the pane moved.)
+                LaunchedEffect(Unit) {
+                    if (st.zoomed != null) return@LaunchedEffect
+                    val early = slots.mapNotNull { (idx, _) ->
+                        val p = st.panels.getOrNull(idx)?.takeIf { it.startsWith("app:") }?.removePrefix("app:") ?: return@mapNotNull null
+                        prefs.mvRect("${st.layout.name}|$idx")?.let { p to it }
+                    }
+                    if (early.isEmpty()) return@LaunchedEffect
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        if (!AppWindows.supported()) return@withContext
+                        for ((p, r) in early) kotlin.concurrent.thread {
+                            runCatching { AppWindows.place(ctx, p, r) }.onFailure { android.util.Log.w("GhostAppWin", "early $p", it) }
+                        }
+                    }
+                }
                 // The main panel's input last: Multiview then opens it without another switch.
                 val todo = remember { connectedHdmi(ctx).sortedBy { it == mainHdmi } }
                 PqCover(restore = false, inputs = todo, text = "Setting up Multiview") { phase = READY }

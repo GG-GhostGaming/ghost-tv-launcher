@@ -44,6 +44,14 @@ class Prefs(ctx: Context) {
         val rest = p.getStringSet("mv_sizes2", emptySet())!!.filterNot { it.startsWith("$pkg=") }.toSet()
         p.edit().putStringSet("mv_sizes2", if (pct == 0) rest else rest + "$pkg=$pct").apply()
     }
+    /** Where a Multiview pane ("layout|slot") was last on screen (px: l, t, r, b), so its app can be opened early. */
+    fun mvRect(key: String): IntArray? = p.getStringSet("mv_rects", emptySet())!!.firstOrNull { it.startsWith("$key=") }
+        ?.substringAfter('=')?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 4 }?.toIntArray()
+    fun setMvRect(key: String, r: IntArray) {
+        if (mvRect(key).contentEquals(r)) return
+        val rest = p.getStringSet("mv_rects", emptySet())!!.filterNot { it.startsWith("$key=") }.toSet()
+        p.edit().putStringSet("mv_rects", rest + "$key=${r.joinToString(",")}").apply()
+    }
     var mvSeeded: Boolean
         get() = p.getBoolean("mv_seeded", false)
         set(v) = p.edit().putBoolean("mv_seeded", v).apply()
