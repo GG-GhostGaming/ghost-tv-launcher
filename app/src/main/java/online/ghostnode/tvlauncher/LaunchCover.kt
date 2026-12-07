@@ -40,19 +40,16 @@ object LaunchCover {
         val first = synchronized(lock) { users++ == 0 }
         if (!first) return
         val bmp = runCatching {
-            val dir = ctx.getExternalFilesDir(null) ?: return@runCatching null
-            val f = java.io.File(dir, "cover.png")
-            f.delete()
+            // Straight from the shell as text (a file the shell writes isn't readable here).
             val t0 = android.os.SystemClock.uptimeMillis()
-            val r = ShizukuShell.exec("screencap -p '${f.absolutePath}' 2>&1")
+            val r = ShizukuShell.exec("screencap -p | base64")
+            val bytes = android.util.Base64.decode(r.out, android.util.Base64.DEFAULT)
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(f.absolutePath, o)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
             val sample = if (o.outWidth > 2000) 2 else 1
-            BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
-                ?.also { b ->
-                    val px = listOf(b.getPixel(b.width / 4, b.height / 4), b.getPixel(b.width / 2, b.height / 2), b.getPixel(b.width * 3 / 4, b.height * 3 / 4))
-                    Log.i(TAG, "screencap ${f.length()} B ${o.outWidth}x${o.outHeight} in ${android.os.SystemClock.uptimeMillis() - t0} ms, px ${px.joinToString { Integer.toHexString(it) }} ${r.out.take(120)}")
-                }
+            val b = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            Log.i(TAG, "screencap ${bytes.size} B ${o.outWidth}x${o.outHeight} in ${android.os.SystemClock.uptimeMillis() - t0} ms: ${if (b == null) "no picture" else "ok"}")
+            b
         }.onFailure { Log.w(TAG, "screencap", it) }.getOrNull()
         val done = java.util.concurrent.CountDownLatch(1)
         main.post {
