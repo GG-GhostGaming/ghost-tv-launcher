@@ -74,6 +74,8 @@ class MultiViewActivity : ComponentActivity() {
             private set
         /** Resumed (has the keys): an app pane you were in gave them back. */
         val resumedState = mutableStateOf(false)
+        /** Multiview is the activity with the keys. */
+        val topState = mutableStateOf(false)
         /** Some pane shows another app: Multiview is see-through, and Home behind it draws nothing. */
         val hasApps = mutableStateOf(false)
         /** You are in an app pane (the app has the keys): Back is the app's own; the Multiview (TV) button comes back. */
@@ -118,9 +120,19 @@ class MultiViewActivity : ComponentActivity() {
     // Home puts the picture settings back (PqRestore).
     // Not running from the moment it's leaving: Home resumes (and restores) before onDestroy.
     override fun onStop() { super.onStop(); foreground = false; shown = false; HdmiWindow.full() }
-    override fun onResume() { super.onResume(); resumedState.value = true; inAppPane = false; AppWindows.active = null }
+    override fun onResume() { super.onResume(); resumedState.value = true }
+    /**
+     * Multiview has the keys again (not just "resumed": with app windows up Android keeps every
+     * visible activity resumed, so that fired while you were still in an app pane, e.g. when
+     * its player was moved into the pane, and pulled Multiview over the app).
+     */
+    override fun onTopResumedActivityChanged(isTop: Boolean) {
+        super.onTopResumedActivityChanged(isTop)
+        topState.value = isTop
+        if (isTop) { inAppPane = false; AppWindows.active = null }
+    }
     /** Multiview (TV) button while in an app pane: back on top (it may still count as resumed). */
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); inAppPane = false; AppWindows.active = null }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); inAppPane = false; AppWindows.active = null; topState.value = true }
     override fun onPause() { resumedState.value = false; if (isFinishing) running = false; super.onPause() }
     override fun onDestroy() { HdmiWindow.full(); running = false; endAppsHere(); if (instance === this) instance = null; super.onDestroy() }
 }
@@ -242,7 +254,7 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 30) act?.setTranslucent(anyApp)
     }
     // Back from an app pane (Back twice there, or the app closed): choosing panes again.
-    val resumed by MultiViewActivity.resumedState
+    val resumed by MultiViewActivity.topState
     LaunchedEffect(resumed) { if (resumed && entered?.let { st.panels[it].startsWith("app:") } == true) entered = null }
     // Choosing: the whole screen holds focus and moves the ring itself, so nothing inside a
     // pane (a Home pane's rows) can take focus until you go in.
