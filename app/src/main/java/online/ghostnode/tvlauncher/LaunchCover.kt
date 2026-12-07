@@ -43,12 +43,16 @@ object LaunchCover {
             val dir = ctx.getExternalFilesDir(null) ?: return@runCatching null
             val f = java.io.File(dir, "cover.png")
             f.delete()
-            ShizukuShell.exec("screencap -p '${f.absolutePath}'")
+            val t0 = android.os.SystemClock.uptimeMillis()
+            val r = ShizukuShell.exec("screencap -p '${f.absolutePath}' 2>&1")
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(f.absolutePath, o)
             val sample = if (o.outWidth > 2000) 2 else 1
             BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
-                .also { f.delete() }
+                ?.also { b ->
+                    val px = listOf(b.getPixel(b.width / 4, b.height / 4), b.getPixel(b.width / 2, b.height / 2), b.getPixel(b.width * 3 / 4, b.height * 3 / 4))
+                    Log.i(TAG, "screencap ${f.length()} B ${o.outWidth}x${o.outHeight} in ${android.os.SystemClock.uptimeMillis() - t0} ms, px ${px.joinToString { Integer.toHexString(it) }} ${r.out.take(120)}")
+                }
         }.onFailure { Log.w(TAG, "screencap", it) }.getOrNull()
         val done = java.util.concurrent.CountDownLatch(1)
         main.post {
