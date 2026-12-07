@@ -29,6 +29,8 @@ class HomeKeyService : AccessibilityService() {
         /** Last remote keys seen (newest first), shown in Settings → Remote buttons. */
         val recent = java.util.concurrent.ConcurrentLinkedDeque<String>()
         private const val LONG_MS = 500L
+        /** TCL's TV button (the little TV icon): not a standard key code. */
+        const val KEY_TV = 4001
         private const val GTV_HOME = "com.google.android.apps.tv.launcherx.home.HomeActivity"
     }
 
@@ -84,11 +86,17 @@ class HomeKeyService : AccessibilityService() {
             return true
         }
 
+        // TCL turns its TV button into a Guide key of its own right after: that one is ours too.
+        if (code == KEY_TV) tvKeyAt = SystemClock.uptimeMillis()
+        else if (code == KeyEvent.KEYCODE_GUIDE && SystemClock.uptimeMillis() - tvKeyAt < 1500 && remaps.get(code) == null) return true
+
         // The remote's Settings (gear) button opens the Ghost TV quick panel unless remapped.
+        // The TV button opens Multiview unless remapped.
         // A Recents / app-switch button, if the remote has one, opens the app switcher.
         val action = remaps.get(code) ?: when (code) {
             KeyEvent.KEYCODE_SETTINGS -> "sys:quickpanel"
             KeyEvent.KEYCODE_APP_SWITCH -> "sys:recents"
+            KEY_TV -> "sys:multiview"
             else -> null
         }
 
@@ -140,6 +148,7 @@ class HomeKeyService : AccessibilityService() {
 
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var homeDown = false
+    @Volatile private var tvKeyAt = 0L
     @Volatile private var homeLongFired = false
     private var backDown = false
     @Volatile private var backLongFired = false

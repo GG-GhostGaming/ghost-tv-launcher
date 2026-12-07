@@ -103,7 +103,9 @@ private class HomeCache {
 
 /** Root of the launcher UI. */
 @Composable
-fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onOpenSettings: () -> Unit, onOpenSettingsPage: (String) -> Unit = { onOpenSettings() }) {
+fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onOpenSettings: () -> Unit, onOpenSettingsPage: (String) -> Unit = { onOpenSettings() },
+             /** Shown in a Multiview pane: no background trailers (the TV's one video plane is the HDMI pane's). */
+             mini: Boolean = false) {
     val ctx = LocalContext.current
     val jf = remember { Jellyfin(prefs) }
     val homeCache = remember { HomeCache() }
@@ -143,7 +145,7 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
                 contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             ) else DefaultBackdrop()
         }
-        if (prefs.previews) HeroVideo(preview, onPlaying = { playing = it })
+        if (prefs.previews && !mini) HeroVideo(preview, onPlaying = { playing = it })
         // Scrims so text stays readable (cheap gradients instead of blur).
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = scrim }.background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.92f), 0.55f to Bg.copy(alpha = 0.35f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Bg)))

@@ -27,6 +27,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.onKeyEvent
+import kotlinx.coroutines.launch
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.focus.FocusRequester
@@ -76,7 +83,8 @@ class MultiViewActivity : ComponentActivity() {
         window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         setContent {
-            GhostTheme(Color(prefs.accent), prefs.uiScale / 100f) {
+            // The same theme as Home, so a Home pane looks just like Home.
+            GhostTheme(Color(prefs.accent), prefs.uiScale / 100f, online.ghostnode.tvlauncher.ui.UiState.opts(prefs)) {
                 MultiView(prefs, shown) { finish() }
             }
         }
@@ -105,9 +113,10 @@ private enum class MvLayout(val label: String, val icon: ImageVector, val slots:
         Slot(0f, 0f, 2f / 3f, 1f), Slot(2f / 3f, 0f, 1f, .5f), Slot(2f / 3f, .5f, 1f, 1f))),
 }
 
-/** What a slot shows: "hdmi:<inputId>", "info" or "empty". */
+/** What a slot shows: "hdmi:<inputId>", "home", "info" or "empty". */
 private const val EMPTY = "empty"
 private const val INFO = "info"
+private const val HOME = "home"
 
 /** An HDMI input as the TV reports it. state: 0 connected, 1 standby, 2 nothing plugged in. */
 private data class Hdmi(val id: String, val label: String, val state: Int) {
@@ -148,32 +157,70 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
     var inputs by remember { mutableStateOf(hdmiInputs(ctx)) }
     val st = remember { MvState(prefs, inputs) }
     var menuFor by remember { mutableStateOf<Int?>(null) }
-    val first = remember { FocusRequester() }
+    // Choosing: the arrows move a blinking ring between panes, OK opens the pane's menu,
+    // OK twice goes into the pane. In a pane: keys work inside it, Back twice comes out.
+    // Choosing, Back twice leaves Multiview.
+    var sel by remember { mutableIntStateOf(0) }
+    var entered by remember { mutableStateOf<Int?>(null) }
+    val rootFocus = remember { FocusRequester() }
+    var lastBack by remember { mutableLongStateOf(0L) }
+    var okJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val scope = rememberCoroutineScope()
     // Inputs plugged in / woken up meanwhile.
     LaunchedEffect(Unit) { while (true) { delay(5000); inputs = hdmiInputs(ctx) } }
     // Setting up (each connected input's picture profile made Multiview's, behind a cover),
     // then the layout, then Home puts the user's own settings back.
     var phase by remember { mutableIntStateOf(PREPARING) }
     val mainHdmi = st.panels.firstOrNull { it.startsWith("hdmi:") }?.removePrefix("hdmi:")
+    val slots = st.zoomed?.let { listOf(it to Slot(0f, 0f, 1f, 1f)) } ?: st.layout.slots.mapIndexed { i, s -> i to s }
+    if (slots.none { it.first == sel }) sel = slots.first().first
     BackHandler {
+        val now = android.os.SystemClock.uptimeMillis()
+        val twice = now - lastBack < 650
+        lastBack = if (twice) 0L else now
         when {
-            st.zoomed != null -> st.zoomed = null
-            else -> onExit() // Home puts the picture settings back, in the background (PqRestore)
+            entered != null -> if (twice) entered = null
+            st.zoomed != null -> { st.zoomed = null; lastBack = 0L }
+            twice -> onExit() // Home puts the picture settings back, in the background (PqRestore)
         }
     }
-    LaunchedEffect(phase) { if (phase == READY) { delay(150); runCatching { first.requestFocus() } } }
+    // Choosing: the whole screen holds focus and moves the ring itself, so nothing inside a
+    // pane (a Home pane's rows) can take focus until you go in.
+    LaunchedEffect(phase, entered, menuFor) {
+        if (phase == READY && entered == null && menuFor == null) { delay(80); runCatching { rootFocus.requestFocus() } }
+    }
 
-    if (phase == READY) BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+    if (phase == READY) BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)
+        .focusRequester(rootFocus).focusable()
+        .onKeyEvent { e ->
+            if (entered != null) return@onKeyEvent false
+            val k = e.nativeKeyEvent
+            val down = k.action == android.view.KeyEvent.ACTION_DOWN
+            when (k.keyCode) {
+                android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (down) neighbor(slots, sel, k.keyCode)?.let { sel = it }
+                    true
+                }
+                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (!down && k.repeatCount == 0) {
+                        val pending = okJob
+                        if (pending != null && pending.isActive) {
+                            pending.cancel(); okJob = null; entered = sel; lastBack = 0L
+                        } else okJob = scope.launch { delay(350); okJob = null; menuFor = sel }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }) {
         val gap = if (st.zoomed != null || st.layout == MvLayout.FULL) 0.dp else 12.dp
-        val slots = st.zoomed?.let { listOf(it to Slot(0f, 0f, 1f, 1f)) } ?: st.layout.slots.mapIndexed { i, s -> i to s }
         for ((idx, s) in slots) {
             val x = maxWidth * s.l; val y = maxHeight * s.t
             val w = maxWidth * (s.r - s.l); val h = maxHeight * (s.b - s.t)
             key(idx) {
-                Panel(st.panels[idx], inputs, shown,
-                    Modifier.offset(x + gap / 2, y + gap / 2).size(w - gap, h - gap)
-                        .then(if (idx == slots.first().first) Modifier.focusRequester(first) else Modifier),
-                    onOk = { menuFor = idx })
+                Panel(prefs, st.panels[idx], inputs, shown, ring = entered == null && sel == idx, inside = entered == idx,
+                    Modifier.offset(x + gap / 2, y + gap / 2).size(w - gap, h - gap))
             }
         }
     }
@@ -200,13 +247,39 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
 private const val PREPARING = 0
 private const val READY = 1
 
-/** One slot: a focusable frame around its content. */
+/** The pane next to [from] in the arrow's direction (nearest centre that way), if any. */
+private fun neighbor(slots: List<Pair<Int, Slot>>, from: Int, keyCode: Int): Int? {
+    val a = slots.firstOrNull { it.first == from }?.second ?: return null
+    val ax = (a.l + a.r) / 2; val ay = (a.t + a.b) / 2
+    return slots.filter { it.first != from }.mapNotNull { (i, b) ->
+        val dx = (b.l + b.r) / 2 - ax; val dy = (b.t + b.b) / 2 - ay
+        val ok = when (keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> b.r <= a.l + 0.001f
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> b.l >= a.r - 0.001f
+            android.view.KeyEvent.KEYCODE_DPAD_UP -> b.b <= a.t + 0.001f
+            else -> b.t >= a.b - 0.001f
+        }
+        // Along the arrow counts once, across it twice: right from a big pane goes to the side pane level with it.
+        val along = if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT || keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) Math.abs(dx) + 2 * Math.abs(dy) else Math.abs(dy) + 2 * Math.abs(dx)
+        if (ok) i to along else null
+    }.minByOrNull { it.second }?.first
+}
+
+/** One slot. [ring]: the pane being chosen (blinks). [inside]: keys go into this pane. */
 @Composable
-private fun Panel(what: String, inputs: List<Hdmi>, shown: Boolean, modifier: Modifier, onOk: () -> Unit) {
+private fun Panel(prefs: Prefs, what: String, inputs: List<Hdmi>, shown: Boolean, ring: Boolean, inside: Boolean, modifier: Modifier) {
     val shape = RoundedCornerShape(14.dp)
-    Box(modifier.focusGlow(shape, 1f).background(Color(0xFF111318))
-        .clickable(interactionSource = null, indication = null, onClick = onOk)) {
+    val accent = LocalAccent.current
+    val blink by androidx.compose.animation.core.rememberInfiniteTransition(label = "ring").animateFloat(0.25f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(600), androidx.compose.animation.core.RepeatMode.Reverse), label = "ring")
+    Box(modifier.background(Color(0xFF111318))
+        .drawWithContent {
+            drawContent()
+            if (ring) drawRoundRect(accent.copy(alpha = blink), cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(5.dp.toPx()))
+        }) {
         when {
+            what == HOME -> Box(Modifier.fillMaxSize().clip(shape)) { HomePane(prefs, inside) }
             what.startsWith("hdmi:") -> {
                 val id = what.removePrefix("hdmi:")
                 // A new input is a new TvView: an AndroidView never re-runs its factory.
@@ -315,6 +388,34 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
     }
 }
 
+/**
+ * Home itself (the same composable as the Home screen, so every change to Home shows here
+ * too), laid out at full-screen width and drawn smaller: the pane is a scaled-down Home,
+ * taller than 16:9 in a tall pane. Nothing in it takes focus until you go in ([inside]);
+ * then focus can't leave it. Apps opened from it open full screen (Android can't put
+ * another app inside a pane), which closes Multiview.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun HomePane(prefs: Prefs, inside: Boolean) {
+    val ctx = LocalContext.current
+    var req by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    // Going in: the Home button's behaviour (Home tab, top, first item focused).
+    LaunchedEffect(inside) { if (inside) req = "Home!" to System.nanoTime() }
+    val rootW = androidx.compose.ui.platform.LocalView.current.rootView.width
+    BoxWithConstraints(Modifier.fillMaxSize()
+        .focusProperties {
+            enter = { if (inside) FocusRequester.Default else FocusRequester.Cancel }
+            exit = { FocusRequester.Cancel }
+        }.focusGroup()) {
+        val s = if (rootW > 0) (constraints.maxWidth.toFloat() / rootW).coerceIn(0.2f, 1f) else 0.5f
+        val d = androidx.compose.ui.platform.LocalDensity.current
+        CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density * s, d.fontScale)) {
+            HomeRoot(prefs, 0, req, onOpenSettings = { Remaps.perform(ctx, "ghost:Settings") }, mini = true)
+        }
+    }
+}
+
 @Composable
 private fun InfoPanel(inputs: List<Hdmi>) {
     var now by remember { mutableStateOf(Date()) }
@@ -359,6 +460,7 @@ private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> 
                 for (i in inputs) opt(Icons.Rounded.SettingsInputHdmi, i.label,
                     i.status + if (st.panels.any { it == "hdmi:${i.id}" } && st.panels[slot] != "hdmi:${i.id}") " · moves here (one HDMI at a time)" else "",
                     selected = st.panels[slot] == "hdmi:${i.id}") { st.set(slot, "hdmi:${i.id}"); onDone() }
+                opt(Icons.Rounded.Home, "Home screen", "Your Home, scaled to fit", selected = st.panels[slot] == HOME) { st.set(slot, HOME); onDone() }
                 opt(Icons.Rounded.Schedule, "Clock and inputs", selected = st.panels[slot] == INFO) { st.set(slot, INFO); onDone() }
                 opt(Icons.Rounded.CheckBoxOutlineBlank, "Nothing", selected = st.panels[slot] == EMPTY) { st.set(slot, EMPTY); onDone() }
                 Text("Layout", style = Type.rowTitle, modifier = Modifier.padding(top = 10.dp))
