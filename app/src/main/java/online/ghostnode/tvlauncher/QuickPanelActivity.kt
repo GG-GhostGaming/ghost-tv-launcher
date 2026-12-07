@@ -85,6 +85,13 @@ class QuickPanelActivity : ComponentActivity() {
         }
     }
 
+    /** Every key the panel's window gets (Compose only sees them while something in it is focused). */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+            android.util.Log.d("GhostPanel", "window key ${event.keyCode} viewFocus=${currentFocus?.javaClass?.simpleName}")
+        return super.dispatchKeyEvent(event)
+    }
+
     /** Opened again (same button pressed while showing): close, like a toggle. */
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); closing = true }
 
@@ -205,7 +212,10 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
     var gearFocused by remember { mutableStateOf(false) }
     var keyed by remember { mutableStateOf(false) }   // a key was pressed here: stop steering first focus
     fun tracked(id: String) = Modifier.focusRequester(req(id))
-        .onFocusChanged { if (it.isFocused) focusedId = id else if (focusedId == id) focusedId = null }
+        .onFocusChanged {
+            if (it.isFocused) { focusedId = id; android.util.Log.d("GhostPanel", "focus -> $id") }
+            else if (focusedId == id) focusedId = null
+        }
     val firstReq = remember { FocusRequester() }   // "All settings", focused first like Google TV
 
     // Live state for the tiles.
@@ -302,7 +312,12 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
         return
     }
 
-    Column(Modifier.fillMaxSize().onPreviewKeyEvent { keyed = true; false }.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
+    Column(Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+        keyed = true
+        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0)
+            android.util.Log.d("GhostPanel", "key ${e.key.keyCode} focus=${focusedId ?: (if (gearFocused) "gear" else "other")} editing=$editing lifted=$lifted tiles=${tiles.size}")
+        false
+    }.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
 
         Header(prefs, net, sleep, firstReq, { gearFocused = it },
