@@ -91,7 +91,23 @@ class PlayerActivity : ComponentActivity() {
                 .putExtra("id", itemId).putExtra("start", startTicks)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
+        /**
+         * The same player inside a Multiview pane: [pane] = left, top, right, bottom as
+         * fractions of the screen. The whole player screen is laid out as on a full screen
+         * and drawn smaller there, over Multiview (which keeps showing around it).
+         */
+        fun startInPane(ctx: Context, r: PanePlay.Req, pane: FloatArray) {
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
+                .putExtra("id", r.id).putExtra("start", r.startTicks).putExtra("pane", pane)
+                .apply { r.testUrl?.let { putExtra("test_url", it) } }
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        /** Home pressed: a player in a pane goes with Multiview. */
+        fun closePane() { current?.let { if (it.pane != null && !it.isFinishing) it.finish() } }
     }
+
+    /** Set: playing in a Multiview pane (see [startInPane]). */
+    private var pane: FloatArray? = null
 
     private lateinit var player: ExoPlayer
     // Published to the system (media_session): Google Home / Cast's now playing,
@@ -116,6 +132,13 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         current = this
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        pane = intent.getFloatArrayExtra("pane")?.takeIf { it.size == 4 }
+        if (pane != null) {
+            // See-through around the pane: Multiview stays on screen (and running) under it.
+            if (android.os.Build.VERSION.SDK_INT >= 30) setTranslucent(true)
+            window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        }
         val prefs = Prefs(this)
         jf = Jellyfin(prefs)
         // Test clip (from the adb-only AGENT broadcast): a local file, nothing reported to Jellyfin.
@@ -197,7 +220,7 @@ class PlayerActivity : ComponentActivity() {
         val wait = (2000 - (android.os.SystemClock.elapsedRealtime() - online.ghostnode.tvlauncher.ui.PreviewGate.releasedAt)).coerceIn(0, 2000)
         Log.i(TAG, "decoder start delay ${wait}ms")
         prepareAfter = android.os.SystemClock.elapsedRealtime() + wait
-        if (prefs.googleHomeNowPlaying && testUrl == null) startDecoy()
+        if (prefs.googleHomeNowPlaying && testUrl == null && pane == null) startDecoy()
         // With the Cast session starting, the decoder starts once our player is back on top.
         else window.decorView.postDelayed({ prepareOnce() }, wait)
         if (testUrl == null) thread { jf.reportStart(itemId, startMs * 10_000, method, session) }
@@ -233,7 +256,21 @@ class PlayerActivity : ComponentActivity() {
         })
 
         accent = Color(prefs.playerAccent)
-        setContent { GhostTheme(accent, prefs.uiScale / 100f) { PlayerScreen() } }
+        setContent { GhostTheme(accent, prefs.uiScale / 100f) {
+            val p = pane
+            if (p == null) PlayerScreen()
+            else BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Laid out at full-screen width, drawn at the pane's size: the same player, smaller.
+                val w = maxWidth * (p[2] - p[0]); val h = maxHeight * (p[3] - p[1])
+                Box(Modifier.offset(maxWidth * p[0], maxHeight * p[1]).size(w, h).clip(RoundedCornerShape(14.dp))) {
+                    val d = androidx.compose.ui.platform.LocalDensity.current
+                    val s = ((p[2] - p[0])).coerceIn(0.2f, 1f)
+                    CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density * s, d.fontScale)) {
+                        PlayerScreen()
+                    }
+                }
+            }
+        } }
     }
 
     // ---- Remote keys while the OSD is hidden (Jellyfin web behaviour) ----------
@@ -716,7 +753,9 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-            AndroidView(factory = { c -> PlayerView(c).apply {
+            AndroidView(factory = { c ->
+                // In a pane: a TextureView (the hardware video plane is the HDMI pane's).
+                (if (pane != null) android.view.LayoutInflater.from(c).inflate(R.layout.pane_player, null) as PlayerView else PlayerView(c)).apply {
                 useController = false
                 player = this@PlayerActivity.player
             }.also { pv = it; videoView = it } }, update = { v ->
