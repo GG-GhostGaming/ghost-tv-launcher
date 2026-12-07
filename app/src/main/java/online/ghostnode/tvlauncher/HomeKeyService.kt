@@ -22,6 +22,9 @@ class HomeKeyService : AccessibilityService() {
     companion object {
         private const val TAG = "GhostKeys"
         @Volatile var running = false; private set
+        /** Probe: log focus moves inside apps (agent hook "focusprobe"). */
+        @Volatile var focusProbe = false
+        @Volatile var me: HomeKeyService? = null
         /** Set by Settings while waiting for the user to press a button. */
         @Volatile var captureListener: ((Int) -> Unit)? = null
         /** While now < this, don't bounce away from Google TV (user asked to open it). */
@@ -40,6 +43,7 @@ class HomeKeyService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         running = true
+        me = this
         HeadsUp.service = this
         remaps = Remaps(this)
         ShizukuKeeper.watch(this)
@@ -51,7 +55,8 @@ class HomeKeyService : AccessibilityService() {
         rikka.shizuku.Shizuku.addBinderReceivedListenerSticky { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this); kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) } }, 3000) }
         serviceInfo = serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
-            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
         Log.i(TAG, "service connected")
         // After an update/restart Google TV may already be in front: take Home back.
@@ -59,11 +64,26 @@ class HomeKeyService : AccessibilityService() {
             SystemClock.uptimeMillis() > allowGoogleHomeUntil) openHome()
     }
 
-    override fun onDestroy() { AgentBadge.unregister(this); running = false; HeadsUp.service = null; super.onDestroy() }
+    /** Probe: a tap at (x, y) on screen, as a finger would. */
+    fun tap(x: Float, y: Float): Boolean {
+        val path = android.graphics.Path().apply { moveTo(x, y) }
+        val g = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 60)).build()
+        return dispatchGesture(g, null, null)
+    }
+
+    override fun onDestroy() { me = null; AgentBadge.unregister(this); running = false; HeadsUp.service = null; super.onDestroy() }
 
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event != null && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (focusProbe) {
+                val r = android.graphics.Rect(); event.source?.getBoundsInScreen(r)
+                Log.i("GhostFocus", "${AccessibilityEvent.eventTypeToString(event.eventType)} ${event.packageName} ${event.className} $r win=${event.windowId}")
+            }
+            return
+        }
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         // The Cast screen pushed itself in front of Ghost TV's player (see PlayerActivity.castCameUp).
         if (event.packageName == CastDecoy.CAST_PKG) { PlayerActivity.current?.castCameUp(); return }

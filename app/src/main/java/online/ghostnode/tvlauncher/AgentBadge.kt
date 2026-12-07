@@ -63,6 +63,24 @@ object AgentBadge {
                 val pkg = v.substringBefore('='); val pct = v.substringAfter('=').toIntOrNull() ?: 0
                 Prefs(c).setMvSize(pkg, pct); Log.i("GhostAgent", "mvsize $pkg = ${Prefs(c).mvSize(pkg)} (apps ${Prefs(c).mvApps})")
             }
+            //   --ez focusprobe true|false      log focus moves inside apps (tag GhostFocus)
+            //   --es tap x,y                    tap the screen there (accessibility gesture)
+            //   --es bgopen <pkg> --es bounds l,t,r,b [--ez behind true]   open an app as a window
+            if (i.hasExtra("focusprobe")) { HomeKeyService.focusProbe = i.getBooleanExtra("focusprobe", false); Log.i("GhostAgent", "focusprobe ${HomeKeyService.focusProbe}") }
+            i.getStringExtra("tap")?.let { v ->
+                val (x, y) = v.split(',').map { it.trim().toFloat() }
+                Log.i("GhostAgent", "tap $x,$y sent=${HomeKeyService.me?.tap(x, y)}")
+            }
+            i.getStringExtra("bgopen")?.let { pkg ->
+                val b = (i.getStringExtra("bounds") ?: "0,0,960,540").split(',').map { it.trim().toInt() }
+                val launch = c.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val opts = android.app.ActivityOptions.makeBasic().setLaunchBounds(android.graphics.Rect(b[0], b[1], b[2], b[3])).toBundle().apply {
+                    putInt("android.activity.windowingMode", 5)
+                    if (i.getBooleanExtra("behind", false)) putBoolean("android.activity.avoidMoveToFront", true)
+                }
+                val r = runCatching { c.startActivity(launch, opts) }
+                Log.i("GhostAgent", "bgopen $pkg $b behind=${i.getBooleanExtra("behind", false)} -> ${r.exceptionOrNull() ?: "ok"}")
+            }
             i.getStringExtra("qstiles")?.let { m ->
                 val prefs = Prefs(c)
                 if (m == "restore") {
