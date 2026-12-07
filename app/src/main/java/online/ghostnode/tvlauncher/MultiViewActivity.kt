@@ -185,7 +185,9 @@ private fun Panel(what: String, inputs: List<Hdmi>, shown: Boolean, modifier: Mo
 private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
     var status by remember(id) { mutableStateOf("Connecting…") }
     var live by remember(id) { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // The TV stretches the input to whatever box it gets: keep the picture's own shape.
+    var aspect by remember(id) { mutableFloatStateOf(16f / 9f) }
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         if (shown) AndroidView(factory = { c ->
             TvView(c).apply {
                 isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -200,13 +202,14 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
                             else -> "Waiting for a picture…"
                         }
                     }
+                    override fun onVideoSizeChanged(inputId: String, width: Int, height: Int) { if (width > 0 && height > 0) aspect = width.toFloat() / height }
                     override fun onConnectionFailed(inputId: String) { live = false; status = "Couldn't open this input" }
                     override fun onDisconnected(inputId: String) { live = false; status = "Input closed" }
                 })
                 Log.i(MultiViewActivity.TAG, "tune $id")
                 tune(id, TvContract.buildChannelUriForPassthroughInput(id))
             }
-        }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.fillMaxSize())
+        }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = false).fillMaxSize())
         if (!live) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Rounded.SettingsInputHdmi, null, tint = TextMid, modifier = Modifier.size(56.dp))
             Spacer(Modifier.height(12.dp))

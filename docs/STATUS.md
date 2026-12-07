@@ -207,3 +207,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 84: probe screen: track logging fixed (asked an audio track for its video size, crashing the app).
 - Build 85: probe screen: TextureView clip modes (hdmitex, tex2, tex4) — decoded video drawn by the GPU instead of the single hardware video plane.
 - Build 86: Multiview (step 1): MultiViewActivity, Ghost TV's own fixed layouts (full, half and half, four corners, main + side), panels = live HDMI (TvView, one at a time), clock + inputs, empty. Arrows move between panels, OK = panel menu (what it shows, full screen, layout), Back = leave full screen / Multiview. Saved in prefs. Quick settings tile "Multiview" (added next to Inputs once). Test hook: AGENT --es open multiview.
+- Build 87: Multiview HDMI panel keeps the picture's shape (TCL stretches the input to the box it gets: 948x1068 in a half): 16:9 by default, then the size the input reports.
