@@ -86,7 +86,13 @@ class MultiViewActivity : ComponentActivity() {
         setContent {
             // The same theme as Home, so a Home pane looks just like Home.
             GhostTheme(Color(prefs.accent), prefs.uiScale / 100f, online.ghostnode.tvlauncher.ui.UiState.opts(prefs)) {
-                MultiView(prefs, shown) { finish() }
+                // Always to Home: whatever was behind Multiview, Home is what puts the picture
+                // settings back (PqRestore).
+                MultiView(prefs, shown) {
+                    startActivity(Intent(this, MainActivity::class.java).addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                    finish()
+                }
             }
         }
     }
