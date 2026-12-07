@@ -26,6 +26,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -65,6 +68,10 @@ class MultiViewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = Prefs(this)
+        // See-through window: the HDMI picture lives on the hardware video plane under
+        // every app window, so the HDMI panel is a hole cut through to it.
+        window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         setContent {
             GhostTheme(Color(prefs.accent), prefs.uiScale / 100f) {
                 MultiView(prefs, shown) { finish() }
@@ -73,7 +80,8 @@ class MultiViewActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); shown = true }
-    override fun onStop() { super.onStop(); shown = false }
+    override fun onStop() { super.onStop(); shown = false; HdmiWindow.full() }
+    override fun onDestroy() { HdmiWindow.full(); super.onDestroy() }
 }
 
 // ---- Layouts and panels -------------------------------------------------------------
@@ -187,9 +195,22 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
     var live by remember(id) { mutableStateOf(false) }
     // The TV stretches the input to whatever box it gets: keep the picture's own shape.
     var aspect by remember(id) { mutableFloatStateOf(16f / 9f) }
-    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+    // This TV never composites HDMI into an app's TvView (see HdmiWindow): the TvView only
+    // opens the input, the hardware draws the picture under our window, and TCL's display
+    // service is told where this panel is. The panel itself is a hole through to it.
+    val root = androidx.compose.ui.platform.LocalView.current.rootView
+    var rect by remember(id) { mutableStateOf<IntArray?>(null) }
+    LaunchedEffect(rect) { rect?.let { HdmiWindow.set(it[0], it[1], it[2], it[3]) } }
+    // Opening the stream can put the window back to full screen: say it again once it's up.
+    LaunchedEffect(live) { if (live) for (d in longArrayOf(0, 400, 1500, 4000)) { delay(d); rect?.let { HdmiWindow.set(it[0], it[1], it[2], it[3], force = true) } } }
+    DisposableEffect(id) { onDispose { HdmiWindow.full() } }
+    Box(Modifier.fillMaxSize().then(if (live) Modifier.drawBehind {
+            drawRect(Color.Transparent, blendMode = androidx.compose.ui.graphics.BlendMode.Clear)
+        } else Modifier.background(Color.Black)), contentAlignment = Alignment.Center) {
         if (shown) AndroidView(factory = { c ->
             TvView(c).apply {
+                // On top and never given a picture: no black backdrop layer under it.
+                setZOrderOnTop(true)
                 isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 setCallback(object : TvView.TvInputCallback() {
                     override fun onVideoAvailable(inputId: String) { live = true; Log.i(MultiViewActivity.TAG, "$inputId live") }
@@ -209,7 +230,15 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
                 Log.i(MultiViewActivity.TAG, "tune $id")
                 tune(id, TvContract.buildChannelUriForPassthroughInput(id))
             }
-        }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = false).fillMaxSize())
+        }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = false).fillMaxSize()
+            .onGloballyPositioned { co ->
+                val b = co.boundsInWindow()
+                if (root.width > 0 && root.height > 0 && b.width > 0f) {
+                    val kx = HdmiWindow.PANEL_W.toFloat() / root.width; val ky = HdmiWindow.PANEL_H.toFloat() / root.height
+                    val r = intArrayOf((b.left * kx).toInt(), (b.top * ky).toInt(), (b.width * kx).toInt(), (b.height * ky).toInt())
+                    if (!r.contentEquals(rect)) rect = r
+                }
+            })
         if (!live) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Rounded.SettingsInputHdmi, null, tint = TextMid, modifier = Modifier.size(56.dp))
             Spacer(Modifier.height(12.dp))

@@ -1,0 +1,75 @@
+package online.ghostnode.tvlauncher
+
+import android.os.Parcel
+import android.util.Log
+import java.util.concurrent.Executors
+
+/**
+ * Where the TV's hardware video window (the HDMI picture) sits on screen.
+ *
+ * This TV never lets an ordinary app's TvView show HDMI: SELinux keeps the picture's
+ * sideband handle from reaching the app, so SurfaceFlinger never places it and the
+ * hardware shows the input full screen under everything. TCL's display service
+ * (`tcl_tv_display`, ITvDisplayManagerService) can move and resize that window
+ * directly, and the shell user may call it, so Ghost TV calls it through Shizuku.
+ *
+ * Coordinates are panel pixels (3840x2160). Window 0 is the main video window.
+ * Always put it back with [full] when done, or TCL's own TV app shows HDMI shrunk.
+ */
+object HdmiWindow {
+    private const val TAG = "GhostHdmiWin"
+    private const val DESC = "com.tcl.tv.display.ITvDisplayManagerService"
+    private const val SET_DISPLAY_WINDOW = 22
+    const val PANEL_W = 3840
+    const val PANEL_H = 2160
+
+    private val worker = Executors.newSingleThreadExecutor()
+    @Volatile private var pending: IntArray? = null
+    private var last: IntArray? = null
+
+    private val binder: android.os.IBinder? by lazy {
+        runCatching {
+            rikka.shizuku.ShizukuBinderWrapper(rikka.shizuku.SystemServiceHelper.getSystemService("tcl_tv_display"))
+        }.onFailure { Log.w(TAG, "no tcl_tv_display", it) }.getOrNull()
+    }
+
+    /** Moves the HDMI picture to x,y (w x h), in panel pixels. Only the latest request is sent. */
+    fun set(x: Int, y: Int, w: Int, h: Int, force: Boolean = false) {
+        val r = intArrayOf(x.coerceIn(0, PANEL_W), y.coerceIn(0, PANEL_H), w.coerceIn(16, PANEL_W), h.coerceIn(16, PANEL_H))
+        pending = r
+        worker.execute {
+            val now = pending ?: return@execute
+            pending = null
+            if (!force && now.contentEquals(last)) return@execute
+            if (send(now)) last = now
+        }
+    }
+
+    fun full() = set(0, 0, PANEL_W, PANEL_H, force = true)
+
+    private fun send(r: IntArray): Boolean {
+        if (!ShizukuShell.hasPermission()) { Log.w(TAG, "no Shizuku"); return false }
+        val b = binder
+        if (b != null) {
+            val data = Parcel.obtain(); val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(DESC)
+                data.writeInt(0)            // window id: main
+                data.writeInt(1)            // WindowRect present
+                data.writeInt(20)           // WindowRect parcel size (5 ints)
+                r.forEach { data.writeInt(it) }
+                b.transact(SET_DISPLAY_WINDOW, data, reply, 0)
+                reply.readException()
+                val ok = reply.readInt() != 0
+                Log.i(TAG, "setDisplayWindow ${r.joinToString()} -> $ok")
+                return ok
+            } catch (t: Throwable) {
+                Log.w(TAG, "binder call failed, trying shell", t)
+            } finally { data.recycle(); reply.recycle() }
+        }
+        val res = runCatching {
+            ShizukuShell.exec("service call tcl_tv_display $SET_DISPLAY_WINDOW i32 0 i32 1 i32 20 i32 ${r[0]} i32 ${r[1]} i32 ${r[2]} i32 ${r[3]}")
+        }.getOrNull()
+        return res?.code == 0
+    }
+}
