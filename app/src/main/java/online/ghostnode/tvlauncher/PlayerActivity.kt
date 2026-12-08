@@ -148,10 +148,46 @@ class PlayerActivity : ComponentActivity() {
     /** The TvView playing the HDMI input (its sound level). */
     private var pipTv: android.media.tv.TvView? = null
 
-    /** Each source at its own level: the video in the player, HDMI in TCL's input session. The remote's volume sets the TV's on top. */
+    /**
+     * The mix. TCL's HDMI input has no level, only on/off (setStreamVolume takes 0 or 1), and its sound
+     * is mixed in hardware at the TV's own volume. So the TV's volume is set to the louder source
+     * (a share of [tvVolBase], the volume the remote set) and the video is scaled down under it.
+     * HDMI can't be quieter than the video while both play. The TV's volume comes back in [restoreTvVol].
+     */
+    private val audio by lazy { getSystemService(AUDIO_SERVICE) as android.media.AudioManager }
+    private var tvVolBase = -1
+    private var tvVolSet = -1
+    private fun mixTop() = maxOf(if (hdmiMute) 0 else hdmiVol, if (vidMute) 0 else vidVol)
+    /** The remote's volume keys moved the TV's volume since our last set: that's the new base. */
+    private fun syncTvVolBase() {
+        if (tvVolBase < 0 || tvVolSet < 0) return
+        val cur = runCatching { audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) }.getOrNull() ?: return
+        if (cur == tvVolSet) return
+        val top = mixTop()
+        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        tvVolBase = if (top > 0) (cur * 100 / top).coerceAtMost(max) else cur
+        tvVolSet = cur
+    }
+    private fun restoreTvVol() {
+        if (tvVolBase < 0) return
+        syncTvVolBase()
+        runCatching { audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, tvVolBase, 0) }
+        Log.i(TAG, "pip: TV volume back to $tvVolBase")
+        tvVolBase = -1; tvVolSet = -1
+    }
+    private fun hdmiOn() = if (hdmiMute || hdmiVol == 0) 0f else 1f
     private fun applyMix() {
-        player.volume = if (vidMute) 0f else vidVol / 100f
-        runCatching { pipTv?.setStreamVolume(if (hdmiMute) 0f else hdmiVol / 100f) }
+        val h = if (hdmiMute) 0 else hdmiVol
+        val v = if (vidMute) 0 else vidVol
+        val top = maxOf(h, v)
+        if (tvVolBase >= 0 && !audio.isVolumeFixed) {
+            syncTvVolBase()
+            val idx = if (top > 0) Math.round(tvVolBase * top / 100f) else tvVolBase
+            runCatching { audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, idx, 0) }
+            tvVolSet = idx
+            player.volume = if (top > 0) v.toFloat() / top else 0f
+        } else player.volume = v / 100f
+        runCatching { pipTv?.setStreamVolume(hdmiOn()) }
         settings.pipVideoVol = vidVol; settings.pipHdmiVol = hdmiVol; settings.pipVideoMute = vidMute; settings.pipHdmiMute = hdmiMute
     }
     /** Closing without handing the TV to the HDMI input (Multiview started, another player). */
@@ -186,7 +222,8 @@ class PlayerActivity : ComponentActivity() {
         vidVol = settings.pipVideoVol.coerceIn(0, 100); hdmiVol = settings.pipHdmiVol.coerceIn(0, 100)
         vidMute = settings.pipVideoMute; hdmiMute = settings.pipHdmiMute
         pipMenu = false; pipRow = 0
-        player.volume = if (vidMute) 0f else vidVol / 100f
+        tvVolBase = runCatching { audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) }.getOrDefault(-1); tvVolSet = -1
+        applyMix()
         pipInput = id
     }
 
@@ -195,6 +232,7 @@ class PlayerActivity : ComponentActivity() {
         if (pipInput == null) return
         Log.i(TAG, "picture in picture: full screen again")
         pipInput = null; pipMenu = false; pipTv = null
+        restoreTvVol()
         player.volume = 1f
         HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO)
         window.setFormat(android.graphics.PixelFormat.OPAQUE)
@@ -205,6 +243,7 @@ class PlayerActivity : ComponentActivity() {
     /** Closed in picture in picture (Back, the video ended): the HDMI input stays, full screen in the TV's app. */
     override fun finish() {
         val id = pipInput
+        restoreTvVol()
         if (id != null && !quietEnd) { HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO); Pip.openFull(this, id) }
         super.finish()
     }
@@ -707,6 +746,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        restoreTvVol()
         val pos = player.currentPosition * 10_000
         if (testUrl == null) thread { jf.reportStopped(itemId, pos, session) }
         Log.i(TAG, "release at ${player.currentPosition}ms")
@@ -870,13 +910,13 @@ class PlayerActivity : ComponentActivity() {
                     setCallback(object : android.media.tv.TvView.TvInputCallback() {
                         // Sound at full volume, like the video (TCL keeps a muted input muted: Home's
                         // picture-settings restore opens inputs with the volume at 0).
-                        override fun onVideoAvailable(inputId: String) { live = true; runCatching { setStreamVolume(if (hdmiMute) 0f else hdmiVol / 100f) }; Log.i(TAG, "pip: $inputId live") }
+                        override fun onVideoAvailable(inputId: String) { live = true; runCatching { setStreamVolume(hdmiOn()) }; Log.i(TAG, "pip: $inputId live") }
                         override fun onVideoUnavailable(inputId: String, reason: Int) { live = false; status = "Waiting for the HDMI picture…" }
                         override fun onConnectionFailed(inputId: String) { live = false; status = "Couldn't open this input" }
                         override fun onDisconnected(inputId: String) { live = false; status = "Input closed" }
                     })
                     tune(input, android.media.tv.TvContract.buildChannelUriForPassthroughInput(input))
-                    setStreamVolume(if (hdmiMute) 0f else hdmiVol / 100f)
+                    setStreamVolume(hdmiOn())
                 }.also { pipTv = it }
             }, onRelease = { if (pipTv === it) pipTv = null; runCatching { it.reset() } }, modifier = Modifier.fillMaxSize())
             if (!live) Text(status, style = osdText.copy(fontSize = 28.sp), modifier = Modifier.align(Alignment.Center)
@@ -922,6 +962,8 @@ class PlayerActivity : ComponentActivity() {
                     MixRow(0, Icons.Rounded.Movie, "Video", vidVol, vidMute, if (vidMute) "Muted" else "$vidVol%")
                     MixRow(1, Icons.Rounded.Input, "HDMI", hdmiVol, hdmiMute, if (hdmiMute) "Muted" else "$hdmiVol%")
                     MixRow(2, Icons.Rounded.PictureInPictureAlt, "Corner", null, false, Pip.CORNERS[pipCorner])
+                    if (!hdmiMute && !vidMute && hdmiVol in 1 until vidVol)
+                        Text("HDMI plays at the video's level: the TV can't make it quieter than the video", style = osdText.copy(fontSize = 17.sp, color = Color(0xFFFFC857)))
                     Text("▲ ▼  choose     ◀ ▶  level     OK  mute     Back  done", style = osdText.copy(fontSize = 18.sp, color = Color(0xB3FFFFFF)))
                 }
             }
