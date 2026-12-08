@@ -763,10 +763,10 @@ class PlayerActivity : ComponentActivity() {
         BackHandler { pipChoices = null; osd = true }
         LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
         Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
-            Column(Modifier.width(420.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xF01A1C22)).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Picture in picture", style = osdText.copy(fontSize = 24.sp, fontWeight = FontWeight.Medium))
-                Text("Show this video in a corner over", style = osdText.copy(fontSize = 15.sp, color = Color(0xB3FFFFFF)))
+            Column(Modifier.width(760.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xF01A1C22)).padding(40.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("Picture in picture", style = osdText.copy(fontSize = 40.sp, fontWeight = FontWeight.Medium))
+                Text("Show this video in a corner over", style = osdText.copy(fontSize = 26.sp, color = Color(0xB3FFFFFF)))
                 Spacer(Modifier.height(4.dp))
                 ins.forEachIndexed { i, input ->
                     Box(if (i == 0) Modifier.focusRequester(first) else Modifier) { MenuRow(input.label, "Connected") { enterPip(input.id) } }
@@ -817,24 +817,24 @@ class PlayerActivity : ComponentActivity() {
                     tune(input, android.media.tv.TvContract.buildChannelUriForPassthroughInput(input))
                 }
             }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.fillMaxSize())
-            if (!live) Text(status, style = osdText.copy(fontSize = 16.sp), modifier = Modifier.align(Alignment.Center)
-                .clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(horizontal = 18.dp, vertical = 10.dp))
+            if (!live) Text(status, style = osdText.copy(fontSize = 28.sp), modifier = Modifier.align(Alignment.Center)
+                .clip(RoundedCornerShape(20.dp)).background(Color(0xCC000000)).padding(horizontal = 32.dp, vertical = 18.dp))
 
             val corner = pipCorner
             val top = corner == 0 || corner == 1
             val left = corner == 0 || corner == 3
             val align = when (corner) { 0 -> Alignment.TopStart; 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; else -> Alignment.BottomStart }
             @Composable fun Hints() = androidx.compose.animation.AnimatedVisibility(hud, enter = fadeIn(), exit = fadeOut()) {
-                Column(Modifier.padding(vertical = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xCC0B0C10)).padding(horizontal = 12.dp, vertical = 7.dp),
+                Column(Modifier.padding(vertical = 14.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xCC0B0C10)).padding(horizontal = 22.dp, vertical = 12.dp),
                     horizontalAlignment = if (left) Alignment.Start else Alignment.End) {
-                    val h = osdText.copy(fontSize = 11.sp, color = Color(0xD9FFFFFF))
+                    val h = osdText.copy(fontSize = 20.sp, color = Color(0xD9FFFFFF))
                     Text("OK  play / pause     ◀ ▶  seek", style = h)
                     Text("▲  full screen     ▼  move     Back  close", style = h)
                 }
             }
-            Column(Modifier.align(align).padding(28.dp).width(300.dp), horizontalAlignment = if (left) Alignment.Start else Alignment.End) {
+            Column(Modifier.align(align).padding(48.dp).fillMaxWidth(0.3f), horizontalAlignment = if (left) Alignment.Start else Alignment.End) {
                 if (!top) Hints()
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(Color.Black)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(Color.Black)) {
                     AndroidView(factory = { c ->
                         (android.view.LayoutInflater.from(c).inflate(R.layout.pane_player, null) as PlayerView).apply {
                             useController = false
@@ -843,26 +843,26 @@ class PlayerActivity : ComponentActivity() {
                     }, onRelease = { it.player = null }, modifier = Modifier.fillMaxSize())
                     androidx.compose.animation.AnimatedVisibility(hud, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
                         Box(Modifier.fillMaxSize()) {
-                            if (title.isNotBlank()) Text(title, style = osdText.copy(fontSize = 12.sp), maxLines = 1,
+                            if (title.isNotBlank()) Text(title, style = osdText.copy(fontSize = 22.sp), maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                                    .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 14.dp))
+                                    .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 24.dp))
                             Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White,
-                                modifier = Modifier.align(Alignment.Center).size(40.dp).clip(RoundedCornerShape(50)).background(Color(0x88000000)).padding(6.dp))
+                                modifier = Modifier.align(Alignment.Center).size(76.dp).clip(RoundedCornerShape(50)).background(Color(0x88000000)).padding(12.dp))
                             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 7.dp)) {
-                                Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x4DFFFFFF))) {
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 12.dp)) {
+                                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x4DFFFFFF))) {
                                     val f = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
                                     Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(accent))
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                Text(if (dur > 0) "${fmt(pos)} / ${fmt(dur)}" else fmt(pos), style = osdText.copy(fontSize = 11.sp, color = Color(0xD9FFFFFF)))
+                                Spacer(Modifier.height(8.dp))
+                                Text(if (dur > 0) "${fmt(pos)} / ${fmt(dur)}" else fmt(pos), style = osdText.copy(fontSize = 20.sp, color = Color(0xD9FFFFFF)))
                             }
                         }
                     }
                     seekFlash?.let { s ->
-                        Text(s, style = osdText.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium), modifier = Modifier.align(Alignment.Center)
-                            .clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 6.dp))
+                        Text(s, style = osdText.copy(fontSize = 32.sp, fontWeight = FontWeight.Medium), modifier = Modifier.align(Alignment.Center)
+                            .clip(RoundedCornerShape(14.dp)).background(Color(0x99000000)).padding(horizontal = 22.dp, vertical = 10.dp))
                     }
                 }
                 if (top) Hints()
