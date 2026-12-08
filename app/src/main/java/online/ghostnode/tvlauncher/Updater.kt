@@ -32,8 +32,20 @@ object Updater {
 
     @Volatile private var running = false
 
+    /** Automatic checks (Settings). "Check for updates" still works with them off. */
+    fun autoOn(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("auto", true)
+    fun setAuto(ctx: Context, on: Boolean) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("auto", on).apply()
+    /** What the last check found, for Settings ("Up to date · 4:38"). */
+    fun lastResult(ctx: Context): String = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("result", null) ?: "Not checked yet"
+    private fun result(ctx: Context, s: String) {
+        val t = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("result", "$s · $t").apply()
+        Log.i(TAG, s)
+    }
+
     fun maybeCheck(ctx: Context, force: Boolean = false) {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!force && !autoOn(ctx)) return
         val now = System.currentTimeMillis()
         if (!force && now - prefs.getLong(KEY_LAST, 0) < INTERVAL_MS) return
         if (running) return
@@ -41,19 +53,19 @@ object Updater {
         prefs.edit().putLong(KEY_LAST, now).apply()
         val app = ctx.applicationContext
         thread(isDaemon = true, name = "updater") {
-            try { check(app) } catch (t: Throwable) { Log.w(TAG, "update check failed", t) }
+            try { check(app) } catch (t: Throwable) { Log.w(TAG, "update check failed", t); result(app, "Check failed: ${t.javaClass.simpleName}") }
             finally { running = false }
         }
     }
 
     private fun check(ctx: Context) {
         Log.i(TAG, "shizuku running=${ShizukuShell.isRunning()} permission=${ShizukuShell.hasPermission()}")
-        val json = httpGet(API) ?: run { Log.i(TAG, "no release info"); return }
+        val json = httpGet(API) ?: run { result(ctx, "Couldn't reach GitHub"); return }
         val obj = JSONObject(json)
-        val remote = obj.optString("tag_name").substringAfterLast('-').toIntOrNull() ?: return
+        val remote = obj.optString("tag_name").substringAfterLast('-').toIntOrNull() ?: run { result(ctx, "No build number on the latest release"); return }
         val current = currentVersionCode(ctx)
         Log.i(TAG, "current=$current remote=$remote")
-        if (remote <= current) return
+        if (remote <= current) { result(ctx, "Up to date (build $current)"); return }
 
         val assets = obj.optJSONArray("assets") ?: return
         var url: String? = null
@@ -61,17 +73,17 @@ object Updater {
             val a = assets.getJSONObject(i)
             if (a.optString("name").endsWith(".apk")) { url = a.optString("browser_download_url"); break }
         }
-        val apk = download(ctx, url ?: return) ?: return
+        val apk = download(ctx, url ?: run { result(ctx, "Build $remote has no APK yet"); return }) ?: run { result(ctx, "Download of build $remote failed"); return }
 
         if (!sameSigner(ctx, apk)) {
-            Log.w(TAG, "downloaded APK is signed with a different key; refusing to install")
+            result(ctx, "Build $remote is signed with another key: not installed")
             apk.delete(); return
         }
 
         if (ShizukuShell.hasPermission()) {
-            Log.i(TAG, "installing build $remote via Shizuku")
+            result(ctx, "Installing build $remote")
             if (ShizukuShell.installApk(apk, relaunch = ctx.packageName + "/.MainActivity")) { apk.delete(); return }
-            Log.w(TAG, "Shizuku install failed, falling back to system installer")
+            result(ctx, "Build $remote: silent install failed, asked the system installer")
         }
         installWithPrompt(ctx, apk)
     }

@@ -225,9 +225,20 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.VisibilityOff, "Hidden apps", "${prefs.hidden.size} hidden") { go(Page.HiddenApps) } }
         item { SettingRow(Icons.Rounded.SpaceDashboard, "Multiview", "Apps for panes: ${prefs.mvApps.size} allowed · ${online.ghostnode.tvlauncher.Apps.mvOnly(prefs).size} kept off Home") { go(Page.MultiviewApps) } }
         item { SettingRow(Icons.Rounded.BugReport, "Diagnostics", "Problem log, restart history, report a problem") { go(Page.Diagnostics) } }
-        item { SettingRow(Icons.Rounded.SystemUpdate, "Check for updates", "Version $version · checks automatically every 20 min") {
-            online.ghostnode.tvlauncher.Updater.maybeCheck(ctx, force = true); status = "Checking… the app restarts by itself if there's an update"
-        } }
+        item {
+            var auto by remember { mutableStateOf(online.ghostnode.tvlauncher.Updater.autoOn(ctx)) }
+            SettingRow(Icons.Rounded.Update, "Automatic updates", if (auto) "On: every 20 min while Home is on screen, installs quietly and reopens Home"
+                else "Off: Ghost TV only updates when you check below", trailing = { Switch(auto, null) }) {
+                auto = !auto; online.ghostnode.tvlauncher.Updater.setAuto(ctx, auto)
+            }
+        }
+        item {
+            var last by remember { mutableStateOf(online.ghostnode.tvlauncher.Updater.lastResult(ctx)) }
+            LaunchedEffect(Unit) { while (true) { delay(2000); last = online.ghostnode.tvlauncher.Updater.lastResult(ctx) } }
+            SettingRow(Icons.Rounded.SystemUpdate, "Check for updates", "Version $version · last check: $last") {
+                online.ghostnode.tvlauncher.Updater.maybeCheck(ctx, force = true); status = "Checking… the app restarts by itself if there's an update"
+            }
+        }
         if (!homeOn) item { SettingRow(Icons.Rounded.Tv, "Open Google TV home", "The stock launcher is still here if you need it") { SystemActions.openGoogleTv(ctx) } }
         item { SettingRow(Icons.Rounded.Settings, "Android TV settings") { SystemActions.openSettings(ctx) } }
         if (status.isNotBlank()) item { Text(status, style = Type.body.copy(color = LocalAccent.current)) }
@@ -941,7 +952,7 @@ private fun AppChannelsSection(prefs: Prefs) {
         val m = byApp
         when {
             m == null -> Text("Looking…", style = Type.small.copy(color = TextMid))
-            m.isEmpty() -> Text("No app is sharing rows for the Home screen right now. Apps like YouTube, Netflix or Plex add theirs after you've opened them.", style = Type.small.copy(color = TextMid))
+            m.isEmpty() -> Text("Nothing to show: this TV only lets Google TV's own launcher and a few TCL system apps read the rows other apps publish (a system-only permission). Ghost TV can't get it without root, so these rows stay empty here.", style = Type.small.copy(color = TextMid))
             else -> m.values.forEach { chans ->
                 Text(chans.first().app, style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 6.dp))
                 chans.forEach { c ->
