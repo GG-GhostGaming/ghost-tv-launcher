@@ -242,6 +242,9 @@ class PlayerActivity : ComponentActivity() {
     private var osd by mutableStateOf(true)
     private var lastInput by mutableLongStateOf(System.currentTimeMillis())
     private var seekFlash by mutableStateOf<String?>(null)
+    /** When it was last set: every press restarts its 0.9 s (keyed on the text, a second "+30s" landing
+     *  as the first was cleared looked unchanged, so nothing cleared it again and it stayed up). */
+    private var seekFlashAt by mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -508,6 +511,7 @@ class PlayerActivity : ComponentActivity() {
         val to = (player.currentPosition + ms).coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
         player.seekTo(to)
         seekFlash = (if (ms > 0) "+" else "−") + "${kotlin.math.abs(ms) / 1000}s"
+        seekFlashAt = android.os.SystemClock.uptimeMillis()
     }
 
     // Pause once hidden, not when the (translucent) quick panel opens over the video.
@@ -850,7 +854,7 @@ class PlayerActivity : ComponentActivity() {
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         LaunchedEffect(pipHudUntil) { while (System.currentTimeMillis() < pipHudUntil) { now = System.currentTimeMillis(); delay(250) }; now = System.currentTimeMillis() }
         val hud = !playing || now < pipHudUntil
-        LaunchedEffect(seekFlash) { if (seekFlash != null) { delay(900); seekFlash = null } }
+        LaunchedEffect(seekFlashAt) { if (seekFlash != null) { delay(900); seekFlash = null } }
         // HDMI full screen; under an app the TV shows limited-range HDMI washed out unless told.
         LaunchedEffect(live) {
             if (!live) return@LaunchedEffect
@@ -1027,7 +1031,7 @@ class PlayerActivity : ComponentActivity() {
         LaunchedEffect(osd, lastInput, playing) {
             if (osd && playing && trackDialog == null) { delay(4000); if (System.currentTimeMillis() - lastInput >= 3900) osd = false }
         }
-        LaunchedEffect(seekFlash) { if (seekFlash != null) { delay(900); seekFlash = null } }
+        LaunchedEffect(seekFlashAt) { if (seekFlash != null) { delay(900); seekFlash = null } }
         LaunchedEffect(osd) { if (osd) { delay(50); runCatching { playFocus.requestFocus() } } }
 
         // Up Next: from the credits (Outro segment) if the server knows them, else
