@@ -17,8 +17,10 @@ object HomeLayout {
         Entry("libraries", "My media", Icons.Rounded.VideoLibrary),
         Entry("movies", "Latest movies", Icons.Rounded.Movie),
         Entry("episodes", "Latest episodes", Icons.Rounded.Tv),
+        Entry("watchnext", "Continue in your apps", Icons.Rounded.History),
+        Entry("appchannels", "Your apps' channels (a row each)", Icons.Rounded.LiveTv),
     )
-    val defaultRows = listOf("resume", "latest", "apps", "favorites", "libraries")
+    val defaultRows = listOf("resume", "latest", "apps", "watchnext", "appchannels", "favorites", "libraries")
 
     val icons = listOf(
         Entry("inputs", "Inputs", Icons.Rounded.Input),

@@ -23,6 +23,10 @@ class Prefs(ctx: Context) {
     var hidden: Set<String>
         get() = p.getStringSet("hidden", emptySet())!!
         set(v) = p.edit().putStringSet("hidden", v).apply()
+    /** App channels kept off Home ("package/channel name"). */
+    var hiddenChannels: Set<String>
+        get() = p.getStringSet("hidden_channels", emptySet())!!
+        set(v) = p.edit().putStringSet("hidden_channels", v).apply()
 
     // Multiview apps: the only apps a pane can show. They're kept off Home and Apps (apart from
     // the normal hidden apps) unless also listed in mvOnHome. mvSeeded: the list was started
@@ -226,7 +230,18 @@ class Prefs(ctx: Context) {
     // Home screen layout
     /** Home rows in order. Ids: resume, latest, nextup, apps, favorites, libraries, movies, episodes. */
     var homeRows: List<String>
-        get() = p.getString("home_rows", null)?.split(',')?.filter { it.isNotBlank() } ?: HomeLayout.defaultRows
+        get() {
+            val saved = p.getString("home_rows", null)?.split(',')?.filter { it.isNotBlank() } ?: return HomeLayout.defaultRows
+            // Once: the rows other apps publish join a saved layout, after "Your apps".
+            if (!p.getBoolean("rows_app_channels", false)) {
+                val add = listOf("watchnext", "appchannels").filter { it !in saved }
+                val at = saved.indexOf("apps").let { if (it < 0) saved.size else it + 1 }
+                val v = saved.take(at) + add + saved.drop(at)
+                p.edit().putString("home_rows", v.joinToString(",")).putBoolean("rows_app_channels", true).apply()
+                return v
+            }
+            return saved
+        }
         set(v) = p.edit().putString("home_rows", v.joinToString(",")).apply()
     /** Top bar icons in order. Ids: inputs, playstore, screensaver, ghost, quickpanel. */
     var topIcons: List<String>

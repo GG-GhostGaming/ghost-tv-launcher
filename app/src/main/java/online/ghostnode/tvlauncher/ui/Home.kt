@@ -316,6 +316,21 @@ private sealed class HomeRow(val id: String, val title: String) {
     class Media(id: String, title: String, val items: List<Jellyfin.Item>) : HomeRow(id, title)
     class Libraries(val libs: List<Jellyfin.Library>) : HomeRow("libraries", "My media")
     object AppsRow_ : HomeRow("apps", "Your apps")
+    /** A row another app publishes for the TV's Home (a preview channel), or Watch Next from every app. */
+    class AppChannel(id: String, title: String, val programs: List<TvChannels.Program>, val showApp: Boolean) : HomeRow(id, title)
+}
+
+/** A Home row id may stand for several rows: "appchannels" is one row per channel other apps publish. */
+private fun loadRows(ctx: android.content.Context, prefs: Prefs, jf: Jellyfin, id: String, order: List<String>): List<HomeRow> = when (id) {
+    "watchnext" -> runCatching { TvChannels.watchNext(ctx) }.getOrDefault(emptyList()).take(30)
+        .takeIf { it.isNotEmpty() }?.let { listOf(HomeRow.AppChannel("watchnext", "Continue in your apps", it, showApp = true)) } ?: emptyList()
+    "appchannels" -> {
+        val off = prefs.hiddenChannels
+        runCatching { TvChannels.channels(ctx) }.getOrDefault(emptyList()).filter { it.key !in off }.map { c ->
+            HomeRow.AppChannel("ch:${c.key}", if (c.name.isBlank() || c.name.equals(c.app, true)) c.app else "${c.app} · ${c.name}", c.programs.take(30), showApp = false)
+        }
+    }
+    else -> listOfNotNull(loadRow(jf, id, order))
 }
 
 private fun loadRow(jf: Jellyfin, id: String, order: List<String>): HomeRow? = runCatching {
@@ -384,7 +399,7 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
     // JellyfinLive.version: the server said something changed (new library, items, progress).
     LaunchedEffect(jf.signedIn, order, refreshKey, JellyfinLive.version) {
         val firstLoad = cache.rows == null
-        val loaded = withContext(Dispatchers.IO) { order.mapNotNull { loadRow(jf, it, order) } }
+        val loaded = withContext(Dispatchers.IO) { order.flatMap { loadRows(ctx, prefs, jf, it, order) } }
         cache.rows = loaded
         val first = loaded.firstNotNullOfOrNull { (it as? HomeRow.Media)?.items?.firstOrNull() }
         if (hero == null && first != null) { hero = first; onBackdrop(jf.backdropUrl(first)) }
@@ -476,6 +491,9 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
                             else PlayerActivity.start(ctx, item.id, item.positionTicks)
                         }
                         is HomeRow.Libraries -> LibraryRow(r.libs, jf, rowMod, first, resetKey) { hero = null; onPreview(null) }
+                        is HomeRow.AppChannel -> ChannelRow(r.title, r.programs, r.showApp, rowMod, first, resetKey, onFocus = { hero = null; onPreview(null) }) {
+                            TvChannels.open(ctx, it)
+                        }
                         HomeRow.AppsRow_ -> Box(rowMod) {
                             AppsRow(prefs, apps, first, resetKey, onFocusApp = { hero = null; onPreview(null) }, onAppsChanged = onAppsChanged)
                         }
@@ -581,6 +599,53 @@ private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, mo
         LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
             items(items, key = { it.id }) { item ->
                 MediaCard(item, jf, (if (first != null && item === items.first()) Modifier.focusRequester(first) else Modifier).onHoldOk { onHold(item) }, onFocus, onClick)
+            }
+        }
+    }
+}
+
+/** A row from another app (its preview channel, or Watch Next): its own pictures, opened in that app. */
+@Composable
+private fun ChannelRow(title: String, programs: List<TvChannels.Program>, showApp: Boolean, modifier: Modifier, first: FocusRequester?, resetKey: Long,
+                       onFocus: () -> Unit, onClick: (TvChannels.Program) -> Unit) {
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(resetKey) { if (resetKey != 0L) rowState.scrollToItem(0) }
+    Column(modifier) {
+        RowTitle(title)
+        LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
+            items(programs, key = { it.pkg + "/" + it.id }) { p ->
+                ChannelCard(p, showApp, if (first != null && p === programs.first()) Modifier.focusRequester(first) else Modifier, onFocus, onClick)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelCard(p: TvChannels.Program, showApp: Boolean, modifier: Modifier, onFocus: () -> Unit, onClick: (TvChannels.Program) -> Unit) {
+    val ctx = LocalContext.current
+    val shape = RoundedCornerShape(18.dp)
+    // Same height as the other cards; the width follows the app's picture (posters are narrow).
+    val w = (G.cardH.value * p.ratio.coerceIn(0.6f, 1.8f)).dp
+    val appName = remember(p.pkg, showApp) { if (!showApp) null else runCatching {
+        ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(p.pkg, 0)).toString() }.getOrNull() }
+    Box(Modifier.size(w, G.cardH).then(modifier)
+        .focusGlow(shape, 1.1f, edge = true) { if (it) onFocus() }
+        .background(Surface2)
+        .clickable(interactionSource = null, indication = null) { onClick(p) }) {
+        if (p.poster != null) AsyncImage(
+            model = ImageRequest.Builder(ctx).data(p.poster).size(480, 270).crossfade(200).build(),
+            contentDescription = p.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+        )
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(start = 14.dp, end = 14.dp, top = 26.dp, bottom = 12.dp)) {
+            if (appName != null) Text(appName, style = Type.small.copy(color = TextMid, fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(p.title, style = Type.small.copy(color = TextHi), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (p.sub != null) Text(p.sub, style = Type.small.copy(color = TextMid, fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (p.progress > 0f) {
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x66FFFFFF))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(p.progress).background(Color(0xFFE53935)))
+                }
             }
         }
     }

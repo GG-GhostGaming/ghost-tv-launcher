@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -103,6 +104,39 @@ private fun SettingRow(icon: ImageVector, title: String, sub: String? = null, tr
     }
 }
 
+/** Bumped by "Reset sound": the level rows read their prefs again. */
+private var pipSoundReset by mutableIntStateOf(0)
+
+/** A sound level for picture on picture: Left/Right 10% at a time, OK mutes. The mini player's sound menu sets the same. */
+@Composable
+private fun PipLevelRow(icon: ImageVector, label: String, level0: Int, muted0: Boolean, setLevel: (Int) -> Unit, setMuted: (Boolean) -> Unit) {
+    var level by remember(pipSoundReset) { mutableIntStateOf(level0.coerceIn(0, 100)) }
+    var muted by remember(pipSoundReset) { mutableStateOf(muted0) }
+    Box(Modifier.onPreviewKeyEvent { e ->
+        val d = when (e.nativeKeyEvent.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -10
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 10
+            else -> return@onPreviewKeyEvent false
+        }
+        if (e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
+            level = (level + d).coerceIn(0, 100); muted = false; setLevel(level); setMuted(false)
+        }
+        true
+    }) {
+        SettingRow(if (muted) Icons.Rounded.VolumeOff else icon, label,
+            "◀ ▶ level · OK mute · the same levels as the mini player's sound menu",
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(180.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0x33FFFFFF))) {
+                        Box(Modifier.fillMaxWidth(if (muted) 0f else level / 100f).fillMaxHeight().background(Color(0xFF6E8BFF)))
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Text(if (muted) "Muted" else "$level%", style = Type.label.copy(color = if (muted) Color(0xFFE5484D) else TextHi), modifier = Modifier.width(110.dp))
+                }
+            }) { muted = !muted; setMuted(muted) }
+    }
+}
+
 @Composable
 private fun PipPage(prefs: Prefs) {
     val ctx = LocalContext.current
@@ -117,6 +151,21 @@ private fun PipPage(prefs: Prefs) {
                 SettingRow(Icons.Rounded.PictureInPictureAlt, "Corner", "${online.ghostnode.tvlauncher.Pip.CORNERS[corner]} · select to change (also in the mini player's sound menu: Down)") {
                     corner = (corner + 1) % 4; prefs.pipCorner = corner
                 }
+            }
+        }
+        item { Text("Sound", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }
+        item {
+            PipLevelRow(Icons.Rounded.Movie, "Video", prefs.pipVideoVol, prefs.pipVideoMute,
+                { prefs.pipVideoVol = it }, { prefs.pipVideoMute = it })
+        }
+        item {
+            PipLevelRow(Icons.Rounded.Input, "HDMI", prefs.pipHdmiVol, prefs.pipHdmiMute,
+                { prefs.pipHdmiVol = it }, { prefs.pipHdmiMute = it })
+        }
+        item {
+            SettingRow(Icons.Rounded.RestartAlt, "Reset sound", "Both at 100%, nothing muted") {
+                prefs.pipVideoVol = 100; prefs.pipHdmiVol = 100; prefs.pipVideoMute = false; prefs.pipHdmiMute = false
+                pipSoundReset++
             }
         }
         item { Text("Players that can do it", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }
@@ -700,6 +749,7 @@ private fun HomeScreenPage(prefs: Prefs) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
         item { Text("Rows", style = Type.rowTitle) }
         item { OrderList(online.ghostnode.tvlauncher.HomeLayout.rows, rows) { rows = it; prefs.homeRows = it; UiState.bump() } }
+        item { AppChannelsSection(prefs) }
         item { Text("Top bar buttons", style = Type.rowTitle) }
         item { OrderList(online.ghostnode.tvlauncher.HomeLayout.icons, icons) { icons = it; prefs.topIcons = it; UiState.bump() } }
         item {
@@ -873,5 +923,36 @@ private fun QuickPanelPage(prefs: Prefs) {
         item { SettingRow(Icons.Rounded.Restore, "Reset tiles", "Back to the default set and order") { prefs.qsTiles = QuickTiles.defaults; msg = "Tiles reset" } }
         item { Text("To open it from another remote button: Remote buttons → Add a button → Ghost TV quick settings panel. The remote's Settings button opens it by default.", style = Type.small) }
         if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
+    }
+}
+
+/**
+ * The rows other apps publish for the TV's Home (their preview channels): each app its own
+ * section, a switch per channel. They show on Home where "Your apps' channels" sits in Rows.
+ */
+@Composable
+private fun AppChannelsSection(prefs: Prefs) {
+    val ctx = LocalContext.current
+    var byApp by remember { mutableStateOf<Map<String, List<online.ghostnode.tvlauncher.TvChannels.Channel>>?>(null) }
+    var off by remember { mutableStateOf(prefs.hiddenChannels) }
+    LaunchedEffect(Unit) { byApp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { online.ghostnode.tvlauncher.TvChannels.byApp(ctx) } }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Your apps' channels", style = Type.rowTitle, modifier = Modifier.padding(top = 12.dp))
+        val m = byApp
+        when {
+            m == null -> Text("Looking…", style = Type.small.copy(color = TextMid))
+            m.isEmpty() -> Text("No app is sharing rows for the Home screen right now. Apps like YouTube, Netflix or Plex add theirs after you've opened them.", style = Type.small.copy(color = TextMid))
+            else -> m.values.forEach { chans ->
+                Text(chans.first().app, style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 6.dp))
+                chans.forEach { c ->
+                    val on = c.key !in off
+                    SettingRow(Icons.Rounded.LiveTv, c.name.ifBlank { c.app }, "${c.programs.size} items" + if (on) " · on Home" else " · hidden",
+                        trailing = { Switch(on, null) }) {
+                        off = if (on) off + c.key else off - c.key
+                        prefs.hiddenChannels = off; UiState.bump()
+                    }
+                }
+            }
+        }
     }
 }
