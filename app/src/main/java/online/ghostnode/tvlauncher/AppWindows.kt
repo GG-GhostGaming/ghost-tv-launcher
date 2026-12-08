@@ -434,7 +434,7 @@ object AppWindows {
         Log.i(TAG, "closed $pkg tasks $ids")
     }
 
-    fun closeAll() { gen++; active = null; homeRect = null; for (p in tasks.keys.toList()) close(p) }
+    fun closeAll() { gen++; active = null; homeRect = null; playerPane = null; fixTries.clear(); for (p in tasks.keys.toList()) close(p) }
 
     // ---- Multiview is a mode of its own ----------------------------------------------------
     // TV mode is the default and Multiview a mode: nothing crosses over. Starting it closes
@@ -487,13 +487,13 @@ object AppWindows {
     private val seen = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Int, Boolean>())
     @Volatile private var watching = false
 
-    private data class AnyTask(val id: Int, val pkg: String, val freeform: Boolean, val standard: Boolean, val visible: Boolean)
+    private data class AnyTask(val id: Int, val pkg: String, val freeform: Boolean, val standard: Boolean, val visible: Boolean, val bounds: IntArray)
 
     private fun allTasks(): List<AnyTask> {
         val out = ShizukuShell.exec("am stack list").out
         val res = mutableListOf<AnyTask>()
         var freeform = false; var standard = false
-        val taskRe = Regex("""taskId=(\d+): .*visible=(\w+).*topActivity=ComponentInfo\{([^/}]+)/""")
+        val taskRe = Regex("""taskId=(\d+): \S+ bounds=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\].*visible=(\w+).*topActivity=ComponentInfo\{([^/}]+)/""")
         for (line in out.lineSequence()) {
             if (line.startsWith("RootTask")) { freeform = false; standard = false }
             if (line.trimStart().startsWith("configuration")) {
@@ -501,7 +501,8 @@ object AppWindows {
                 standard = "mActivityType=standard" in line
             }
             val m = taskRe.find(line) ?: continue
-            res += AnyTask(m.groupValues[1].toInt(), m.groupValues[3], freeform, standard, m.groupValues[2] == "true")
+            val g = m.groupValues
+            res += AnyTask(g[1].toInt(), g[7], freeform, standard, g[6] == "true", intArrayOf(g[2].toInt(), g[3].toInt(), g[4].toInt(), g[5].toInt()))
         }
         return res
     }
@@ -519,10 +520,10 @@ object AppWindows {
         seen.clear(); runCatching { allTasks().forEach { seen += it.id } }
         Thread {
             try {
-                while (g == gen && MultiViewActivity.running && (tasks.isNotEmpty() || homeRect != null)) {
+                while (g == gen && MultiViewActivity.running && (tasks.isNotEmpty() || homeRect != null || playerPane != null)) {
                     // Every 0.6 s, or right away when a window comes up ([poke]).
                     wake.tryAcquire(600, java.util.concurrent.TimeUnit.MILLISECONDS); wake.drainPermits()
-                    runCatching { synchronized(this) { if (g == gen) adoptNew(ctx) } }.onFailure { Log.w(TAG, "watch", it) }
+                    runCatching { synchronized(this) { if (g == gen) { val all = allTasks(); adoptNew(ctx, all); keepInPanes(ctx, all) } } }.onFailure { Log.w(TAG, "watch", it) }
                 }
             } finally { watching = false }
         }.start()
@@ -533,9 +534,44 @@ object AppWindows {
     /** A window just came up somewhere (the accessibility service saw it): look now, not in 0.6 s. */
     fun poke() { if (watching) wake.release() }
 
-    private fun adoptNew(ctx: Context) {
-        val mine = tasks.values.toSet() + adopted.values.flatten()
-        for (t in allTasks()) {
+    // ---- Nothing out of its pane -------------------------------------------------------------
+    // A window can grow out of its pane by itself: an app switching to a landscape player,
+    // a window asking for a size of its own, a pane that changed with the layout. Every look
+    // (0.6 s) each pane's windows are checked against the pane and put back if they're out,
+    // over another pane. A window Android won't make that small is left after a few tries.
+
+    /** The Multiview Home pane's player: its task and pane (px), while it plays. */
+    @Volatile var playerPane: Pair<Int, IntArray>? = null
+    /** Tries per task and pane ("id@l,t,r,b"). */
+    private val fixTries = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private fun keepInPanes(ctx: Context, all: List<AnyTask>) {
+        val want = HashMap<Int, IntArray>()
+        for ((p, id) in tasks) { if (p in placing) continue; placed[p]?.let { want[id] = it } }
+        for ((owner, ids) in adopted) {
+            val r = (if (owner == HOME) homeRect else placed[owner]) ?: continue
+            for (id in ids) want[id] = r
+        }
+        playerPane?.let { (id, r) -> want[id] = r }
+        for (t in all) {
+            val r = want[t.id] ?: continue
+            if (!t.visible) continue
+            val b = t.bounds; val slack = 3
+            val inside = t.freeform && b[0] >= r[0] - slack && b[1] >= r[1] - slack && b[2] <= r[2] + slack && b[3] <= r[3] + slack
+            val key = "${t.id}@${r.joinToString(",")}"
+            if (inside) { fixTries.remove(key); continue }
+            val n = (fixTries[key] ?: 0) + 1; fixTries[key] = n
+            if (n > 3) { if (n == 4) Log.w(TAG, "${t.pkg} task ${t.id} won't stay in its pane: ${b.joinToString()} (pane ${r.joinToString()})"); continue }
+            Log.i(TAG, "${t.pkg} task ${t.id} out of its pane: ${b.joinToString()}${if (t.freeform) "" else " (full screen)"}, back to ${r.joinToString()}")
+            if (!t.freeform) winTool(ctx, "win ${t.id} ${r[0]} ${r[1]} ${r[2]} ${r[3]}")
+            ShizukuShell.exec("am task resize ${t.id} ${r[0]} ${r[1]} ${r[2] - 2} ${r[3] - 2}")
+            ShizukuShell.exec("am task resize ${t.id} ${r[0]} ${r[1]} ${r[2]} ${r[3]}")
+        }
+    }
+
+    private fun adoptNew(ctx: Context, all: List<AnyTask>) {
+        val mine = tasks.values.toSet() + adopted.values.flatten() + listOfNotNull(playerPane?.first)
+        for (t in all) {
             if (t.id in seen || t.id in mine || t.freeform || !t.standard || !t.visible || t.pkg == ctx.packageName) continue
             if (t.pkg in placing) continue
             val owner = if (t.pkg in tasks.keys) t.pkg else active ?: homeRect?.let { HOME }

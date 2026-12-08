@@ -114,6 +114,12 @@ object AgentBadge {
             }
             //   --es paneplay <file url>        the same, in the Multiview Home pane you're in
             i.getStringExtra("paneplay")?.let { u -> PanePlay.handler?.invoke(PanePlay.Req("test", 0, u)) }
+            // Test clip full screen, straight into picture in picture over an HDMI input (--es pipinput <id>).
+            i.getStringExtra("pipplay")?.let { u ->
+                PlayerActivity.stopAll()
+                c.startActivity(Intent(c, PlayerActivity::class.java).putExtra("test_url", u).putExtra("id", "test")
+                    .putExtra("pip", i.getStringExtra("pipinput") ?: "").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK))
+            }
             i.getStringExtra("play")?.let { u ->
                 c.startActivity(Intent(c, PlayerActivity::class.java).putExtra("test_url", u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }

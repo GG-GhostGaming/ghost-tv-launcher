@@ -363,6 +363,7 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
     val homeRectF = homeSlot?.let { rects[it] }?.toList()
     LaunchedEffect(homeShown, homeRectF, playerSlot, homeAppPkg, phase) {
         if (phase != READY) return@LaunchedEffect
+        if (playerSlot == null) AppWindows.playerPane = null
         if (!homeShown) {
             if (playerSlot != null) PlayerActivity.closePane()
             homeAppPkg?.let { p -> MultiViewActivity.homeApp.value = null; kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { AppWindows.close(p) } } }
@@ -374,13 +375,21 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
         val px = intArrayOf((r[0] * dm.widthPixels).toInt(), (r[1] * dm.heightPixels).toInt(),
             (r[2] * dm.widthPixels).toInt(), (r[3] * dm.heightPixels).toInt())
         if (entered == homeSlot) AppWindows.homeRect = px
-        if (playerSlot != null) PlayerActivity.current?.takeIf { it.inPane }?.let { p ->
-            p.paneMoved(r)
-            val id = p.taskId
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                ShizukuShell.exec("am task resize $id ${px[0]} ${px[1]} ${px[2]} ${px[3]}")
+        if (playerSlot != null) {
+            // (It may still be starting.)
+            var pa: PlayerActivity? = null
+            for (i in 0 until 40) { pa = PlayerActivity.current?.takeIf { it.inPane }; if (pa != null) break; delay(100) }
+            pa?.let { p ->
+                p.paneMoved(r)
+                val id = p.taskId
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ShizukuShell.exec("am task resize $id ${px[0]} ${px[1]} ${px[2]} ${px[3]}")
+                }
+                Log.i(MultiViewActivity.TAG, "pane player task $id at ${px.joinToString()}")
+                // Kept there (AppWindows' watcher puts it back if it ever leaves the pane).
+                AppWindows.playerPane = id to px
+                AppWindows.watch(ctx.applicationContext)
             }
-            Log.i(MultiViewActivity.TAG, "pane player task $id at ${px.joinToString()}")
         }
         homeAppPkg?.let { p ->
             if (AppWindows.paneOf(p)?.contentEquals(px) == true) return@let

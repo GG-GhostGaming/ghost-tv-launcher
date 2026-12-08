@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -128,8 +129,63 @@ class PlayerActivity : ComponentActivity() {
         fun stopAll() { for (p in live.toList()) p.stopNow() }
     }
 
+    // ---- Picture in picture (TV mode only, see Pip) -------------------------------------------
+    /** The HDMI input shown full screen under the video, or null (not in picture in picture). */
+    private var pipInput by mutableStateOf<String?>(null)
+    private var pipCorner by mutableIntStateOf(2)
+    /** The mini player's controls show until then (and whenever it's paused). */
+    private var pipHudUntil by mutableLongStateOf(0L)
+    /** Inputs to choose from (more than one is on), or null. */
+    private var pipChoices by mutableStateOf<List<Pip.Input>?>(null)
+    /** Closing without handing the TV to the HDMI input (Multiview started, another player). */
+    private var quietEnd = false
+
+    private fun pipHud(ms: Long = 4000) { pipHudUntil = System.currentTimeMillis() + ms }
+
+    private fun askPip() {
+        val ins = Pip.inputs(this).filter { it.on }
+        when {
+            ins.isEmpty() -> android.widget.Toast.makeText(this, "Nothing is on at an HDMI input", android.widget.Toast.LENGTH_SHORT).show()
+            ins.size == 1 -> enterPip(ins[0].id)
+            else -> { osd = false; pipChoices = ins.sortedByDescending { it.id == settings.pipInput } }
+        }
+    }
+
+    private fun enterPip(id: String) {
+        if (pane != null || !settings.pipPlayer) return
+        Log.i(TAG, "picture in picture over $id")
+        osd = false; pipChoices = null
+        settings.pipInput = id; pipCorner = settings.pipCorner.coerceIn(0, 3)
+        // See-through: HDMI is on the hardware video plane under every window; the video goes
+        // to a TextureView (PipScreen), the plane is HDMI's.
+        window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        HdmiWindow.full()
+        pipHud(7000)
+        pipInput = id
+    }
+
+    /** Back to the full-screen player (HDMI closes). */
+    private fun leavePip() {
+        if (pipInput == null) return
+        Log.i(TAG, "picture in picture: full screen again")
+        pipInput = null
+        HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO)
+        window.setFormat(android.graphics.PixelFormat.OPAQUE)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
+        osd = true
+    }
+
+    /** Closed in picture in picture (Back, the video ended): the HDMI input stays, full screen in the TV's app. */
+    override fun finish() {
+        val id = pipInput
+        if (id != null && !quietEnd) { HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO); Pip.openFull(this, id) }
+        super.finish()
+    }
+
     /** Stops playing right away (lets go of the decoder) and closes. */
     private fun stopNow() {
+        quietEnd = true
         live.remove(this)
         if (::player.isInitialized) runCatching { player.stop() }
         if (!isFinishing) finishAndRemoveTask()
@@ -177,6 +233,13 @@ class PlayerActivity : ComponentActivity() {
         testUrl = intent.getStringExtra("test_url")
         itemId = if (testUrl != null) "test" else intent.getStringExtra("id") ?: return finish()
         val startMs = intent.getLongExtra("start", 0) / 10_000
+        // (adb test hook: straight into picture in picture.)
+        intent.getStringExtra("pip")?.let { want ->
+            window.decorView.postDelayed({
+                val ins = Pip.inputs(this).filter { it.on }
+                (ins.firstOrNull { it.id == want } ?: ins.firstOrNull())?.let { enterPip(it.id) }
+            }, 1500)
+        }
 
         player = ExoPlayer.Builder(this, DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
@@ -290,7 +353,9 @@ class PlayerActivity : ComponentActivity() {
         accent = Color(prefs.playerAccent)
         setContent { GhostTheme(accent, prefs.uiScale / 100f) {
             val p = pane
-            if (p == null) PlayerScreen()
+            val pin = pipInput
+            if (pin != null) PipScreen(pin)
+            else if (p == null) Box(Modifier.fillMaxSize()) { PlayerScreen(); pipChoices?.let { PipChooser(it) } }
             else Box(Modifier.fillMaxSize()) {
                 // Its window is the pane: laid out as on a full screen, drawn at the pane's size.
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))) {
@@ -307,6 +372,8 @@ class PlayerActivity : ComponentActivity() {
     // ---- Remote keys while the OSD is hidden (Jellyfin web behaviour) ----------
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         lastInput = System.currentTimeMillis()
+        if (pipInput != null) return pipKey(event) || super.dispatchKeyEvent(event)
+        if (pipChoices != null) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlay(); osd = true; return true }
             KeyEvent.KEYCODE_MEDIA_PLAY -> { holdForFrame = false; player.play(); return true }
@@ -330,6 +397,29 @@ class PlayerActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER,
                 KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) return true
         return super.dispatchKeyEvent(event)
+    }
+
+    /**
+     * The mini player's remote: OK play/pause, Left/Right seek, Up full screen, Down the next
+     * corner, Back closes it (HDMI stays). Any key shows its controls for a few seconds.
+     */
+    private fun pipKey(e: KeyEvent): Boolean {
+        val down = e.action == KeyEvent.ACTION_DOWN
+        val first = down && e.repeatCount == 0
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (first) togglePlay() }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> if (first) { holdForFrame = false; player.play() }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> if (first) { holdForFrame = false; player.pause() }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> if (down) seekBy(-10_000)
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> if (down) seekBy(30_000)
+            KeyEvent.KEYCODE_DPAD_UP -> { if (first) leavePip(); return true }
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (first) { pipCorner = (pipCorner + 1) % 4; settings.pipCorner = pipCorner }
+            KeyEvent.KEYCODE_BACK -> { if (!down && !e.isCanceled) finish(); return true }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {}
+            else -> return false
+        }
+        pipHud()
+        return true
     }
 
     private fun togglePlay() {
@@ -563,6 +653,7 @@ class PlayerActivity : ComponentActivity() {
         Log.i(TAG, "release at ${player.currentPosition}ms")
         if (current === this) current = null
         live.remove(this)
+        if (pipInput != null && quietEnd) HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO)
         // Its Multiview pane shows Home again.
         if (pane != null && livePane.decrementAndGet() <= 0) MultiViewActivity.panePlayer.value = null
         window.decorView.removeCallbacks(decoyTick); window.decorView.removeCallbacks(relaunch)
@@ -664,6 +755,119 @@ class PlayerActivity : ComponentActivity() {
         val s = session; val m = method
         thread { jf.reportStart(next.id, startMs * 10_000, m, s) }
         osd = true
+    }
+
+    @Composable
+    private fun PipChooser(ins: List<Pip.Input>) {
+        val first = remember { FocusRequester() }
+        BackHandler { pipChoices = null; osd = true }
+        LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
+        Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
+            Column(Modifier.width(420.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xF01A1C22)).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Picture in picture", style = osdText.copy(fontSize = 24.sp, fontWeight = FontWeight.Medium))
+                Text("Show this video in a corner over", style = osdText.copy(fontSize = 15.sp, color = Color(0xB3FFFFFF)))
+                Spacer(Modifier.height(4.dp))
+                ins.forEachIndexed { i, input ->
+                    Box(if (i == 0) Modifier.focusRequester(first) else Modifier) { MenuRow(input.label, "Connected") { enterPip(input.id) } }
+                }
+            }
+        }
+    }
+
+    /**
+     * Picture in picture: the HDMI input full screen (the hardware plane, through a hole in this
+     * window) and the video in a corner (TextureView), with small TV-sized controls.
+     */
+    @Composable
+    private fun PipScreen(input: String) {
+        var live by remember(input) { mutableStateOf(false) }
+        var status by remember(input) { mutableStateOf("Opening HDMI…") }
+        var title by remember { mutableStateOf("") }
+        LaunchedEffect(itemId) {
+            title = if (testUrl != null) "Test clip"
+                else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { jf.item(itemId)?.let { titleLine(it) } }.getOrNull() } ?: ""
+        }
+        var pos by remember { mutableLongStateOf(0L) }
+        var dur by remember { mutableLongStateOf(0L) }
+        var playing by remember { mutableStateOf(true) }
+        LaunchedEffect(Unit) { while (true) { pos = player.currentPosition; dur = player.duration.coerceAtLeast(0L); playing = player.isPlaying || holdForFrame; delay(250) } }
+        var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(pipHudUntil) { while (System.currentTimeMillis() < pipHudUntil) { now = System.currentTimeMillis(); delay(250) }; now = System.currentTimeMillis() }
+        val hud = !playing || now < pipHudUntil
+        LaunchedEffect(seekFlash) { if (seekFlash != null) { delay(900); seekFlash = null } }
+        // HDMI full screen; under an app the TV shows limited-range HDMI washed out unless told.
+        LaunchedEffect(live) {
+            if (!live) return@LaunchedEffect
+            HdmiWindow.colorRange(HdmiWindow.RANGE_LIMITED)
+            for (d in longArrayOf(0, 450, 1500, 4000)) { delay(d); HdmiWindow.full() }
+        }
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Transparent, blendMode = androidx.compose.ui.graphics.BlendMode.Clear) }) {
+            // Only opens the input (the TV draws HDMI itself, under this window: HdmiWindow).
+            AndroidView(factory = { c ->
+                android.media.tv.TvView(c).apply {
+                    setZOrderOnTop(true)
+                    isFocusable = false; descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    setCallback(object : android.media.tv.TvView.TvInputCallback() {
+                        override fun onVideoAvailable(inputId: String) { live = true; Log.i(TAG, "pip: $inputId live") }
+                        override fun onVideoUnavailable(inputId: String, reason: Int) { live = false; status = "Waiting for the HDMI picture…" }
+                        override fun onConnectionFailed(inputId: String) { live = false; status = "Couldn't open this input" }
+                        override fun onDisconnected(inputId: String) { live = false; status = "Input closed" }
+                    })
+                    tune(input, android.media.tv.TvContract.buildChannelUriForPassthroughInput(input))
+                }
+            }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.fillMaxSize())
+            if (!live) Text(status, style = osdText.copy(fontSize = 16.sp), modifier = Modifier.align(Alignment.Center)
+                .clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(horizontal = 18.dp, vertical = 10.dp))
+
+            val corner = pipCorner
+            val top = corner == 0 || corner == 1
+            val left = corner == 0 || corner == 3
+            val align = when (corner) { 0 -> Alignment.TopStart; 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; else -> Alignment.BottomStart }
+            @Composable fun Hints() = androidx.compose.animation.AnimatedVisibility(hud, enter = fadeIn(), exit = fadeOut()) {
+                Column(Modifier.padding(vertical = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xCC0B0C10)).padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalAlignment = if (left) Alignment.Start else Alignment.End) {
+                    val h = osdText.copy(fontSize = 11.sp, color = Color(0xD9FFFFFF))
+                    Text("OK  play / pause     ◀ ▶  seek", style = h)
+                    Text("▲  full screen     ▼  move     Back  close", style = h)
+                }
+            }
+            Column(Modifier.align(align).padding(28.dp).width(300.dp), horizontalAlignment = if (left) Alignment.Start else Alignment.End) {
+                if (!top) Hints()
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(Color.Black)) {
+                    AndroidView(factory = { c ->
+                        (android.view.LayoutInflater.from(c).inflate(R.layout.pane_player, null) as PlayerView).apply {
+                            useController = false
+                            player = this@PlayerActivity.player
+                        }.also { videoView = it }
+                    }, onRelease = { it.player = null }, modifier = Modifier.fillMaxSize())
+                    androidx.compose.animation.AnimatedVisibility(hud, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize()) {
+                            if (title.isNotBlank()) Text(title, style = osdText.copy(fontSize = 12.sp), maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
+                                    .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 14.dp))
+                            Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White,
+                                modifier = Modifier.align(Alignment.Center).size(40.dp).clip(RoundedCornerShape(50)).background(Color(0x88000000)).padding(6.dp))
+                            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 7.dp)) {
+                                Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x4DFFFFFF))) {
+                                    val f = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+                                    Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(accent))
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(if (dur > 0) "${fmt(pos)} / ${fmt(dur)}" else fmt(pos), style = osdText.copy(fontSize = 11.sp, color = Color(0xD9FFFFFF)))
+                            }
+                        }
+                    }
+                    seekFlash?.let { s ->
+                        Text(s, style = osdText.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium), modifier = Modifier.align(Alignment.Center)
+                            .clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 6.dp))
+                    }
+                }
+                if (top) Hints()
+            }
+        }
     }
 
     @Composable
@@ -898,6 +1102,8 @@ class PlayerActivity : ComponentActivity() {
                             if (item?.trickplay != null) OsdButton(if (thumbs) Icons.Rounded.Image else Icons.Rounded.HideImage, "Episode preview") { thumbs = !thumbs }
                             Box(Modifier.focusRequester(ccFocus)) { OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { opener = ccFocus; trackDialog = C.TRACK_TYPE_TEXT } }
                             Box(Modifier.focusRequester(audioFocus)) { OsdButton(Icons.Rounded.Audiotrack, "Audio") { opener = audioFocus; trackDialog = C.TRACK_TYPE_AUDIO } }
+                            // Picture in picture: this video small over an HDMI input (not in Multiview).
+                            if (pane == null && settings.pipPlayer) OsdButton(Icons.Rounded.PictureInPictureAlt, "Picture in picture") { askPip() }
                             Box(Modifier.focusRequester(cogFocus)) { OsdButton(Icons.Rounded.Settings, "Settings") { opener = cogFocus; trackDialog = -1 } }
                         }
                     }

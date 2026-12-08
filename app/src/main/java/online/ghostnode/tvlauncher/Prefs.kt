@@ -52,6 +52,18 @@ class Prefs(ctx: Context) {
         val rest = p.getStringSet("mv_rects", emptySet())!!.filterNot { it.startsWith("$key=") }.toSet()
         p.edit().putStringSet("mv_rects", rest + "$key=${r.joinToString(",")}").apply()
     }
+    /** Picture in picture: Ghost TV's player may do it (the only one for now). */
+    var pipPlayer: Boolean
+        get() = p.getBoolean("pip_player", true)
+        set(v) = p.edit().putBoolean("pip_player", v).apply()
+    /** Its corner: 0 top left, 1 top right, 2 bottom right, 3 bottom left (Pip.CORNERS). */
+    var pipCorner: Int
+        get() = p.getInt("pip_corner", 2)
+        set(v) = p.edit().putInt("pip_corner", v).apply()
+    /** The HDMI input it last showed. */
+    var pipInput: String
+        get() = p.getString("pip_input", "") ?: ""
+        set(v) = p.edit().putString("pip_input", v).apply()
     /** Multiview is on (or was, when Ghost TV stopped): Home ending it closes what it opened. */
     var mvActive: Boolean
         get() = p.getBoolean("mv_active", false)
