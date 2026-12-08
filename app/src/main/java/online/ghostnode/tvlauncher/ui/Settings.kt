@@ -58,7 +58,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
                     Page.MultiviewApps -> "Two lists of apps Multiview panes may show. TV apps go in big panes: full screen, the four corners and the main pane (scaled to fit; they restart once when placed). Phone and tablet apps go in any pane, and are the only choice for small or tall ones (side panes, halves): they lay themselves out for the pane. A Multiview app stays off Home and Apps unless \"Also on Home\" is on; that's separate from Hidden apps."
                     Page.QuickPanel -> "The panel that opens from the gear on Home, by holding Home, or with the remote's Settings button. In the panel, hold OK on any tile (or pick Edit tiles) to add, remove and reorder tiles."
-                    Page.Pip -> "Picture in picture plays a video in a corner over an HDMI input (TV mode only, not in Multiview). Start it from the player's controls. On the mini player: OK play/pause, left/right seek, up full screen, down moves it to the next corner, Back closes it and keeps the HDMI input on."
+                    Page.Pip -> "Picture on picture plays a video in a corner over an HDMI input (TV mode only, not in Multiview). Start it from the player's controls. On the mini player: OK play/pause, left/right seek, up full screen, down moves it to the next corner, Back closes it and keeps the HDMI input on."
                     Page.Buttons -> "Pick \"Add a button\", press the remote button you want to change, then choose what it should do. Needs the Ghost TV accessibility service (turned on with Home)."
                 }, style = Type.body)
             }
@@ -121,7 +121,7 @@ private fun PipPage(prefs: Prefs) {
         }
         item { Text("Players that can do it", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }
         item {
-            SettingRow(Icons.Rounded.PlayCircle, "Ghost TV player", if (player) "On: the player's controls have a Picture in picture button" else "Off",
+            SettingRow(Icons.Rounded.PlayCircle, "Ghost TV player", if (player) "On: the player's controls have a Picture on picture button" else "Off",
                 trailing = { Switch(player, null) }) { player = !player; prefs.pipPlayer = player }
         }
         if (others.isNotEmpty()) item { Text("Other video apps · not available yet", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }
@@ -129,7 +129,7 @@ private fun PipPage(prefs: Prefs) {
             val (_, label) = others[i]
             SettingRow(Icons.Rounded.Apps, label, "Coming later: only Ghost TV's player for now",
                 trailing = { Switch(false, null, enabled = false) }) {
-                android.widget.Toast.makeText(ctx, "Only Ghost TV's player can do picture in picture for now", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(ctx, "Only Ghost TV's player can do picture on picture for now", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -167,7 +167,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.VideoLibrary, "Jellyfin", if (prefs.jfToken.isNotBlank()) "Signed in as ${prefs.jfUserName} · ${prefs.jfServer}" else "Not connected") { go(Page.Jellyfin) } }
         item { SettingRow(Icons.Rounded.ViewAgenda, "Home screen", "Row order, top bar buttons, welcome text, previews") { go(Page.HomeScreen) } }
         item { SettingRow(Icons.Rounded.Dashboard, "Quick settings panel", "Tiles, side, size, volume, notifications") { go(Page.QuickPanel) } }
-        item { SettingRow(Icons.Rounded.PictureInPictureAlt, "Picture in picture", "A video in a corner over HDMI · ${online.ghostnode.tvlauncher.Pip.CORNERS[prefs.pipCorner.coerceIn(0, 3)].lowercase()}") { go(Page.Pip) } }
+        item { SettingRow(Icons.Rounded.PictureInPictureAlt, "Picture on picture", "A video in a corner over HDMI · ${online.ghostnode.tvlauncher.Pip.CORNERS[prefs.pipCorner.coerceIn(0, 3)].lowercase()}") { go(Page.Pip) } }
         item { SettingRow(Icons.Rounded.SettingsRemote, "Remote buttons", "Remap buttons to apps or actions") { go(Page.Buttons) } }
         item { SettingRow(Icons.Rounded.Lightbulb, "Smart home", if (prefs.haUrl.isNotBlank()) "Home Assistant · ${prefs.haShown.size} devices, ${prefs.haDashboards.size} dashboards shown" else "Home Assistant not connected") { go(Page.HomeAssistant) } }
         item { SettingRow(Icons.Rounded.Movie, "Screensaver & sleep", "When they start, and your own videos") { go(Page.Screensaver) } }

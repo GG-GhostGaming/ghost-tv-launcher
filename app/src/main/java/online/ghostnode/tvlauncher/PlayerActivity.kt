@@ -245,7 +245,7 @@ class PlayerActivity : ComponentActivity() {
             }, 1500)
         }
 
-        player = ExoPlayer.Builder(this, DefaultRenderersFactory(this)
+        player = ExoPlayer.Builder(this, FreshCodecRenderers(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true))
             // Auth header for HLS (this server rejects ?api_key= there).
@@ -769,7 +769,7 @@ class PlayerActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
             Column(Modifier.width(760.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xF01A1C22)).padding(40.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Picture in picture", style = osdText.copy(fontSize = 40.sp, fontWeight = FontWeight.Medium))
+                Text("Picture on picture", style = osdText.copy(fontSize = 40.sp, fontWeight = FontWeight.Medium))
                 Text("Show this video in a corner over", style = osdText.copy(fontSize = 26.sp, color = Color(0xB3FFFFFF)))
                 Spacer(Modifier.height(4.dp))
                 ins.forEachIndexed { i, input ->
@@ -1107,7 +1107,7 @@ class PlayerActivity : ComponentActivity() {
                             Box(Modifier.focusRequester(ccFocus)) { OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { opener = ccFocus; trackDialog = C.TRACK_TYPE_TEXT } }
                             Box(Modifier.focusRequester(audioFocus)) { OsdButton(Icons.Rounded.Audiotrack, "Audio") { opener = audioFocus; trackDialog = C.TRACK_TYPE_AUDIO } }
                             // Picture in picture: this video small over an HDMI input (not in Multiview).
-                            if (pipAllowed()) OsdButton(Icons.Rounded.PictureInPictureAlt, "Picture in picture") { askPip() }
+                            if (pipAllowed()) OsdButton(Icons.Rounded.PictureInPictureAlt, "Picture on picture") { askPip() }
                             Box(Modifier.focusRequester(cogFocus)) { OsdButton(Icons.Rounded.Settings, "Settings") { opener = cogFocus; trackDialog = -1 } }
                         }
                     }
