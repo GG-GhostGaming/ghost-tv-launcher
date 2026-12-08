@@ -644,7 +644,8 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
                 setZOrderOnTop(true)
                 isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 setCallback(object : TvView.TvInputCallback() {
-                    override fun onVideoAvailable(inputId: String) { live = true; Log.i(MultiViewActivity.TAG, "$inputId live") }
+                    // Its sound on (an input opened muted elsewhere, e.g. Home's picture-settings restore, stays muted).
+                    override fun onVideoAvailable(inputId: String) { live = true; runCatching { setStreamVolume(1f) }; Log.i(MultiViewActivity.TAG, "$inputId live") }
                     override fun onVideoUnavailable(inputId: String, reason: Int) {
                         live = false
                         status = when (reason) {
@@ -660,6 +661,7 @@ private fun HdmiPanel(id: String, input: Hdmi?, shown: Boolean) {
                 })
                 Log.i(MultiViewActivity.TAG, "tune $id")
                 tune(id, TvContract.buildChannelUriForPassthroughInput(id))
+                setStreamVolume(1f)
             }
         }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = false).fillMaxSize()
             .onGloballyPositioned { co ->

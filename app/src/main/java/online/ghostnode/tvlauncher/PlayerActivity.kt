@@ -813,12 +813,15 @@ class PlayerActivity : ComponentActivity() {
                     setZOrderOnTop(true)
                     isFocusable = false; descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     setCallback(object : android.media.tv.TvView.TvInputCallback() {
-                        override fun onVideoAvailable(inputId: String) { live = true; Log.i(TAG, "pip: $inputId live") }
+                        // Sound at full volume, like the video (TCL keeps a muted input muted: Home's
+                        // picture-settings restore opens inputs with the volume at 0).
+                        override fun onVideoAvailable(inputId: String) { live = true; runCatching { setStreamVolume(1f) }; Log.i(TAG, "pip: $inputId live") }
                         override fun onVideoUnavailable(inputId: String, reason: Int) { live = false; status = "Waiting for the HDMI picture…" }
                         override fun onConnectionFailed(inputId: String) { live = false; status = "Couldn't open this input" }
                         override fun onDisconnected(inputId: String) { live = false; status = "Input closed" }
                     })
                     tune(input, android.media.tv.TvContract.buildChannelUriForPassthroughInput(input))
+                    setStreamVolume(1f)
                 }
             }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.fillMaxSize())
             if (!live) Text(status, style = osdText.copy(fontSize = 28.sp), modifier = Modifier.align(Alignment.Center)
