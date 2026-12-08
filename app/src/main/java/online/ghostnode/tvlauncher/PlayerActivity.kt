@@ -149,43 +149,70 @@ class PlayerActivity : ComponentActivity() {
     private var pipTv: android.media.tv.TvView? = null
 
     /**
-     * The mix. TCL's HDMI input has no level, only on/off (setStreamVolume takes 0 or 1), and its sound
-     * is mixed in hardware at the TV's own volume. So the TV's volume is set to the louder source
-     * (a share of [tvVolBase], the volume the remote set) and the video is scaled down under it.
-     * HDMI can't be quieter than the video while both play. The TV's volume comes back in [restoreTvVol].
+     * The mix, each source at its own level (a share of [tvVolBase], the TV volume the remote set).
+     * TCL's HDMI input has no level, only on/off (setStreamVolume takes 0 or 1), and its sound is
+     * mixed in hardware at the TV's own volume: so the TV's volume is set to HDMI's level. The video
+     * is then set against it on the TV's own volume curve (dB per step): turned down in the player,
+     * or turned up past it with a LoudnessEnhancer on its audio session (up to [MAX_BOOST_DB]).
+     * HDMI muted or at 0: the TV's volume is the video's. The TV's volume comes back in [restoreTvVol].
      */
     private val audio by lazy { getSystemService(AUDIO_SERVICE) as android.media.AudioManager }
     private var tvVolBase = -1
     private var tvVolSet = -1
-    private fun mixTop() = maxOf(if (hdmiMute) 0 else hdmiVol, if (vidMute) 0 else vidVol)
+    private var boost: android.media.audiofx.LoudnessEnhancer? = null
+    private val MAX_BOOST_DB = 30f
+    private fun hdmiLevel() = if (hdmiMute) 0 else hdmiVol
+    private fun vidLevel() = if (vidMute) 0 else vidVol
+    /** The level the TV's volume follows: HDMI's, or the video's when HDMI is off. */
+    private fun anchorLevel() = hdmiLevel().takeIf { it > 0 } ?: vidLevel()
+    private fun stepOf(level: Int) = if (level <= 0) 0 else maxOf(1, Math.round(tvVolBase * level / 100f))
     /** The remote's volume keys moved the TV's volume since our last set: that's the new base. */
     private fun syncTvVolBase() {
         if (tvVolBase < 0 || tvVolSet < 0) return
         val cur = runCatching { audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) }.getOrNull() ?: return
         if (cur == tvVolSet) return
-        val top = mixTop()
+        val a = anchorLevel()
         val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
-        tvVolBase = if (top > 0) (cur * 100 / top).coerceAtMost(max) else cur
+        tvVolBase = if (a > 0) (cur * 100 / a).coerceAtMost(max) else cur
         tvVolSet = cur
     }
     private fun restoreTvVol() {
+        boost?.let { runCatching { it.enabled = false; it.release() } }; boost = null
         if (tvVolBase < 0) return
         syncTvVolBase()
         runCatching { audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, tvVolBase, 0) }
         Log.i(TAG, "pip: TV volume back to $tvVolBase")
         tvVolBase = -1; tvVolSet = -1
     }
-    private fun hdmiOn() = if (hdmiMute || hdmiVol == 0) 0f else 1f
+    /** dB of a TV volume step on the speaker's curve (linear steps if the TV won't say). */
+    private fun stepDb(step: Int): Float {
+        if (step <= 0) return Float.NEGATIVE_INFINITY
+        val db = runCatching { audio.getStreamVolumeDb(android.media.AudioManager.STREAM_MUSIC, step, android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) }.getOrNull()
+        return if (db != null && db.isFinite()) db else 20f * kotlin.math.log10(step.toFloat() / maxOf(1, audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)))
+    }
+    /** The video's level against the TV's volume: under it in the player, over it boosted. */
+    private fun setVideoGain(db: Float) {
+        if (db == Float.NEGATIVE_INFINITY) { player.volume = 0f; boost?.enabled = false; return }
+        if (db <= 0f) { player.volume = Math.pow(10.0, db / 20.0).toFloat(); boost?.enabled = false; return }
+        player.volume = 1f
+        val b = boost ?: runCatching { android.media.audiofx.LoudnessEnhancer(player.audioSessionId) }.onFailure { Log.w(TAG, "pip: no boost: $it") }.getOrNull()?.also { boost = it }
+        if (b != null) runCatching { b.setTargetGain(Math.round(db.coerceAtMost(MAX_BOOST_DB) * 100)); b.enabled = true }
+    }
+    private fun hdmiOn() = if (hdmiLevel() == 0) 0f else 1f
     private fun applyMix() {
-        val h = if (hdmiMute) 0 else hdmiVol
-        val v = if (vidMute) 0 else vidVol
-        val top = maxOf(h, v)
+        val h = hdmiLevel(); val v = vidLevel()
         if (tvVolBase >= 0 && !audio.isVolumeFixed) {
             syncTvVolBase()
-            val idx = if (top > 0) Math.round(tvVolBase * top / 100f) else tvVolBase
+            val idx = if (anchorLevel() > 0) stepOf(anchorLevel()) else tvVolBase
             runCatching { audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, idx, 0) }
             tvVolSet = idx
-            player.volume = if (top > 0) v.toFloat() / top else 0f
+            val db = when {
+                v == 0 -> Float.NEGATIVE_INFINITY
+                h == 0 -> 0f
+                else -> stepDb(stepOf(v)) - stepDb(idx)
+            }
+            setVideoGain(db)
+            Log.i(TAG, "pip mix: base $tvVolBase, TV $idx, HDMI $h, video $v (${"%.1f".format(db)} dB)")
         } else player.volume = v / 100f
         runCatching { pipTv?.setStreamVolume(hdmiOn()) }
         settings.pipVideoVol = vidVol; settings.pipHdmiVol = hdmiVol; settings.pipVideoMute = vidMute; settings.pipHdmiMute = hdmiMute
@@ -962,8 +989,6 @@ class PlayerActivity : ComponentActivity() {
                     MixRow(0, Icons.Rounded.Movie, "Video", vidVol, vidMute, if (vidMute) "Muted" else "$vidVol%")
                     MixRow(1, Icons.Rounded.Input, "HDMI", hdmiVol, hdmiMute, if (hdmiMute) "Muted" else "$hdmiVol%")
                     MixRow(2, Icons.Rounded.PictureInPictureAlt, "Corner", null, false, Pip.CORNERS[pipCorner])
-                    if (!hdmiMute && !vidMute && hdmiVol in 1 until vidVol)
-                        Text("HDMI plays at the video's level: the TV can't make it quieter than the video", style = osdText.copy(fontSize = 17.sp, color = Color(0xFFFFC857)))
                     Text("▲ ▼  choose     ◀ ▶  level     OK  mute     Back  done", style = osdText.copy(fontSize = 18.sp, color = Color(0xB3FFFFFF)))
                 }
             }
