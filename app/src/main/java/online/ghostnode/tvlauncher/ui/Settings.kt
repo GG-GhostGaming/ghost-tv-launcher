@@ -58,7 +58,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
                     Page.MultiviewApps -> "Two lists of apps Multiview panes may show. TV apps go in big panes: full screen, the four corners and the main pane (scaled to fit; they restart once when placed). Phone and tablet apps go in any pane, and are the only choice for small or tall ones (side panes, halves): they lay themselves out for the pane. A Multiview app stays off Home and Apps unless \"Also on Home\" is on; that's separate from Hidden apps."
                     Page.QuickPanel -> "The panel that opens from the gear on Home, by holding Home, or with the remote's Settings button. In the panel, hold OK on any tile (or pick Edit tiles) to add, remove and reorder tiles."
-                    Page.Pip -> "Picture on picture plays a video in a corner over an HDMI input (TV mode only, not in Multiview). Start it from the player's controls. On the mini player: OK play/pause, left/right seek, up full screen, down moves it to the next corner, Back closes it and keeps the HDMI input on."
+                    Page.Pip -> "Picture on picture plays a video in a corner over an HDMI input (TV mode only, not in Multiview). Start it from the player's controls. On the mini player: OK play/pause, left/right seek, up full screen, down opens its sound menu (video and HDMI each get a level and mute; the corner is there too), Back closes it and keeps the HDMI input on."
                     Page.Buttons -> "Pick \"Add a button\", press the remote button you want to change, then choose what it should do. Needs the Ghost TV accessibility service (turned on with Home)."
                 }, style = Type.body)
             }
@@ -114,7 +114,7 @@ private fun PipPage(prefs: Prefs) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
         item {
             Box(Modifier.focusRequester(focus)) {
-                SettingRow(Icons.Rounded.PictureInPictureAlt, "Corner", "${online.ghostnode.tvlauncher.Pip.CORNERS[corner]} · select to change (Down on the mini player does too)") {
+                SettingRow(Icons.Rounded.PictureInPictureAlt, "Corner", "${online.ghostnode.tvlauncher.Pip.CORNERS[corner]} · select to change (also in the mini player's sound menu: Down)") {
                     corner = (corner + 1) % 4; prefs.pipCorner = corner
                 }
             }

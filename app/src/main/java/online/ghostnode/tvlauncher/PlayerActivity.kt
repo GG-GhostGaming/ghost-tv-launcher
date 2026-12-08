@@ -137,6 +137,23 @@ class PlayerActivity : ComponentActivity() {
     private var pipHudUntil by mutableLongStateOf(0L)
     /** Inputs to choose from (more than one is on), or null. */
     private var pipChoices by mutableStateOf<List<Pip.Input>?>(null)
+    /** The mini player's sound menu is open; its row (0 video, 1 HDMI, 2 corner). */
+    private var pipMenu by mutableStateOf(false)
+    private var pipRow by mutableIntStateOf(0)
+    /** The sound mix (Prefs keeps it): levels 0-100 and mutes, video and HDMI. */
+    private var vidVol by mutableIntStateOf(100)
+    private var hdmiVol by mutableIntStateOf(100)
+    private var vidMute by mutableStateOf(false)
+    private var hdmiMute by mutableStateOf(false)
+    /** The TvView playing the HDMI input (its sound level). */
+    private var pipTv: android.media.tv.TvView? = null
+
+    /** Each source at its own level: the video in the player, HDMI in TCL's input session. The remote's volume sets the TV's on top. */
+    private fun applyMix() {
+        player.volume = if (vidMute) 0f else vidVol / 100f
+        runCatching { pipTv?.setStreamVolume(if (hdmiMute) 0f else hdmiVol / 100f) }
+        settings.pipVideoVol = vidVol; settings.pipHdmiVol = hdmiVol; settings.pipVideoMute = vidMute; settings.pipHdmiMute = hdmiMute
+    }
     /** Closing without handing the TV to the HDMI input (Multiview started, another player). */
     private var quietEnd = false
 
@@ -166,6 +183,10 @@ class PlayerActivity : ComponentActivity() {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         HdmiWindow.full()
         pipHud(7000)
+        vidVol = settings.pipVideoVol.coerceIn(0, 100); hdmiVol = settings.pipHdmiVol.coerceIn(0, 100)
+        vidMute = settings.pipVideoMute; hdmiMute = settings.pipHdmiMute
+        pipMenu = false; pipRow = 0
+        player.volume = if (vidMute) 0f else vidVol / 100f
         pipInput = id
     }
 
@@ -173,7 +194,8 @@ class PlayerActivity : ComponentActivity() {
     private fun leavePip() {
         if (pipInput == null) return
         Log.i(TAG, "picture in picture: full screen again")
-        pipInput = null
+        pipInput = null; pipMenu = false; pipTv = null
+        player.volume = 1f
         HdmiWindow.colorRange(HdmiWindow.RANGE_AUTO)
         window.setFormat(android.graphics.PixelFormat.OPAQUE)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
@@ -410,6 +432,35 @@ class PlayerActivity : ComponentActivity() {
     private fun pipKey(e: KeyEvent): Boolean {
         val down = e.action == KeyEvent.ACTION_DOWN
         val first = down && e.repeatCount == 0
+        // The sound menu: Up/Down a row, Left/Right the level, OK mute (or the next corner), Back closes it.
+        if (pipMenu) {
+            when (e.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> if (down) pipRow = (pipRow + 2) % 3
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (down) pipRow = (pipRow + 1) % 3
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) {
+                    val d = if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -10 else 10
+                    when (pipRow) {
+                        0 -> { vidVol = (vidVol + d).coerceIn(0, 100); vidMute = false }
+                        1 -> { hdmiVol = (hdmiVol + d).coerceIn(0, 100); hdmiMute = false }
+                        else -> { pipCorner = (pipCorner + (if (d > 0) 1 else 3)) % 4; settings.pipCorner = pipCorner }
+                    }
+                    applyMix()
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> if (first) {
+                    when (pipRow) {
+                        0 -> vidMute = !vidMute
+                        1 -> hdmiMute = !hdmiMute
+                        else -> { pipCorner = (pipCorner + 1) % 4; settings.pipCorner = pipCorner }
+                    }
+                    applyMix()
+                }
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MENU -> { if (!down && !e.isCanceled) pipMenu = false; pipHud(); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (first) togglePlay()
+                else -> return false
+            }
+            pipHud()
+            return true
+        }
         when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (first) togglePlay() }
             KeyEvent.KEYCODE_MEDIA_PLAY -> if (first) { holdForFrame = false; player.play() }
@@ -417,9 +468,9 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> if (down) seekBy(-10_000)
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> if (down) seekBy(30_000)
             KeyEvent.KEYCODE_DPAD_UP -> { if (first) leavePip(); return true }
-            KeyEvent.KEYCODE_DPAD_DOWN -> if (first) { pipCorner = (pipCorner + 1) % 4; settings.pipCorner = pipCorner }
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> if (first) { pipMenu = true; pipRow = 0 }
             KeyEvent.KEYCODE_BACK -> { if (!down && !e.isCanceled) finish(); return true }
-            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {}
+            KeyEvent.KEYCODE_INFO -> {}
             else -> return false
         }
         pipHud()
@@ -815,15 +866,15 @@ class PlayerActivity : ComponentActivity() {
                     setCallback(object : android.media.tv.TvView.TvInputCallback() {
                         // Sound at full volume, like the video (TCL keeps a muted input muted: Home's
                         // picture-settings restore opens inputs with the volume at 0).
-                        override fun onVideoAvailable(inputId: String) { live = true; runCatching { setStreamVolume(1f) }; Log.i(TAG, "pip: $inputId live") }
+                        override fun onVideoAvailable(inputId: String) { live = true; runCatching { setStreamVolume(if (hdmiMute) 0f else hdmiVol / 100f) }; Log.i(TAG, "pip: $inputId live") }
                         override fun onVideoUnavailable(inputId: String, reason: Int) { live = false; status = "Waiting for the HDMI picture…" }
                         override fun onConnectionFailed(inputId: String) { live = false; status = "Couldn't open this input" }
                         override fun onDisconnected(inputId: String) { live = false; status = "Input closed" }
                     })
                     tune(input, android.media.tv.TvContract.buildChannelUriForPassthroughInput(input))
-                    setStreamVolume(1f)
-                }
-            }, onRelease = { runCatching { it.reset() } }, modifier = Modifier.fillMaxSize())
+                    setStreamVolume(if (hdmiMute) 0f else hdmiVol / 100f)
+                }.also { pipTv = it }
+            }, onRelease = { if (pipTv === it) pipTv = null; runCatching { it.reset() } }, modifier = Modifier.fillMaxSize())
             if (!live) Text(status, style = osdText.copy(fontSize = 28.sp), modifier = Modifier.align(Alignment.Center)
                 .clip(RoundedCornerShape(20.dp)).background(Color(0xCC000000)).padding(horizontal = 32.dp, vertical = 18.dp))
 
@@ -836,11 +887,42 @@ class PlayerActivity : ComponentActivity() {
                     horizontalAlignment = if (left) Alignment.Start else Alignment.End) {
                     val h = osdText.copy(fontSize = 20.sp, color = Color(0xD9FFFFFF))
                     Text("OK  play / pause     ◀ ▶  seek", style = h)
-                    Text("▲  full screen     ▼  move     Back  close", style = h)
+                    Text("▲  full screen     ▼  sound & corner     Back  close", style = h)
+                }
+            }
+            /** The sound menu: video and HDMI, each with its own level and mute, and the corner. */
+            @Composable fun SoundMenu() = androidx.compose.animation.AnimatedVisibility(pipMenu, enter = fadeIn(), exit = fadeOut()) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 14.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xF0121318)).padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Sound", style = osdText.copy(fontSize = 24.sp, fontWeight = FontWeight.Medium))
+                    @Composable fun MixRow(i: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, level: Int?, muted: Boolean, value: String) {
+                        val on = pipRow == i
+                        val fg = if (on) Color.Black else Color.White
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (on) Color.White else Color(0x22FFFFFF))
+                            .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (muted) Icons.Rounded.VolumeOff else icon, null, tint = if (muted) Color(0xFFE5484D) else fg, modifier = Modifier.size(30.dp))
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(label, style = osdText.copy(fontSize = 21.sp, color = fg))
+                                if (level != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(if (on) Color(0x33000000) else Color(0x33FFFFFF))) {
+                                        Box(Modifier.fillMaxWidth(if (muted) 0f else level / 100f).fillMaxHeight().background(if (on) Color.Black else accent))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Text(value, style = osdText.copy(fontSize = 20.sp, color = fg))
+                        }
+                    }
+                    MixRow(0, Icons.Rounded.Movie, "Video", vidVol, vidMute, if (vidMute) "Muted" else "$vidVol%")
+                    MixRow(1, Icons.Rounded.Input, "HDMI", hdmiVol, hdmiMute, if (hdmiMute) "Muted" else "$hdmiVol%")
+                    MixRow(2, Icons.Rounded.PictureInPictureAlt, "Corner", null, false, Pip.CORNERS[pipCorner])
+                    Text("▲ ▼  choose     ◀ ▶  level     OK  mute     Back  done", style = osdText.copy(fontSize = 18.sp, color = Color(0xB3FFFFFF)))
                 }
             }
             Column(Modifier.align(align).padding(48.dp).fillMaxWidth(0.3f), horizontalAlignment = if (left) Alignment.Start else Alignment.End) {
-                if (!top) Hints()
+                if (!top) { SoundMenu(); if (!pipMenu) Hints() }
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(Color.Black)) {
                     AndroidView(factory = { c ->
                         (android.view.LayoutInflater.from(c).inflate(R.layout.pane_player, null) as PlayerView).apply {
@@ -872,7 +954,7 @@ class PlayerActivity : ComponentActivity() {
                             .clip(RoundedCornerShape(14.dp)).background(Color(0x99000000)).padding(horizontal = 22.dp, vertical = 10.dp))
                     }
                 }
-                if (top) Hints()
+                if (top) { if (!pipMenu) Hints(); SoundMenu() }
             }
         }
     }

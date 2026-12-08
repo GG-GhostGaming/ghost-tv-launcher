@@ -60,6 +60,19 @@ class Prefs(ctx: Context) {
     var pipCorner: Int
         get() = p.getInt("pip_corner", 2)
         set(v) = p.edit().putInt("pip_corner", v).apply()
+    /** Its sound mix: each source's level (0-100) and mute, kept between uses. */
+    var pipVideoVol: Int
+        get() = p.getInt("pip_video_vol", 100)
+        set(v) = p.edit().putInt("pip_video_vol", v).apply()
+    var pipHdmiVol: Int
+        get() = p.getInt("pip_hdmi_vol", 100)
+        set(v) = p.edit().putInt("pip_hdmi_vol", v).apply()
+    var pipVideoMute: Boolean
+        get() = p.getBoolean("pip_video_mute", false)
+        set(v) = p.edit().putBoolean("pip_video_mute", v).apply()
+    var pipHdmiMute: Boolean
+        get() = p.getBoolean("pip_hdmi_mute", false)
+        set(v) = p.edit().putBoolean("pip_hdmi_mute", v).apply()
     /** The HDMI input it last showed. */
     var pipInput: String
         get() = p.getString("pip_input", "") ?: ""
