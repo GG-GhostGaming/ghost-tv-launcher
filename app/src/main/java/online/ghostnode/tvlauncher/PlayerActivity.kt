@@ -142,7 +142,10 @@ class PlayerActivity : ComponentActivity() {
 
     private fun pipHud(ms: Long = 4000) { pipHudUntil = System.currentTimeMillis() + ms }
 
+    private fun pipAllowed() = pane == null && settings.pipPlayer && !MultiViewActivity.running && MultiViewActivity.instance == null
+
     private fun askPip() {
+        if (!pipAllowed()) return
         val ins = Pip.inputs(this).filter { it.on }
         when {
             ins.isEmpty() -> android.widget.Toast.makeText(this, "Nothing is on at an HDMI input", android.widget.Toast.LENGTH_SHORT).show()
@@ -152,7 +155,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun enterPip(id: String) {
-        if (pane != null || !settings.pipPlayer) return
+        // TV mode only: never in Multiview (a pane player, or any player while Multiview is open).
+        if (!pipAllowed()) return
         Log.i(TAG, "picture in picture over $id")
         osd = false; pipChoices = null
         settings.pipInput = id; pipCorner = settings.pipCorner.coerceIn(0, 3)
@@ -1103,7 +1107,7 @@ class PlayerActivity : ComponentActivity() {
                             Box(Modifier.focusRequester(ccFocus)) { OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { opener = ccFocus; trackDialog = C.TRACK_TYPE_TEXT } }
                             Box(Modifier.focusRequester(audioFocus)) { OsdButton(Icons.Rounded.Audiotrack, "Audio") { opener = audioFocus; trackDialog = C.TRACK_TYPE_AUDIO } }
                             // Picture in picture: this video small over an HDMI input (not in Multiview).
-                            if (pane == null && settings.pipPlayer) OsdButton(Icons.Rounded.PictureInPictureAlt, "Picture in picture") { askPip() }
+                            if (pipAllowed()) OsdButton(Icons.Rounded.PictureInPictureAlt, "Picture in picture") { askPip() }
                             Box(Modifier.focusRequester(cogFocus)) { OsdButton(Icons.Rounded.Settings, "Settings") { opener = cogFocus; trackDialog = -1 } }
                         }
                     }
