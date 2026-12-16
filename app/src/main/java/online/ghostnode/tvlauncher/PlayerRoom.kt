@@ -83,6 +83,7 @@ object Entrance {
     /** Runs [block] inside a named section of a system trace (for checking smoothness with atrace). */
     suspend fun mark(name: String, block: suspend () -> Unit) {
         val c = name.hashCode()
+        if (android.os.Build.VERSION.SDK_INT < 29) { block(); return }
         android.os.Trace.beginAsyncSection("ghost-$name", c)
         try { block() } finally { android.os.Trace.endAsyncSection("ghost-$name", c) }
     }

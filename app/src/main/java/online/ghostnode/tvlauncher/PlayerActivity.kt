@@ -165,7 +165,7 @@ class PlayerActivity : ComponentActivity() {
     private fun vidLevel() = if (vidMute) 0 else vidVol
     /** The level the TV's volume follows: HDMI's, or the video's when HDMI is off. */
     private fun anchorLevel() = hdmiLevel().takeIf { it > 0 } ?: vidLevel()
-    private fun stepOf(level: Int) = if (level <= 0) 0 else maxOf(1, Math.round(tvVolBase * level / 100f))
+    private fun stepOf(level: Int) = if (level <= 0 || tvVolBase <= 0) 0 else maxOf(1, Math.round(tvVolBase * level / 100f))
     /** The remote's volume keys moved the TV's volume since our last set: that's the new base. */
     private fun syncTvVolBase() {
         if (tvVolBase < 0 || tvVolSet < 0) return
@@ -469,22 +469,25 @@ class PlayerActivity : ComponentActivity() {
         lastInput = System.currentTimeMillis()
         if (pipInput != null) return pipKey(event) || super.dispatchKeyEvent(event)
         if (pipChoices != null) return super.dispatchKeyEvent(event)
+        // Held buttons repeat: play/pause, next and previous act once per press (holding
+        // play/pause flipped it back and forth); fast forward and rewind keep going.
+        val once = event.repeatCount == 0
         if (event.action == KeyEvent.ACTION_DOWN) when (event.keyCode) {
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlay(); osd = true; return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (once) { togglePlay(); osd = true }; return true }
             KeyEvent.KEYCODE_MEDIA_PLAY -> { holdForFrame = false; player.play(); return true }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { holdForFrame = false; player.pause(); osd = true; return true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(30_000); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-10_000); return true }
             // Remote / Google Home remote next & previous: the next / previous episode.
-            KeyEvent.KEYCODE_MEDIA_NEXT -> { nextEpisode?.let { switchTo(it) }; return true }
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { val p = prevEpisode; if (p == null || player.currentPosition > 5000) player.seekTo(0) else switchTo(p); return true }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { if (once) nextEpisode?.let { switchTo(it) }; return true }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (once) { val p = prevEpisode; if (p == null || player.currentPosition > 5000) player.seekTo(0) else switchTo(p) }; return true }
         }
         if ((upNextShown || skipShown) && !osd) return super.dispatchKeyEvent(event)
         if (!osd && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(30_000); return true }
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { togglePlay(); osd = true; return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (once) { togglePlay(); osd = true }; return true }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { osd = true; return true }
             }
         }
@@ -1077,7 +1080,6 @@ class PlayerActivity : ComponentActivity() {
         val now by produceState(System.currentTimeMillis()) {
             while (true) { delay(1000 - System.currentTimeMillis() % 1000 + 5); value = System.currentTimeMillis() }
         }
-        val outroMs = segments.firstOrNull { it.type == "Outro" }?.startMs
         // Progress ticker + report to Jellyfin every 10 s; sleep timer.
         LaunchedEffect(Unit) {
             var n = 0
@@ -1101,12 +1103,33 @@ class PlayerActivity : ComponentActivity() {
         LaunchedEffect(seekFlashAt) { if (seekFlash != null) { delay(900); seekFlash = null } }
         LaunchedEffect(osd) { if (osd) { delay(50); runCatching { playFocus.requestFocus() } } }
 
-        // Up Next: from the credits (Outro segment) if the server knows them, else
-        // the last 30 s (40 s for episodes over 50 min), like the web player.
+        // Up Next, as the Jellyfin web player does it: once, the last 30 s (35 s from 40 min,
+        // 40 s from 50 min) of episodes of 10 min or more, if 20 s or more are left; or when
+        // credits that run to the very end start (credits with more episode after them
+        // don't count: the countdown would run on through the rest of the episode).
+        // It counts down to the end, and at 0 the next episode starts.
         val nextUp = adj.second
-        val showAtMs = outroMs?.takeIf { dur > 0 && it < dur } ?: (dur - if (dur > 50 * 60_000) 40_000 else 30_000)
-        val upNext = nextUp != null && repeat != 1 && sleepAtMs != -1L && !upNextHidden && dur > 120_000 && pos >= showAtMs && pos < dur
+        val outro = segments.firstOrNull { it.type == "Outro" }
+        val creditsAtEnd = outro?.takeIf { dur > 0 && it.startMs < dur && it.endMs >= dur - 5000 }?.startMs
+        val lastSecs = when { dur >= 50 * 60_000 -> 40_000L; dur >= 40 * 60_000 -> 35_000L; else -> 30_000L }
+        val showAtMs = minOf(dur - lastSecs, creditsAtEnd ?: Long.MAX_VALUE)
+        var upNextOn by remember(itemId) { mutableStateOf(false) }
+        val eligible = nextUp != null && repeat != 1 && sleepAtMs != -1L && dur >= 10 * 60_000
+        LaunchedEffect(pos, eligible, showAtMs) {
+            when {
+                !eligible -> upNextOn = false
+                // Seeked back before it: it can come again.
+                upNextOn && pos < showAtMs - 2000 -> upNextOn = false
+                !upNextOn && pos >= showAtMs && (dur - pos >= 20_000 || creditsAtEnd != null && pos >= creditsAtEnd) -> upNextOn = true
+            }
+        }
+        val upNext = upNextOn && eligible && !upNextHidden && pos < dur
         LaunchedEffect(upNext) { upNextShown = upNext; if (upNext) osd = false }
+        // At 0 the next one starts; not left waiting for the player to report the end
+        // (a stream's last seconds can run past its listed length).
+        LaunchedEffect(upNext, pos) {
+            if (upNext && nextUp != null && dur > 0 && (dur - pos) / speed < 600) { Log.i(TAG, "up next: countdown done"); switchTo(nextUp) }
+        }
 
         // Skip button (web player's "Skip Intro"): shown for 8 s when a segment starts,
         // and whenever the controls are up. Credits with a next episode get Up Next instead.

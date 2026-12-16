@@ -66,7 +66,9 @@ object ShizukuShell {
             // old process to go away, then reopens the launcher.
             val pkg = relaunch.substringBefore('/')
             exec("setsid sh -c 'sleep 2; for i in \$(seq 1 40); do pidof $pkg >/dev/null || break; sleep 1; done; " +
-                "sleep 2; am start -n $relaunch' >/dev/null 2>&1 < /dev/null &")
+                // As Home (MAIN + HOME): started as a plain activity, the app that was open before
+                // (YouTube after the update of 7 Dec) could end up in front of it.
+                "sleep 2; am start -a android.intent.action.MAIN -c android.intent.category.HOME -n $relaunch' >/dev/null 2>&1 < /dev/null &")
         }
         val r = exec("pm install -r -S ${apk.length()}", apk.inputStream())
         return r.code == 0 && r.out.contains("Success")

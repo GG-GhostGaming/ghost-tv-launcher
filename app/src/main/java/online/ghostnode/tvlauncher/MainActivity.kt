@@ -105,8 +105,14 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         if (intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, -999) == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             @Suppress("DEPRECATION")
+            // Only the system installer's confirm screen: Home is open to every app, so an
+            // intent handed in here could otherwise launch anything, ours included, as Ghost TV.
             (intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))?.let {
-                try { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+                val target = runCatching { packageManager.resolveActivity(it, 0)?.activityInfo?.packageName }.getOrNull()
+                val installer = target != null && target != packageName &&
+                    (it.action == "android.content.pm.action.CONFIRM_INSTALL" || target.contains("packageinstaller"))
+                if (installer) try { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+                else android.util.Log.w("GhostHome", "ignored an install hand-off to $target")
             }
         }
         // adb shell am start -n online.ghostnode.tvlauncher/.MainActivity --ez force_update true
