@@ -21,19 +21,17 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
 @UnstableApi
 class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
     /**
-     * Video only ever goes to the hardware decoder when the chip has one for that codec.
-     * Otherwise a stream the chip can't take (YouTube's 2160x3840 60 fps AV1 Shorts, measured
-     * build 177: "Format exceeds selected codec's capabilities", 180 frames dropped in 0.7 s)
-     * counts as playable by Android's software decoder (c2.android.*), the player picks it, and
-     * this TV's CPU can't keep up: the "some videos are laggy" lag. With software decoders
-     * hidden, such a stream counts as unsupported and the next quality down is picked.
-     * A codec with no hardware decoder at all (rare) still gets the software one.
+     * Video decoders, the chip's first. Which one a video gets is decided per video in the
+     * renderer ([decoderFor]): the chip whenever it can play the video, natively or told on its
+     * side; Android's software decoder (c2.android.*) only for a video the chip can't play
+     * either way and that has no smaller version (measured build 177: the software decoder
+     * picked for 2160x3840 60 fps dropped 180 frames in 0.7 s, the "random lag").
      */
     private val hardwareFirst = MediaCodecSelector { mime, secure, tunneling ->
         val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
         if (!androidx.media3.common.MimeTypes.isVideo(mime)) return@MediaCodecSelector all
-        val hw = all.filter { it.hardwareAccelerated && !it.softwareOnly && !isSoftwareName(it.name) }
-        hw.ifEmpty { all }
+        val hw = all.filter { isChip(it) }
+        hw + (all - hw.toSet())
     }
     companion object {
         /** This TV's Realtek video decoders: 4096x2176 (media_codecs_realtek_video_c2_4k_9.xml). */
@@ -52,8 +50,12 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
          */
         @Volatile var rotatedHw = true
         @Volatile var enabled = true          // the adb hook's setting; [refused] lasts one player
-        /** Frame compression off for these streams (adb hook upright_compress_off, to measure whether it's needed). */
-        @Volatile var compressOff = true
+        /**
+         * Frame compression off for these streams (adb hook upright_compress_off). Off by default:
+         * measured build 194, every upright shape plays told on its side with compression on,
+         * and with it off 2160x4096 failed.
+         */
+        @Volatile var compressOff = false
         fun load(ctx: Context) { logVendor(); rotatedHw = enabled
             ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("rotated_hw_try").apply() }
         fun refused(ctx: Context) { rotatedHw = false }
@@ -78,6 +80,19 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
             }.onFailure { android.util.Log.w("GhostPlayer", "vendor parameters", it) } }
         }
     }
+    private fun isChip(i: androidx.media3.exoplayer.mediacodec.MediaCodecInfo) = i.hardwareAccelerated && !i.softwareOnly && !isSoftwareName(i.name)
+
+    /** How the chip can play this video: 1 natively, 2 told on its side, 0 not at all. */
+    private fun chipFit(infos: List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo>, f: androidx.media3.common.Format): Int {
+        val hw = infos.filter { isChip(it) }
+        if (hw.isEmpty()) return 0
+        if (f.width <= 0 || f.height <= 0) return 1
+        val fps = if (f.frameRate > 0) f.frameRate.toDouble() else 30.0
+        if (hw.any { it.isVideoSizeAndRateSupportedV21(f.width, f.height, fps) }) return 1
+        if (rotatedHw && toldSideways(f.width, f.height) && hw.any { it.isVideoSizeAndRateSupportedV21(f.height, f.width, fps) }) return 2
+        return 0
+    }
+
     private fun isSoftwareName(n: String) = n.startsWith("c2.android.") || n.startsWith("OMX.google.") || n.startsWith("c2.google.")
 
     override fun buildVideoRenderers(
@@ -132,8 +147,30 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
              * hardware decoder anyway; if the chip refuses it, [rotatedHw] goes off (remembered)
              * and the player drops to 1080x1920 (PlayerActivity.onPlayerError).
              */
+            /**
+             * The decoder for this video: the chip's when it can play it (natively, or told on
+             * its side), else the software decoder (a size the chip can't take either way, e.g.
+             * 2400x3200: more than 2176 on both sides; measured build 194, the chip refuses it).
+             */
+            override fun getDecoderInfos(selector: MediaCodecSelector, format: androidx.media3.common.Format, requiresSecureDecoder: Boolean): List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> {
+                val all = super.getDecoderInfos(selector, format, requiresSecureDecoder)
+                if (!androidx.media3.common.MimeTypes.isVideo(format.sampleMimeType)) return all
+                val hw = all.filter { isChip(it) }; val sw = all - hw.toSet()
+                val fit = chipFit(all, format)
+                if (format.width > 0) android.util.Log.i("GhostPlayer", "decoder for ${format.width}x${format.height}: " +
+                    when (fit) { 1 -> "chip"; 2 -> "chip, told on its side"; else -> if (sw.isEmpty()) "chip (nothing else)" else "software (the chip can't take this size either way)" })
+                return if (fit > 0 || sw.isEmpty()) hw + sw else sw + hw
+            }
+
             override fun supportsFormat(selector: MediaCodecSelector, format: androidx.media3.common.Format): Int {
-                val r = super.supportsFormat(selector, format)
+                val r0 = super.supportsFormat(selector, format)
+                // A size only the software decoder takes counts as too big, so a smaller version
+                // the chip plays is picked when there is one (it's still played if it's the only one).
+                val infos = runCatching { selector.getDecoderInfos(format.sampleMimeType ?: "", false, false) }.getOrDefault(emptyList())
+                val r = if (androidx.media3.common.MimeTypes.isVideo(format.sampleMimeType) && format.width > 0 &&
+                    androidx.media3.exoplayer.RendererCapabilities.getFormatSupport(r0) == androidx.media3.common.C.FORMAT_HANDLED && chipFit(infos, format) == 0 && infos.any { isChip(it) })
+                    (r0 and androidx.media3.exoplayer.RendererCapabilities.FORMAT_SUPPORT_MASK.inv()) or androidx.media3.common.C.FORMAT_EXCEEDS_CAPABILITIES
+                else r0
                 if (!rotatedHw || androidx.media3.exoplayer.RendererCapabilities.getFormatSupport(r) == androidx.media3.common.C.FORMAT_HANDLED) return r
                 if (format.width <= 0 || !toldSideways(format.width, format.height)) return r
                 val hw = runCatching { selector.getDecoderInfos(format.sampleMimeType ?: return r, false, false) }.getOrNull()?.firstOrNull() ?: return r
