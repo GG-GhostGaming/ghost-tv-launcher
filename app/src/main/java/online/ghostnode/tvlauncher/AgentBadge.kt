@@ -77,6 +77,13 @@ object AgentBadge {
             // (adb test hook: the allowed-phones log, and revoking one.)
             if (i.getBooleanExtra("qs_devices", false)) Log.i("GhostAgent", "qs_devices " + QuickShare.devices(c).joinToString { "${it.name} first=${it.first} last=${it.last} count=${it.count}" })
             i.getStringExtra("qs_revoke")?.let { QuickShare.revoke(c, it); Log.i("GhostAgent", "qs_revoke $it") }
+            // (adb test hook: play a YouTube video in Ghost TV's player, e.g. a 4K upright Short.)
+            i.getStringExtra("ytplay")?.let { id -> Log.i("GhostAgent", "ytplay $id"); PlayerActivity.startYouTube(c.applicationContext, id) }
+            // (adb test hook: try upright 4K on the hardware decoder again after it was given up.)
+            if (i.getBooleanExtra("rotated_hw_reset", false)) {
+                c.getSharedPreferences("player", android.content.Context.MODE_PRIVATE).edit().remove("rotated_hw_failed").apply()
+                FreshCodecRenderers.rotatedHw = true; Log.i("GhostAgent", "rotated_hw reset")
+            }
             // (adb test hook: show the plugin-update card.)
             if (i.getBooleanExtra("ytnotice", false))
                 HeadsUp.notice("Plugin update available", "YouTube plugin\n32.99s (3)  →  33.10s (4)", "Settings › YouTube to update, or turn on auto-update")
