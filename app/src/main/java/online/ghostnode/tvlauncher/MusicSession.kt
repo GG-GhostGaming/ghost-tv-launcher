@@ -170,13 +170,25 @@ object MusicSession {
                     val at = q.indexOfFirst { it.videoId == first.videoId }
                     val rest = if (at >= 0) q.drop(at + 1) else q.filter { it.videoId != first.videoId }
                     // The first song as YouTube Music names it (artist, album, length).
-                    q.getOrNull(at)?.let { better -> if (index == 0 && queue.isNotEmpty()) queue[0] = merge(queue[0], better) }
+                    q.getOrNull(at)?.let { better -> if (index == 0 && queue.isNotEmpty()) { queue[0] = merge(queue[0], better); refreshMeta() } }
                     queue.addAll(rest.filter { r -> queue.none { it.videoId == r.videoId } })
                     continuation = n.continuation
                 }
                 if (current?.videoId == first.videoId) loadLyrics(current!!)
             }
         }
+    }
+
+    /** The song's name came after it started (a shared link): tell the media session, so the
+     *  quick panel's now playing and Google Home show it. */
+    private fun refreshMeta() {
+        val p = player ?: return
+        val cur = current ?: return
+        val mi = p.currentMediaItem ?: return
+        if (mi.mediaId != cur.videoId || cur.title.isBlank()) return
+        val meta = mi.mediaMetadata.buildUpon().setTitle(cur.title).setDisplayTitle(cur.title).setArtist(cur.artist).setAlbumTitle(cur.album).build()
+        runCatching { p.replaceMediaItem(p.currentMediaItemIndex, mi.buildUpon().setMediaMetadata(meta).build()) }
+            .onFailure { Log.w(TAG, "metadata", it) }
     }
 
     private fun merge(a: YtMusic.Item, b: YtMusic.Item) = a.copy(title = a.title.ifBlank { b.title },
@@ -204,8 +216,9 @@ object MusicSession {
                 val err = r.optString("error").takeIf { it.isNotBlank() }
                     ?: if (r.optBoolean("unplayable")) r.optString("reason").ifBlank { "YouTube won't play this song" } else null
                 if (err != null) { error = err; buffering = false; main.postDelayed({ if (token == playToken && queue.size > 1) skip(1) }, 2500); return@post }
-                val title = item.title.ifBlank { r.optString("title") }
-                val artist = item.artist.ifBlank { r.optString("author") }
+                val named = queue.getOrNull(i)?.takeIf { it.videoId == id } ?: item
+                val title = named.title.ifBlank { r.optString("title") }
+                val artist = named.artist.ifBlank { r.optString("author") }
                 // Keep what YouTube Music already named (the streams answer often has no title).
                 if (queue.getOrNull(i)?.videoId == id) queue[i] = queue[i].let { it.copy(title = it.title.ifBlank { title }, artist = it.artist.ifBlank { artist }) }
                 val meta = MediaMetadata.Builder().setTitle(title).setDisplayTitle(title).setArtist(artist).setAlbumTitle(item.album)

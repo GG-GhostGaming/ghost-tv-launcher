@@ -329,3 +329,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 209: YouTube Music: one thing plays at a time (music and Ghost TV's player stop each other; Multiview panes excepted); a close button on the quick panel's now playing; shares from the YouTube Music app open its player; video controls stay usable (and stay up while paused); Up next shrinks the video aside; now playing sits top right (no more focus jumping to it) and on Home; picking the song already playing doesn't restart it.
 - Build 210: YouTube Music player: the cover art and the song's name are centred over the controls.
 - Build 211: YouTube Music player: with lyrics off, the right side shows Up next (it showed a lone tab over nothing).
+- Build 212: YouTube Music: a song opened from a link now has its name in the media session, so the quick panel's now playing card (with its Close button) and Google Home show it.

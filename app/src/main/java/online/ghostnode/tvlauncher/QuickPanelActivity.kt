@@ -792,7 +792,10 @@ private fun currentMedia(ctx: Context): Playing? {
     val c = real.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING } ?: real.firstOrNull() ?: return null
     val m = c.metadata!!; val st = c.playbackState!!
     fun t(k: String) = m.getString(k)?.takeIf { it.isNotBlank() }
-    val title = t(android.media.MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: t(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: return null
+    // Ghost TV's own YouTube Music: its song's name even before the session has it.
+    val own = c.packageName == ctx.packageName && MusicSession.current != null
+    val title = t(android.media.MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: t(android.media.MediaMetadata.METADATA_KEY_TITLE)
+        ?: MusicSession.current?.title?.takeIf { own && it.isNotBlank() } ?: return null
     val sub = t(android.media.MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) ?: t(android.media.MediaMetadata.METADATA_KEY_ARTIST)
         ?: t(android.media.MediaMetadata.METADATA_KEY_ALBUM)
     val bmp = m.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART) ?: m.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)
