@@ -309,3 +309,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 189: upright-4K experiment modes over adb (compression off via the chip's vendor.realtek.disable-compress; video plane or TextureView); normal playback unchanged.
 - Build 190: upright-4K experiment: the decoder is also told landscape size at setup (adb hook only); normal playback unchanged.
 - Build 191: upright-4K experiment: the picture keeps the video's real upright shape (190's was stretched: the driver reports the landscape size it was told).
+- Build 192: same as 191 (191's CI failed downloading Gradle dependencies: Maven Central returned 429 Too Many Requests).
