@@ -79,6 +79,7 @@ object QuickShare {
                 thread(name = "quickshare-conn", isDaemon = true) { runCatching { Conn(s).run() }.onFailure { Log.w(TAG, "connection", it) }; runCatching { s.close() } }
             }
         }
+        advPort = ss.localPort
         advertise(ss.localPort)
         startBeacon()
         Log.i(TAG, "receiving as \"${name(app)}\" on port ${ss.localPort}")
@@ -97,6 +98,21 @@ object QuickShare {
     // the phone just finds the TV a little slower once its own scan comes round.
     private var advertiser: android.bluetooth.le.BluetoothLeAdvertiser? = null
     private var advCb: android.bluetooth.le.AdvertiseCallback? = null
+    // Tunable advertisement (how the TV presents itself in the phone's Quick Share list).
+    // Device type in the Nearby endpoint info: 0 unknown, 1 phone, 2 tablet, 3 laptop; higher
+    // values are probes for whatever a newer Quick Share maps (e.g. a TV icon).
+    @Volatile var advType = 3
+    @Volatile var advName: String? = null
+    private var advPort = 0
+
+    /** Re-register the mDNS advert and BLE beacon with the current advType / advName (adb test knobs). */
+    @Synchronized fun readvertise() {
+        if (server == null) { Log.i(TAG, "re-advertise: not running"); return }
+        runCatching { reg?.let { nsd?.unregisterService(it) } }; reg = null
+        if (advPort > 0) advertise(advPort)
+        stopBeacon(); startBeacon()
+        Log.i(TAG, "re-advertised type=$advType name=${advName ?: name(app)}")
+    }
 
     private fun startBeacon() {
         val bt = runCatching { app.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter }.getOrNull()
@@ -152,10 +168,10 @@ object QuickShare {
         m.registerService(info, NsdManager.PROTOCOL_DNS_SD, l)
     }
 
-    /** Version 0, visible, device type 3 (laptop: there's no TV type), 16 random bytes, name. */
+    /** Version 0, visible, device type [advType], 16 random bytes, name. */
     private fun endpointInfo(): ByteArray {
-        val name = name(app).toByteArray().let { if (it.size > 255) it.copyOf(255) else it }
-        return byteArrayOf((3 shl 1).toByte()) + ByteArray(16).also { rnd.nextBytes(it) } + byteArrayOf(name.size.toByte()) + name
+        val name = (advName ?: name(app)).toByteArray().let { if (it.size > 255) it.copyOf(255) else it }
+        return byteArrayOf((advType shl 1).toByte()) + ByteArray(16).also { rnd.nextBytes(it) } + byteArrayOf(name.size.toByte()) + name
     }
 
     // ---- What a share does ----------------------------------------------------------------
