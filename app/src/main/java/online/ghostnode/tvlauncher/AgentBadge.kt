@@ -50,6 +50,8 @@ object AgentBadge {
                 "quickpanel" -> QuickPanelActivity.open(c)
                 "switcher" -> AppSwitcherActivity.open(c)
                 "multiview" -> MultiViewActivity.open(c)
+                "music" -> MusicBrowseActivity.start(c, i.getStringExtra("tab"), i.getStringExtra("page"))
+                "musicplayer" -> MusicPlayerActivity.start(c)
             }
             //   --es probe <mode> --ei probesecs N   hidden test screen (ProbeActivity)
             i.getStringExtra("probe")?.let { m ->
