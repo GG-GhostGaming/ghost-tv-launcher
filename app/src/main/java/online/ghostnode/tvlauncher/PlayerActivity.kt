@@ -350,6 +350,8 @@ class PlayerActivity : ComponentActivity() {
             val a = org.json.JSONArray(s); for (k in 0 until a.length()) a.optJSONObject(k)?.let { shorts.add(it) }
             shortsAt = intent.getIntExtra("yt_shorts_at", 0).coerceIn(0, (shorts.size - 1).coerceAtLeast(0))
         } }
+        // Shorts open on the Short itself, like the app; OK brings up the controls.
+        if (shorts.isNotEmpty()) osd = false
         itemId = when {
             testUrl != null -> "test"
             ytId != null -> "yt:$ytId"
