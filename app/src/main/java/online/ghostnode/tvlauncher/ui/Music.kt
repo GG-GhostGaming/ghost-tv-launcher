@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -495,14 +496,23 @@ fun MusicPlayerScreen(onBack: () -> Unit) {
             Text("Nothing playing", style = Type.body.copy(fontSize = 24.sp), modifier = Modifier.align(Alignment.Center))
         } else if (!video) Row(Modifier.fillMaxSize().padding(start = 90.dp, end = 70.dp, top = 70.dp, bottom = 50.dp)) {
             Column(Modifier.weight(0.46f).fillMaxHeight(), horizontalAlignment = Alignment.Start) {
-                AsyncImage(model = ImageRequest.Builder(ctx).data(YtMusic.big(cur.thumb, 1080) ?: "https://i.ytimg.com/vi/${cur.videoId}/maxresdefault.jpg")
-                    .size(1080).crossfade(300).build(), contentDescription = cur.title, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxHeight(0.62f).aspectRatio(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF111111)))
-                Spacer(Modifier.height(26.dp))
-                SongInfo(cur, pos, dur)
+                // The art and the song's name, centred over the span of the controls row below them
+                // (the controls stay as they are, along the bottom).
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                var ctrlW by remember { mutableStateOf(0.dp) }
+                val span = if (ctrlW > 0.dp) Modifier.width(ctrlW) else Modifier.fillMaxWidth()
+                Box(span.weight(1f), contentAlignment = Alignment.Center) {
+                    AsyncImage(model = ImageRequest.Builder(ctx).data(YtMusic.big(cur.thumb, 1080) ?: "https://i.ytimg.com/vi/${cur.videoId}/maxresdefault.jpg")
+                        .size(1080).crossfade(300).build(), contentDescription = cur.title, contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxHeight(0.92f).aspectRatio(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF111111)))
+                }
+                Spacer(Modifier.height(22.dp))
+                Column(span, horizontalAlignment = Alignment.CenterHorizontally) { SongInfo(cur, pos, dur, center = true) }
                 Spacer(Modifier.height(18.dp))
-                Controls(playFocus, showLyrics, showQueue, onLyrics = { showLyrics = !showLyrics; prefs.ytmLyrics = showLyrics; if (showLyrics) MusicSession.reloadLyrics() },
-                    onQueue = { showQueue = !showQueue })
+                Box(Modifier.onSizeChanged { ctrlW = with(density) { it.width.toDp() } }) {
+                    Controls(playFocus, showLyrics, showQueue, onLyrics = { showLyrics = !showLyrics; prefs.ytmLyrics = showLyrics; if (showLyrics) MusicSession.reloadLyrics() },
+                        onQueue = { showQueue = !showQueue })
+                }
             }
             Spacer(Modifier.width(60.dp))
             // Right side: the lyrics, and the playlist / album / radio the song is in, behind a
@@ -563,10 +573,11 @@ private fun fitRight(v: android.view.View, right: Float) {
 }
 
 @Composable
-private fun SongInfo(cur: Item, pos: Long, dur: Long) {
-    Text(cur.title, style = Type.heroTitle.copy(fontSize = 34.sp, lineHeight = 40.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun SongInfo(cur: Item, pos: Long, dur: Long, center: Boolean = false) {
+    val align = if (center) TextAlign.Center else TextAlign.Start
+    Text(cur.title, style = Type.heroTitle.copy(fontSize = 34.sp, lineHeight = 40.sp), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = align)
     val by = listOf(cur.artist, cur.album).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { cur.subtitle }
-    if (by.isNotBlank()) Text(by, style = Type.body.copy(fontSize = 21.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (by.isNotBlank()) Text(by, style = Type.body.copy(fontSize = 21.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = align)
     Spacer(Modifier.height(18.dp))
     // Progress: focus it and use Left / Right to seek.
     var f by remember { mutableStateOf(false) }

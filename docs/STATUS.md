@@ -327,3 +327,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 207: YouTube Music opens on the tab chosen in Settings (focus no longer snapped it back to Home).
 - Build 208: YouTube Music: a song's title and artist no longer blank out when it starts (and its lyrics are looked up by name, so timed lyrics are found).
 - Build 209: YouTube Music: one thing plays at a time (music and Ghost TV's player stop each other; Multiview panes excepted); a close button on the quick panel's now playing; shares from the YouTube Music app open its player; video controls stay usable (and stay up while paused); Up next shrinks the video aside; now playing sits top right (no more focus jumping to it) and on Home; picking the song already playing doesn't restart it.
+- Build 210: YouTube Music player: the cover art and the song's name are centred over the controls.
