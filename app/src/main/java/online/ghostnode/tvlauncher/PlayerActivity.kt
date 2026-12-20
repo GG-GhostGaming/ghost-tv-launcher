@@ -865,6 +865,10 @@ class PlayerActivity : ComponentActivity() {
     // from the video's details a moment later without holding up playback.
     private var ytTitle by mutableStateOf("")
     private var ytAuthor by mutableStateOf("")
+    // YouTube chapters, SponsorBlock segments and "more videos" rows, filled from the plugin.
+    private var ytChapters by mutableStateOf<List<Jellyfin.Chapter>>(emptyList())
+    private var ytSegments by mutableStateOf<List<Jellyfin.Segment>>(emptyList())
+    private var ytRows by mutableStateOf<org.json.JSONArray?>(null)
     /** Jellyfin's own item (not the test clip, not YouTube): reports, episodes, Google Home. */
     private val jfMode get() = testUrl == null && ytId == null
 
@@ -893,14 +897,32 @@ class PlayerActivity : ComponentActivity() {
                         else "Nothing playable for this video")
                 yt = r
                 ytTitle = r.optString("title"); ytAuthor = r.optString("author")
-                if (ytTitle.isBlank() || ytAuthor.isBlank()) thread {
+                ytChapters = emptyList(); ytSegments = emptyList(); ytRows = null
+                // Title/author (the streams client omits them), chapters and suggestions, off the main path.
+                thread {
                     val d = YouTubePlugin.details(c, id)
-                    val t = d.optString("title"); val au = d.optString("author")
+                    val chList = ArrayList<Jellyfin.Chapter>()
+                    d.optJSONArray("chapters")?.let { a -> for (k in 0 until a.length()) a.optJSONObject(k)?.let { ch ->
+                        chList.add(Jellyfin.Chapter(ch.optString("title"), ch.optLong("startMs"))) } }
+                    val t = d.optString("title"); val au = d.optString("author"); val rows = d.optJSONArray("rows")
                     runOnUiThread {
                         if (ytId != id || isFinishing) return@runOnUiThread
-                        if (t.isNotBlank()) { ytTitle = t; meta = meta.buildUpon().setTitle(t).setDisplayTitle(t).build() }
+                        if (ytTitle.isBlank() && t.isNotBlank()) { ytTitle = t; meta = meta.buildUpon().setTitle(t).setDisplayTitle(t).build() }
                         if (ytAuthor.isBlank() && au.isNotBlank()) ytAuthor = au
+                        if (chList.size > 1) ytChapters = chList
+                        ytRows = rows
                     }
+                }
+                // SponsorBlock segments to auto-skip (when enabled).
+                if (settings.ytSkipSponsors) thread {
+                    val a = YouTubePlugin.sponsor(c, id).optJSONArray("segments")
+                    val segList = ArrayList<Jellyfin.Segment>()
+                    if (a != null) for (k in 0 until a.length()) a.optJSONObject(k)?.let { s ->
+                        if (s.optString("action", "skip") == "skip" && s.optLong("endMs") > s.optLong("startMs"))
+                            segList.add(Jellyfin.Segment(s.optString("category").ifBlank { "sponsor" }.replaceFirstChar { it.uppercase() },
+                                s.optLong("startMs"), s.optLong("endMs")))
+                    }
+                    runOnUiThread { if (ytId == id && !isFinishing) ytSegments = segList }
                 }
                 // Default to the original audio language (the plugin found it); otherwise
                 // ExoPlayer may pick a dubbed track from the manifest, which isn't ordered.
@@ -968,6 +990,16 @@ class PlayerActivity : ComponentActivity() {
         holdUntilFrame(armNow = true); player.prepare()
     }
     private var sleepAtMs by mutableLongStateOf(0L)   // wall clock; 0 = off; -1 = end of this video
+
+    /** Switch the player to another YouTube video (from the "more videos" panel). */
+    private fun playYtVideo(id: String) {
+        if (id.isBlank() || id == ytId) return
+        ytId = id
+        yt = null; ytTitle = ""; ytAuthor = ""; ytChapters = emptyList(); ytSegments = emptyList(); ytRows = null
+        ytRetried = false
+        runCatching { player.stop(); player.clearMediaItems() }
+        loadYouTube(0)
+    }
 
     private fun playOther(i: Jellyfin.Item) = switchTo(i)
 
@@ -1244,10 +1276,13 @@ class PlayerActivity : ComponentActivity() {
 
         // Skip button (web player's "Skip Intro"): shown for 8 s when a segment starts,
         // and whenever the controls are up. Credits with a next episode get Up Next instead.
-        val seg = segments.firstOrNull { it.type != "Outro" && pos >= it.startMs && pos < it.endMs - 1000 }
-            ?: segments.firstOrNull { it.type == "Outro" && (nextUp == null || upNextHidden) && pos >= it.startMs && pos < it.endMs - 1000 && it.endMs < dur - 5000 }
+        val seg = if (!jfMode) ytSegments.firstOrNull { pos >= it.startMs && pos < it.endMs - 500 }
+            else segments.firstOrNull { it.type != "Outro" && pos >= it.startMs && pos < it.endMs - 1000 }
+                ?: segments.firstOrNull { it.type == "Outro" && (nextUp == null || upNextHidden) && pos >= it.startMs && pos < it.endMs - 1000 && it.endMs < dur - 5000 }
         var segSince by remember { mutableLongStateOf(0L) }
         LaunchedEffect(seg) { segSince = System.currentTimeMillis(); if (seg != null) Log.i(TAG, "segment ${seg.type} ${seg.startMs}-${seg.endMs}") }
+        // YouTube SponsorBlock: skip straight past the segment.
+        LaunchedEffect(seg) { if (!jfMode && seg != null) { Log.i(TAG, "sponsor skip ${seg.type} -> ${seg.endMs}"); player.seekTo(seg.endMs) } }
         val skipVisible = seg != null && !upNext && trackDialog == null && (osd || System.currentTimeMillis() - segSince < 8000)
         LaunchedEffect(skipVisible) { skipShown = skipVisible }
 
@@ -1260,7 +1295,8 @@ class PlayerActivity : ComponentActivity() {
             }
         }
 
-        val chapters = item?.chapters.orEmpty()
+        val chapters = if (jfMode) item?.chapters.orEmpty() else ytChapters
+        var ytPanel by remember { mutableStateOf(false) }
         // Quick settings / app switcher up: shrink the picture into the space they leave.
         // Animated straight on the view's scale and position each frame (no recomposition,
         // no relayout, so the video surface keeps its size and just moves).
@@ -1402,6 +1438,7 @@ class PlayerActivity : ComponentActivity() {
                             if (item?.trickplay != null) OsdButton(if (thumbs) Icons.Rounded.Image else Icons.Rounded.HideImage, "Episode preview") { thumbs = !thumbs }
                             Box(Modifier.focusRequester(ccFocus)) { OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { opener = ccFocus; trackDialog = C.TRACK_TYPE_TEXT } }
                             Box(Modifier.focusRequester(audioFocus)) { OsdButton(Icons.Rounded.Audiotrack, "Audio") { opener = audioFocus; trackDialog = C.TRACK_TYPE_AUDIO } }
+                            if (ytId != null && (ytRows?.length() ?: 0) > 0) OsdButton(Icons.Rounded.VideoLibrary, "More videos") { ytPanel = true }
                             // Picture in picture: this video small over an HDMI input (not in Multiview).
                             if (pipAllowed()) OsdButton(Icons.Rounded.PictureInPictureAlt, "Picture on picture") { askPip() }
                             Box(Modifier.focusRequester(cogFocus)) { OsdButton(Icons.Rounded.Settings, "Settings") { opener = cogFocus; trackDialog = -1 } }
@@ -1421,6 +1458,11 @@ class PlayerActivity : ComponentActivity() {
             trackDialog?.let { type ->
                 if (type == -1) SettingsMenu(speed, onSpeed = { sp -> speed = sp; settings.playerSpeed = sp; player.setPlaybackSpeed(sp) }) { trackDialog = null }
                 else TrackPicker(type) { trackDialog = null }
+            }
+
+            if (ytPanel) {
+                BackHandler { ytPanel = false }
+                YtMorePanel(ytRows) { vid -> ytPanel = false; playYtVideo(vid) }
             }
         }
     }
@@ -1573,6 +1615,63 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Same menu as the Jellyfin web player's settings cog. */
+    /** "More videos": YouTube suggestions in a right-side flyout; picking one plays it. */
+    @Composable
+    private fun YtMorePanel(rows: org.json.JSONArray?, onPick: (String) -> Unit) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val first = remember { FocusRequester() }
+        LaunchedEffect(Unit) { delay(80); runCatching { first.requestFocus() } }
+        Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
+            LazyColumn(Modifier.width(600.dp).fillMaxHeight().background(Color(0xF0101010)).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item { Text("More videos", style = osdText.copy(fontSize = 30.sp)) }
+                var idx = 0
+                val n = rows?.length() ?: 0
+                for (ri in 0 until n) {
+                    val row = rows!!.optJSONObject(ri) ?: continue
+                    val rt = row.optString("title")
+                    val its = row.optJSONArray("items") ?: continue
+                    if (rt.isNotBlank()) item { Text(rt, style = osdText.copy(fontSize = 20.sp, color = Color(0xB3FFFFFF)), modifier = Modifier.padding(top = 6.dp)) }
+                    for (ii in 0 until its.length()) {
+                        val it = its.optJSONObject(ii) ?: continue
+                        val vid = it.optString("id"); if (vid.isBlank()) continue
+                        val title = it.optString("title"); val author = it.optString("author")
+                        val thumb = it.optString("thumb"); val durMs = it.optLong("durationMs")
+                        val focusThis = idx == 0; idx++
+                        item {
+                            var focused by remember { mutableStateOf(false) }
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .background(if (focused) accent else Color(0x18FFFFFF))
+                                .let { if (focusThis) it.focusRequester(first) else it }
+                                .onFocusChanged { focused = it.isFocused }
+                                .clickable(interactionSource = null, indication = null) { onPick(vid) }
+                                .padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(150.dp, 84.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF222222))) {
+                                    if (thumb.isNotBlank()) coil.compose.AsyncImage(
+                                        model = coil.request.ImageRequest.Builder(ctx).data(thumb).size(300, 168).build(),
+                                        contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize())
+                                    if (durMs > 0) Text(fmtDur(durMs), style = osdText.copy(fontSize = 14.sp),
+                                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xCC000000)).padding(horizontal = 4.dp))
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(title, style = osdText.copy(fontSize = 20.sp), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    if (author.isNotBlank()) { Spacer(Modifier.height(3.dp)); Text(author, style = osdText.copy(fontSize = 16.sp, color = Color(0xB3FFFFFF)), maxLines = 1) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fmtDur(ms: Long): String {
+        val s = ms / 1000; val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+    }
+
     /** "en (original)" -> "English (original)"; makes audio/subtitle rows read like YouTube's. */
     private fun prettyLang(lang: String?): String? {
         if (lang.isNullOrBlank()) return null
@@ -1605,12 +1704,17 @@ class PlayerActivity : ComponentActivity() {
                         val rows = buildList {
                             add("Aspect Ratio" to aspects[aspect]); add("Playback Speed" to spd(speed))
                             if (jfMode) add("Quality" to qLabel)
+                            if (!jfMode) add("Skip Sponsors" to (if (settings.ytSkipSponsors) "On" else "Off"))
                             add("Repeat Mode" to repeats[repeat]); add("Playback Info" to (if (showInfo) "On" else ""))
                         }
                         rows.forEachIndexed { i, (k, v) ->
                             item {
                                 Box(if (i == 0) Modifier.focusRequester(first) else Modifier) {
-                                    MenuRow(k, v) { if (k == "Playback Info") { showInfo = !showInfo; settings.playerInfo = showInfo; onDone() } else sub = k }
+                                    MenuRow(k, v) { when (k) {
+                                        "Playback Info" -> { showInfo = !showInfo; settings.playerInfo = showInfo; onDone() }
+                                        "Skip Sponsors" -> { settings.ytSkipSponsors = !settings.ytSkipSponsors; onDone() }
+                                        else -> sub = k
+                                    } }
                                 }
                             }
                         }

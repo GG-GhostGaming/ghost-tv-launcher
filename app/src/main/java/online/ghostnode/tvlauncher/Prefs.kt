@@ -295,6 +295,10 @@ class Prefs(ctx: Context) {
     var playerInfo: Boolean
         get() = p.getBoolean("player_info", false)
         set(v) = p.edit().putBoolean("player_info", v).apply()
+    /** YouTube only: auto-skip SponsorBlock segments (sponsor, intro, self-promo, etc.). */
+    var ytSkipSponsors: Boolean
+        get() = p.getBoolean("yt_skip_sponsors", true)
+        set(v) = p.edit().putBoolean("yt_skip_sponsors", v).apply()
 
     /** Home previews: play trailers/video behind the hero after resting on an item. */
     var previews: Boolean
