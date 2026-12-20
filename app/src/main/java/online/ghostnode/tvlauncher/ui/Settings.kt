@@ -1050,6 +1050,80 @@ private fun YouTubePage() {
                 online.ghostnode.tvlauncher.PlayerActivity.startYouTube(ctx, "aqz-KE-bpKQ")
             }
         }
+        if (installed != null) {
+            val prefs = online.ghostnode.tvlauncher.Prefs(ctx)
+            item { Text("Home", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }
+            item {
+                var on by remember { mutableStateOf(prefs.ytHome) }
+                SettingRow(Icons.Rounded.Home, "Show YouTube on Home",
+                    if (on) "On: a YouTube row on Home (Home, Subscriptions, Trending, Search…)" else "Off", trailing = { Switch(on, null) }) {
+                    on = !on; prefs.ytHome = on
+                }
+            }
+            item { Text("Playback", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }
+            item {
+                val steps = listOf(0, 2160, 1440, 1080, 720, 480, 360)
+                var q by remember { mutableIntStateOf(prefs.ytQuality) }
+                SettingRow(Icons.Rounded.HighQuality, "Default quality", if (q == 0) "Auto (best for this TV and connection)" else "Up to ${q}p") {
+                    q = steps[(steps.indexOf(q).coerceAtLeast(0) + 1) % steps.size]; prefs.ytQuality = q
+                }
+            }
+            item {
+                var on by remember { mutableStateOf(prefs.ytSkipSponsors) }
+                SettingRow(Icons.Rounded.FastForward, "Skip sponsors (SponsorBlock)",
+                    if (on) "On: sponsor segments and the like are skipped (categories in the player's ⋮ menu)" else "Off",
+                    trailing = { Switch(on, null) }) { on = !on; prefs.ytSkipSponsors = on }
+            }
+            // SmartTube's own settings, kept by the plugin's library.
+            item { Text("Feeds (SmartTube settings)", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }
+            item {
+                var st by remember { mutableStateOf<org.json.JSONObject?>(null) }
+                LaunchedEffect(Unit) { st = withContext(Dispatchers.IO) { runCatching { yt.settings(ctx) }.getOrNull() } }
+                val s = st
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (s == null || s.has("error")) Text(if (s == null) "Loading…" else "The plugin needs updating for these (Install update above)",
+                        style = Type.body.copy(color = TextMid))
+                    else listOf(
+                        Triple("hideShorts", "Hide Shorts", "In Home, Subscriptions, Search, Trending and channels"),
+                        Triple("hideWatchedHome", "Hide watched videos on Home", null),
+                        Triple("hideWatchedSubs", "Hide watched videos in Subscriptions", null),
+                        Triple("hideUpcoming", "Hide upcoming premieres and streams", null),
+                        Triple("hideMixes", "Hide mixes", "YouTube's auto-generated playlists"),
+                        Triple("moreSubtitles", "More subtitle languages", "Unlock auto-translated subtitles in every language"),
+                    ).forEach { (key, title, sub) ->
+                        val on = s.optBoolean(key)
+                        SettingRow(Icons.Rounded.Tune, title, sub, trailing = { Switch(on, null) }) {
+                            scope.launch { val r = withContext(Dispatchers.IO) { yt.setSetting(ctx, key, !on) }; if (!r.has("error")) st = r }
+                        }
+                    }
+                }
+            }
+            if (account?.optBoolean("signedIn") == true) {
+                item { Text("Your YouTube account", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }
+                item {
+                    var paused by remember { mutableStateOf(prefs.ytHistoryPaused) }
+                    SettingRow(Icons.Rounded.History, "Pause watch history",
+                        if (paused) "Paused: what you watch isn't added to your YouTube history" else "Off: watching updates your history and Continue watching",
+                        trailing = { Switch(paused, null) }) {
+                        val want = !paused
+                        work(if (want) "Pausing history…" else "Resuming history…") {
+                            val r = yt.setSetting(ctx, "pauseHistory", want)
+                            if (r.has("error")) "Couldn't: ${r.optString("error")}" else { prefs.ytHistoryPaused = want; paused = want; "Done" }
+                        }
+                    }
+                }
+                item {
+                    SettingRow(Icons.Rounded.DeleteSweep, "Clear watch history", "Removes everything from your YouTube watch history") {
+                        work("Clearing…") { yt.setSetting(ctx, "clearHistory").let { if (it.has("error")) "Couldn't: ${it.optString("error")}" else "Watch history cleared" } }
+                    }
+                }
+                item {
+                    SettingRow(Icons.Rounded.SearchOff, "Clear search history", null) {
+                        work("Clearing…") { yt.setSetting(ctx, "clearSearchHistory").let { if (it.has("error")) "Couldn't: ${it.optString("error")}" else "Search history cleared" } }
+                    }
+                }
+            }
+        }
         if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
     }
 }

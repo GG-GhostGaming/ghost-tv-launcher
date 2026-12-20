@@ -299,6 +299,22 @@ class Prefs(ctx: Context) {
     var ytSkipSponsors: Boolean
         get() = p.getBoolean("yt_skip_sponsors", true)
         set(v) = p.edit().putBoolean("yt_skip_sponsors", v).apply()
+    /** Show the YouTube row (browse) on Home. */
+    var ytHome: Boolean
+        get() = p.getBoolean("yt_home", true)
+        set(v) = p.edit().putBoolean("yt_home", v).apply()
+    /** Mirror of "pause watch history" on your YouTube account (YouTube keeps the real setting). */
+    var ytHistoryPaused: Boolean
+        get() = p.getBoolean("yt_history_paused", false)
+        set(v) = p.edit().putBoolean("yt_history_paused", v).apply()
+    /** YouTube only: highest video height to play (0 = Auto). */
+    var ytQuality: Int
+        get() = p.getInt("yt_quality", 0)
+        set(v) = p.edit().putInt("yt_quality", v).apply()
+    /** YouTube only: SponsorBlock categories to skip, comma separated ("" = all). */
+    var ytSponsorCats: String
+        get() = p.getString("yt_sponsor_cats", "sponsor,selfpromo,interaction,intro,outro,preview,music_offtopic") ?: ""
+        set(v) = p.edit().putString("yt_sponsor_cats", v).apply()
 
     /** Home previews: play trailers/video behind the hero after resting on an item. */
     var previews: Boolean

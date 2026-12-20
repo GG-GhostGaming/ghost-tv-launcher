@@ -99,6 +99,12 @@ object YouTubePlugin {
     fun signInStart(ctx: Context) = call(ctx, "signInStart")
     fun signInState(ctx: Context) = call(ctx, "signInState")
     fun signOut(ctx: Context) = call(ctx, "signOut")
+    /** Plugin API 3: feeds (home, subscriptions, trending, history, search, more), ratings, settings. */
+    fun browse(ctx: Context, kind: String, query: String = "") = call(ctx, "browse", kind, query)
+    fun rate(ctx: Context, videoId: String, what: String) = call(ctx, "rate", videoId, what)
+    fun subscribe(ctx: Context, channelId: String, on: Boolean) = call(ctx, "subscribe", channelId, on.toString())
+    fun settings(ctx: Context) = call(ctx, "settings")
+    fun setSetting(ctx: Context, key: String, value: Boolean = true) = call(ctx, "setSetting", key, value.toString())
 
     // ---- Links ---------------------------------------------------------------------------
 

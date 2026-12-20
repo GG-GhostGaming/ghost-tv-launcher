@@ -19,6 +19,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaSubtitle;
 import com.liskovsoft.mediaserviceinterfaces.data.SponsorSegment;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
+import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -39,7 +40,7 @@ import java.util.Set;
  */
 public final class Entry {
     /** Bumped when a method or field Ghost TV relies on changes. */
-    public static final int API = 2;
+    public static final int API = 3;
     private static volatile boolean ready;
 
     private Entry() {}
@@ -236,12 +237,144 @@ public final class Entry {
         } catch (Throwable t) { return err(t); }
     }
 
+    // ---- Browse: Home, Subscriptions, Trending, History, Search; "more" continues a row ----
+    private static final java.util.Map<String, MediaGroup> pages = new java.util.LinkedHashMap<String, MediaGroup>() {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, MediaGroup> e) { return size() > 80; }
+    };
+    private static int pageSeq;
+
+    public static String browse(String kind, String query) {
+        try {
+            com.liskovsoft.mediaserviceinterfaces.ContentService cs = yt().getContentService();
+            List<MediaGroup> groups = new java.util.ArrayList<>();
+            switch (kind) {
+                case "home": addAll(groups, cs.getHome()); break;
+                case "subscriptions": add(groups, cs.getSubscriptions()); break;
+                case "history": add(groups, cs.getHistory()); break;
+                case "trending": addAll(groups, cs.getTrendingObserve().blockingFirst()); break;
+                case "search": addAll(groups, cs.getSearch(query)); break;
+                case "more": {
+                    MediaGroup g; synchronized (pages) { g = pages.get(query); }
+                    if (g != null) add(groups, cs.continueGroup(g));
+                    break;
+                }
+                default: return new JSONObject().put("error", "unknown feed " + kind).toString();
+            }
+            JSONArray rows = new JSONArray();
+            for (MediaGroup g : groups) {
+                if (g == null || g.getMediaItems() == null) continue;
+                JSONArray its = new JSONArray();
+                for (MediaItem i : g.getMediaItems()) if (i.getVideoId() != null) its.put(item(i));
+                if (its.length() == 0) continue;
+                JSONObject row = new JSONObject().put("title", g.getTitle() == null ? "" : g.getTitle()).put("items", its);
+                if (g.getNextPageKey() != null) {
+                    String key; synchronized (pages) { key = "p" + (++pageSeq); pages.put(key, g); }
+                    row.put("more", key);
+                }
+                rows.put(row);
+            }
+            return ok().put("rows", rows).put("signedIn", yt().getSignInService().isSigned()).toString();
+        } catch (Throwable t) { return err(t); }
+    }
+
+    private static void add(List<MediaGroup> to, MediaGroup g) { if (g != null) to.add(g); }
+    private static void addAll(List<MediaGroup> to, List<MediaGroup> gs) { if (gs != null) to.addAll(gs); }
+
+    // ---- Like / dislike / subscribe (needs sign-in) --------------------------------------
+    /** what: like, unlike, dislike, undislike. */
+    public static String rate(String videoId, String what) {
+        try {
+            MediaItem it = idItem(videoId);
+            switch (what) {
+                case "like": items().setLike(it); break;
+                case "unlike": items().removeLike(it); break;
+                case "dislike": items().setDislike(it); break;
+                case "undislike": items().removeDislike(it); break;
+                default: return new JSONObject().put("error", "unknown rating " + what).toString();
+            }
+            return ok().toString();
+        } catch (Throwable t) { return err(t); }
+    }
+
+    public static String subscribe(String channelId, String on) {
+        try {
+            if ("true".equals(on)) items().subscribe(channelId); else items().unsubscribe(channelId);
+            return ok().toString();
+        } catch (Throwable t) { return err(t); }
+    }
+
+    /** A MediaItem that only knows its video id (all the rating calls read). */
+    private static MediaItem idItem(final String videoId) {
+        return (MediaItem) java.lang.reflect.Proxy.newProxyInstance(MediaItem.class.getClassLoader(), new Class<?>[]{MediaItem.class},
+            (p, m, a) -> {
+                String n = m.getName();
+                if (n.equals("getVideoId")) return videoId;
+                if (n.equals("hashCode")) return videoId.hashCode();
+                if (n.equals("equals")) return a != null && a.length == 1 && p == a[0];
+                if (n.equals("toString")) return "MediaItem(" + videoId + ")";
+                Class<?> r = m.getReturnType();
+                if (r == boolean.class) return false;
+                if (r == int.class) return 0;
+                if (r == long.class) return 0L;
+                if (r == float.class) return 0f;
+                if (r == double.class) return 0d;
+                return null;
+            });
+    }
+
+    // ---- SmartTube's own content settings (kept by the library, persisted) ---------------
+    private static final int UPCOMING = MediaServiceData.CONTENT_UPCOMING_HOME | MediaServiceData.CONTENT_UPCOMING_SUBSCRIPTIONS
+        | MediaServiceData.CONTENT_UPCOMING_CHANNEL;
+
+    private static int flag(String key) {
+        switch (key) {
+            case "hideShorts": return MediaServiceData.CONTENT_SHORTS_ALL;
+            case "hideWatchedHome": return MediaServiceData.CONTENT_WATCHED_HOME;
+            case "hideWatchedSubs": return MediaServiceData.CONTENT_WATCHED_SUBSCRIPTIONS;
+            case "hideUpcoming": return UPCOMING;
+            case "hideMixes": return MediaServiceData.CONTENT_MIXES;
+            default: return 0;
+        }
+    }
+
+    public static String settings() {
+        try {
+            MediaServiceData d = MediaServiceData.instance();
+            JSONObject o = ok();
+            for (String k : new String[]{"hideShorts", "hideWatchedHome", "hideWatchedSubs", "hideUpcoming", "hideMixes"})
+                o.put(k, d.isContentHidden(flag(k)));
+            o.put("moreSubtitles", d.isMoreSubtitlesUnlocked());
+            return o.toString();
+        } catch (Throwable t) { return err(t); }
+    }
+
+    /** key: one of settings()'s, or pauseHistory; value "true"/"false". Also clearHistory / clearSearchHistory. */
+    public static String setSetting(String key, String value) {
+        try {
+            boolean on = "true".equals(value);
+            MediaServiceData d = MediaServiceData.instance();
+            switch (key) {
+                case "moreSubtitles": d.setMoreSubtitlesUnlocked(on); break;
+                case "pauseHistory": yt().getContentService().enableHistory(!on); break;
+                case "clearHistory": yt().getContentService().clearHistory(); break;
+                case "clearSearchHistory": yt().getContentService().clearSearchHistory(); break;
+                default: {
+                    int f = flag(key);
+                    if (f == 0) return new JSONObject().put("error", "unknown setting " + key).toString();
+                    d.setContentHidden(f, on);
+                }
+            }
+            return settings();
+        } catch (Throwable t) { return err(t); }
+    }
+
     // ---- helpers -------------------------------------------------------------------------
     private static JSONObject item(MediaItem i) throws Exception {
         return new JSONObject().put("id", i.getVideoId()).put("title", i.getTitle())
             .put("author", i.getAuthor()).put("second", i.getSecondTitle() == null ? null : i.getSecondTitle().toString())
             .put("thumb", i.getCardImageUrl()).put("durationMs", i.getDurationMs()).put("live", i.isLive())
-            .put("percentWatched", i.getPercentWatched()).put("badge", i.getBadgeText()).put("shorts", i.isShorts());
+            .put("percentWatched", i.getPercentWatched()).put("badge", i.getBadgeText()).put("shorts", i.isShorts())
+            .put("channelId", i.getChannelId());
     }
 
     private static String read(InputStream in) throws Exception {

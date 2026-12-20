@@ -869,6 +869,16 @@ class PlayerActivity : ComponentActivity() {
     private var ytChapters by mutableStateOf<List<Jellyfin.Chapter>>(emptyList())
     private var ytSegments by mutableStateOf<List<Jellyfin.Segment>>(emptyList())
     private var ytRows by mutableStateOf<org.json.JSONArray?>(null)
+    // Your YouTube account's view of this video (needs sign-in): like status 0/1 like/2 dislike.
+    private var ytLike by mutableStateOf(0)
+    private var ytSubscribed by mutableStateOf(false)
+    private var ytChannelId by mutableStateOf("")
+    private var ytSignedIn by mutableStateOf(false)
+
+    private fun applyYtQuality(h: Int) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .apply { if (h > 0) setMaxVideoSize(Int.MAX_VALUE, h) else clearVideoSizeConstraints() }.build()
+    }
     /** Jellyfin's own item (not the test clip, not YouTube): reports, episodes, Google Home. */
     private val jfMode get() = testUrl == null && ytId == null
 
@@ -905,7 +915,12 @@ class PlayerActivity : ComponentActivity() {
                     d.optJSONArray("chapters")?.let { a -> for (k in 0 until a.length()) a.optJSONObject(k)?.let { ch ->
                         chList.add(Jellyfin.Chapter(ch.optString("title"), ch.optLong("startMs"))) } }
                     val t = d.optString("title"); val au = d.optString("author"); val rows = d.optJSONArray("rows")
+                    val signed = YouTubePlugin.signInState(c).optBoolean("signedIn")
                     runOnUiThread {
+                        if (ytId == id && !isFinishing) {
+                            ytSignedIn = signed; ytLike = d.optInt("likeStatus"); ytSubscribed = d.optBoolean("subscribed")
+                            ytChannelId = d.optString("channelId")
+                        }
                         if (ytId != id || isFinishing) return@runOnUiThread
                         if (ytTitle.isBlank() && t.isNotBlank()) { ytTitle = t; meta = meta.buildUpon().setTitle(t).setDisplayTitle(t).build() }
                         if (ytAuthor.isBlank() && au.isNotBlank()) ytAuthor = au
@@ -915,7 +930,7 @@ class PlayerActivity : ComponentActivity() {
                 }
                 // SponsorBlock segments to auto-skip (when enabled).
                 if (settings.ytSkipSponsors) thread {
-                    val a = YouTubePlugin.sponsor(c, id).optJSONArray("segments")
+                    val a = YouTubePlugin.sponsor(c, id, settings.ytSponsorCats).optJSONArray("segments")
                     val segList = ArrayList<Jellyfin.Segment>()
                     if (a != null) for (k in 0 until a.length()) a.optJSONObject(k)?.let { s ->
                         if (s.optString("action", "skip") == "skip" && s.optLong("endMs") > s.optLong("startMs"))
@@ -932,6 +947,7 @@ class PlayerActivity : ComponentActivity() {
                 }
                 Log.i(TAG, "youtube $id: ${r.optString("title")} (${if (r.optBoolean("live")) "live" else "video"}, ${r.optString("client")}, " +
                     "${if (r.has("mpd")) "dash" else if (r.has("hls")) "hls" else "dash url"}, skipped ${r.optJSONArray("skippedClients")})")
+                applyYtQuality(settings.ytQuality)
                 player.setMediaSource(src, startMs.coerceAtLeast(0))
                 if (prepared) player.prepare() else prepareOnce()   // (a retry: prepare again)
             }
@@ -996,6 +1012,7 @@ class PlayerActivity : ComponentActivity() {
         if (id.isBlank() || id == ytId) return
         ytId = id
         yt = null; ytTitle = ""; ytAuthor = ""; ytChapters = emptyList(); ytSegments = emptyList(); ytRows = null
+        ytLike = 0; ytSubscribed = false; ytChannelId = ""
         ytRetried = false
         runCatching { player.stop(); player.clearMediaItems() }
         loadYouTube(0)
@@ -1194,6 +1211,7 @@ class PlayerActivity : ComponentActivity() {
         val ccFocus = remember { FocusRequester() }
         val audioFocus = remember { FocusRequester() }
         val cogFocus = remember { FocusRequester() }
+        val ytFocus = remember { FocusRequester() }
         var opener by remember { mutableStateOf<FocusRequester?>(null) }
         // When a menu closes, put focus back on the button that opened it.
         LaunchedEffect(trackDialog) {
@@ -1234,6 +1252,7 @@ class PlayerActivity : ComponentActivity() {
                     playing = player.isPlaying
                 }
                 if (++n % 20 == 0) { val p = player.currentPosition * 10_000; val paused = !player.isPlaying; if (jfMode) thread { jf.reportProgress(itemId, p, paused, session) } }
+                if (n % 60 == 0 && ytSignedIn && player.isPlaying) ytId?.let { id -> val ms = player.currentPosition; val ac = applicationContext; thread { YouTubePlugin.history(ac, id, ms) } }
                 val sa = sleepAtMs
                 if ((sa > 0 && System.currentTimeMillis() >= sa) || (sa == -1L && player.duration > 0 && player.duration - player.currentPosition < 1500)) { player.pause(); finish() }
                 delay(500)
@@ -1439,6 +1458,7 @@ class PlayerActivity : ComponentActivity() {
                             Box(Modifier.focusRequester(ccFocus)) { OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { opener = ccFocus; trackDialog = C.TRACK_TYPE_TEXT } }
                             Box(Modifier.focusRequester(audioFocus)) { OsdButton(Icons.Rounded.Audiotrack, "Audio") { opener = audioFocus; trackDialog = C.TRACK_TYPE_AUDIO } }
                             if (ytId != null && (ytRows?.length() ?: 0) > 0) OsdButton(Icons.Rounded.VideoLibrary, "More videos") { ytPanel = true }
+                            if (ytId != null) Box(Modifier.focusRequester(ytFocus)) { OsdButton(Icons.Rounded.MoreVert, "YouTube") { opener = ytFocus; trackDialog = -2 } }
                             // Picture in picture: this video small over an HDMI input (not in Multiview).
                             if (pipAllowed()) OsdButton(Icons.Rounded.PictureInPictureAlt, "Picture on picture") { askPip() }
                             Box(Modifier.focusRequester(cogFocus)) { OsdButton(Icons.Rounded.Settings, "Settings") { opener = cogFocus; trackDialog = -1 } }
@@ -1457,6 +1477,7 @@ class PlayerActivity : ComponentActivity() {
 
             trackDialog?.let { type ->
                 if (type == -1) SettingsMenu(speed, onSpeed = { sp -> speed = sp; settings.playerSpeed = sp; player.setPlaybackSpeed(sp) }) { trackDialog = null }
+                else if (type == -2) YtMenu(onMore = { ytPanel = true }) { trackDialog = null }
                 else TrackPicker(type) { trackDialog = null }
             }
 
@@ -1615,6 +1636,81 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Same menu as the Jellyfin web player's settings cog. */
+    /** The ⋮ YouTube menu (YouTube content only): quality, like/dislike, subscribe, SponsorBlock, more videos. */
+    @Composable
+    private fun YtMenu(onMore: () -> Unit, onDone: () -> Unit) {
+        val id = ytId ?: return
+        val c = applicationContext
+        var sub by remember { mutableStateOf<String?>(null) }
+        val first = remember { FocusRequester() }
+        LaunchedEffect(sub) { delay(50); runCatching { first.requestFocus() } }
+        BackHandler(enabled = sub != null) { sub = null }
+        val heights = remember(sub) {
+            player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                .flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).height } }.filter { it > 0 }.distinct().sortedDescending()
+        }
+        val playingH = player.videoSize.height
+        fun qName(h: Int) = if (h <= 0) "Auto" else "${h}p"
+        fun act(what: String, call: () -> org.json.JSONObject) = thread {
+            val r = call(); r.optString("error").takeIf { it.isNotBlank() }?.let { e ->
+                Log.w(TAG, "youtube $what: $e")
+                runOnUiThread { android.widget.Toast.makeText(c, "YouTube: couldn't $what", android.widget.Toast.LENGTH_SHORT).show() }
+            }
+        }
+        val cats = listOf("sponsor" to "Sponsors", "selfpromo" to "Self-promotion", "interaction" to "Like/subscribe reminders",
+            "intro" to "Intros", "outro" to "End cards / credits", "preview" to "Previews / recaps", "music_offtopic" to "Non-music in music videos",
+            "filler" to "Filler / tangents")
+        Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
+            LazyColumn(Modifier.width(560.dp).fillMaxHeight().background(Color(0xF0101010)).padding(28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Text(sub ?: "YouTube", style = osdText.copy(fontSize = 30.sp)) }
+                when (sub) {
+                    null -> {
+                        val rows = buildList {
+                            add("Quality" to (if (settings.ytQuality > 0) qName(settings.ytQuality) else "Auto" + (if (playingH > 0) " - ${playingH}p" else "")))
+                            if (ytSignedIn) {
+                                add("Like" to (if (ytLike == 1) "Liked" else ""))
+                                add("Dislike" to (if (ytLike == 2) "Disliked" else ""))
+                                if (ytChannelId.isNotBlank()) add((if (ytSubscribed) "Unsubscribe" else "Subscribe") to ytAuthor)
+                            }
+                            add("Skip Sponsors" to (if (settings.ytSkipSponsors) "On" else "Off"))
+                            if (settings.ytSkipSponsors) add("Sponsor Categories" to "${settings.ytSponsorCats.split(',').count { it.isNotBlank() }} on")
+                            if ((ytRows?.length() ?: 0) > 0) add("More videos" to "")
+                            if (!ytSignedIn) add("Sign in for likes and subscribe" to "Settings › YouTube")
+                        }
+                        rows.forEachIndexed { i, (k, v) ->
+                            item {
+                                Box(if (i == 0) Modifier.focusRequester(first) else Modifier) {
+                                    MenuRow(k, v) { when (k) {
+                                        "Quality", "Sponsor Categories" -> sub = k
+                                        "Like" -> { val on = ytLike != 1; ytLike = if (on) 1 else 0; act("like") { YouTubePlugin.rate(c, id, if (on) "like" else "unlike") }; onDone() }
+                                        "Dislike" -> { val on = ytLike != 2; ytLike = if (on) 2 else 0; act("dislike") { YouTubePlugin.rate(c, id, if (on) "dislike" else "undislike") }; onDone() }
+                                        "Subscribe", "Unsubscribe" -> { val on = !ytSubscribed; ytSubscribed = on; val ch = ytChannelId
+                                            act(if (on) "subscribe" else "unsubscribe") { YouTubePlugin.subscribe(c, ch, on) }; onDone() }
+                                        "Skip Sponsors" -> { settings.ytSkipSponsors = !settings.ytSkipSponsors; if (!settings.ytSkipSponsors) ytSegments = emptyList(); onDone() }
+                                        "More videos" -> { onDone(); onMore() }
+                                        else -> onDone()
+                                    } }
+                                }
+                            }
+                        }
+                    }
+                    "Quality" -> (listOf(0) + heights).forEach { h -> item { Box(if (h == settings.ytQuality) Modifier.focusRequester(first) else Modifier) {
+                        TrackRow(qName(h), h == settings.ytQuality) { settings.ytQuality = h; applyYtQuality(h); onDone() } } } }
+                    "Sponsor Categories" -> cats.forEachIndexed { i, (key, label) -> item { Box(if (i == 0) Modifier.focusRequester(first) else Modifier) {
+                        var on by remember { mutableStateOf(key in settings.ytSponsorCats.split(',')) }
+                        TrackRow(label, on) {
+                            on = !on
+                            val set = settings.ytSponsorCats.split(',').filter { it.isNotBlank() }.toMutableSet()
+                            if (on) set.add(key) else set.remove(key)
+                            settings.ytSponsorCats = set.joinToString(",")
+                            ytSegments = ytSegments.filter { s -> s.type.lowercase() in set }
+                        } } } }
+                }
+            }
+        }
+    }
+
     /** "More videos": YouTube suggestions in a right-side flyout; picking one plays it. */
     @Composable
     private fun YtMorePanel(rows: org.json.JSONArray?, onPick: (String) -> Unit) {
@@ -1704,7 +1800,6 @@ class PlayerActivity : ComponentActivity() {
                         val rows = buildList {
                             add("Aspect Ratio" to aspects[aspect]); add("Playback Speed" to spd(speed))
                             if (jfMode) add("Quality" to qLabel)
-                            if (!jfMode) add("Skip Sponsors" to (if (settings.ytSkipSponsors) "On" else "Off"))
                             add("Repeat Mode" to repeats[repeat]); add("Playback Info" to (if (showInfo) "On" else ""))
                         }
                         rows.forEachIndexed { i, (k, v) ->
@@ -1712,7 +1807,6 @@ class PlayerActivity : ComponentActivity() {
                                 Box(if (i == 0) Modifier.focusRequester(first) else Modifier) {
                                     MenuRow(k, v) { when (k) {
                                         "Playback Info" -> { showInfo = !showInfo; settings.playerInfo = showInfo; onDone() }
-                                        "Skip Sponsors" -> { settings.ytSkipSponsors = !settings.ytSkipSponsors; onDone() }
                                         else -> sub = k
                                     } }
                                 }
