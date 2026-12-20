@@ -402,7 +402,11 @@ class PlayerActivity : ComponentActivity() {
         })
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onVideoDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, name: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
-                Log.i(TAG, "video decoder $name (${initializationDurationMs}ms) format=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.codecs}")
+                Log.i(TAG, "video decoder $name (${initializationDurationMs}ms)")
+            }
+            // Which stream it picked (codec, size, frame rate, bitrate): what lag reports are traced by.
+            override fun onVideoInputFormatChanged(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, f: androidx.media3.common.Format, r: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
+                Log.i(TAG, "video stream ${f.sampleMimeType} ${f.codecs} ${f.width}x${f.height} ${f.frameRate}fps ${f.bitrate / 1000}kbps")
             }
             override fun onAudioDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, name: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
                 Log.i(TAG, "audio decoder $name format=${player.audioFormat?.sampleMimeType}")
