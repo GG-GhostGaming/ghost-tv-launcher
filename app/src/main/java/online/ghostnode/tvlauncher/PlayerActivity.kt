@@ -861,6 +861,10 @@ class PlayerActivity : ComponentActivity() {
     private var ytRetried = false
     /** What the plugin gave for it (Entry.play): title, author, streams... */
     private var yt by mutableStateOf<org.json.JSONObject?>(null)
+    // Title/author shown in the OSD; the streams client often omits them, so they're filled
+    // from the video's details a moment later without holding up playback.
+    private var ytTitle by mutableStateOf("")
+    private var ytAuthor by mutableStateOf("")
     /** Jellyfin's own item (not the test clip, not YouTube): reports, episodes, Google Home. */
     private val jfMode get() = testUrl == null && ytId == null
 
@@ -888,6 +892,16 @@ class PlayerActivity : ComponentActivity() {
                     ?: return@runOnUiThread ytFailed(if (r.optBoolean("sabrOnly")) "This video only comes in YouTube's newest stream format, which Ghost TV's player can't play yet"
                         else "Nothing playable for this video")
                 yt = r
+                ytTitle = r.optString("title"); ytAuthor = r.optString("author")
+                if (ytTitle.isBlank() || ytAuthor.isBlank()) thread {
+                    val d = YouTubePlugin.details(c, id)
+                    val t = d.optString("title"); val au = d.optString("author")
+                    runOnUiThread {
+                        if (ytId != id || isFinishing) return@runOnUiThread
+                        if (t.isNotBlank()) { ytTitle = t; meta = meta.buildUpon().setTitle(t).setDisplayTitle(t).build() }
+                        if (ytAuthor.isBlank() && au.isNotBlank()) ytAuthor = au
+                    }
+                }
                 // Default to the original audio language (the plugin found it); otherwise
                 // ExoPlayer may pick a dubbed track from the manifest, which isn't ordered.
                 r.optString("audioLanguage").ifBlank { null }?.let { lang ->
@@ -1011,7 +1025,7 @@ class PlayerActivity : ComponentActivity() {
         var status by remember(input) { mutableStateOf("Opening HDMI…") }
         var title by remember { mutableStateOf("") }
         LaunchedEffect(itemId) {
-            title = if (testUrl != null) "Test clip" else if (ytId != null) yt?.optString("title").orEmpty()
+            title = if (testUrl != null) "Test clip" else if (ytId != null) ytTitle.ifBlank { yt?.optString("title").orEmpty() }
                 else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { jf.item(itemId)?.let { titleLine(it) } }.getOrNull() } ?: ""
         }
         var pos by remember { mutableLongStateOf(0L) }
@@ -1313,10 +1327,10 @@ class PlayerActivity : ComponentActivity() {
                                 Spacer(Modifier.height(8.dp))
                                 online.ghostnode.tvlauncher.ui.MetaLine(details, it1, size = 0.85f)
                             } else yt?.let { y ->
-                                Text(y.optString("title"), style = osdText.copy(fontSize = 34.sp), maxLines = 1,
+                                Text(ytTitle.ifBlank { y.optString("title") }.ifBlank { "YouTube" }, style = osdText.copy(fontSize = 34.sp), maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(8.dp))
-                                Text(listOfNotNull(y.optString("author").ifBlank { null }, if (y.optBoolean("live")) "Live" else null).joinToString(" · "),
+                                Text(listOfNotNull(ytAuthor.ifBlank { y.optString("author") }.ifBlank { null }, if (y.optBoolean("live")) "Live" else null).joinToString(" · "),
                                     style = osdText.copy(fontSize = 24.sp, color = Color(0xCCFFFFFF)), maxLines = 1)
                             }
                         }
