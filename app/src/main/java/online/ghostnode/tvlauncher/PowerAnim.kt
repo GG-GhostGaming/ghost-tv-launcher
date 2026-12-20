@@ -25,8 +25,8 @@ import android.view.animation.LinearInterpolator
  *
  * Wake plays on every wake-up (remote, HDMI-CEC...): a black cover goes up when the screen
  * goes off, so the first thing shown on waking is black, then the animation. Sleep plays only
- * when Ghost TV puts the TV to sleep ([sleepThen]): the remote's power button is handled by
- * Android before any app sees it (handleKeyBeforeQueueing, screen off ~40 ms later).
+ * when Ghost TV puts the TV to sleep ([sleepThen]): the quick panel's Turn off, and the
+ * remote's power button, which [PowerKey] remaps so it reaches Ghost TV first.
  *
  * Drawn in the accessibility service's overlay layer, above everything including video.
  */

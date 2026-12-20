@@ -186,6 +186,16 @@
                 android:resource="@xml/home_key_service" />
         </service>
 
+        <!-- The remote's power button through Ghost TV (PowerKey.kt): a key layout Android loads for the remote. -->
+        <receiver android:name=".PowerKeyLayouts" android:exported="true" android:label="Ghost TV">
+            <intent-filter>
+                <action android:name="android.hardware.input.action.QUERY_KEYBOARD_LAYOUTS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.input.metadata.KEYBOARD_LAYOUTS"
+                android:resource="@xml/ghost_keyboard_layouts" />
+        </receiver>
+
         <receiver
             android:name=".DeviceAdmin"
             android:permission="android.permission.BIND_DEVICE_ADMIN"

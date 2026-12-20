@@ -24,6 +24,10 @@ class Prefs(ctx: Context) {
     var powerAnim: Boolean
         get() = p.getBoolean("power_anim", true)
         set(v) = p.edit().putBoolean("power_anim", v).apply()
+    /** The remote's power button through Ghost TV (sleep animation first); see PowerKey. */
+    var powerKey: Boolean
+        get() = p.getBoolean("power_key", true)
+        set(v) = p.edit().putBoolean("power_key", v).apply()
     /** Background glow colour; 0 = the accent. */
     var glowColor: Long
         get() = p.getLong("glow_color", 0L)

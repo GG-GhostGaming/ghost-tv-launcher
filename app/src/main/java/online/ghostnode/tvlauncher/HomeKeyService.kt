@@ -53,8 +53,10 @@ class HomeKeyService : AccessibilityService() {
         AgentBadge.register(this)
         // Samsung-style wake animation on every wake-up (see PowerAnim).
         PowerAnim.register(this)
+        // The remote's power button through Ghost TV (sleep animation first; see PowerKey).
+        PowerKey.register(this)
         // The a11y service starts at boot even before Home is shown: start the logger as soon as Shizuku is up.
-        rikka.shizuku.Shizuku.addBinderReceivedListenerSticky { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this); kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) } }, 3000) }
+        rikka.shizuku.Shizuku.addBinderReceivedListenerSticky { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this); kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) }; PowerKey.apply(this) }, 3000) }
         serviceInfo = serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
             eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_SCROLLED
@@ -76,7 +78,7 @@ class HomeKeyService : AccessibilityService() {
         return dispatchGesture(g, null, null)
     }
 
-    override fun onDestroy() { QuickShare.stop(); me = null; AgentBadge.unregister(this); PowerAnim.unregister(this); running = false; HeadsUp.service = null; super.onDestroy() }
+    override fun onDestroy() { QuickShare.stop(); me = null; AgentBadge.unregister(this); PowerAnim.unregister(this); PowerKey.unregister(this); running = false; HeadsUp.service = null; super.onDestroy() }
 
     override fun onInterrupt() {}
 
@@ -114,6 +116,9 @@ class HomeKeyService : AccessibilityService() {
         if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0)
         { Log.i(TAG, "key ${KeyEvent.keyCodeToString(code)} ($code) scan=${e.scanCode} dev=${e.deviceId}")
             recent.addFirst("${Remaps.keyName(code)} ($code)"); while (recent.size > 12) recent.pollLast() }
+
+        // The remote's power button, remapped to STEM_1 by our key layout while the TV is on.
+        if (code == KeyEvent.KEYCODE_STEM_1 && e.deviceId != android.view.KeyCharacterMap.VIRTUAL_KEYBOARD) { PowerKey.onKey(this, e); return true }
 
         // Quick Share asking "accept?": OK / → / Back answer it, whatever app is in front.
         if (QuickShare.promptKey(code, e.action == KeyEvent.ACTION_DOWN)) return true

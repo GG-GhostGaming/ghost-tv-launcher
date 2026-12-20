@@ -93,6 +93,11 @@ object AgentBadge {
             }
             // (adb test hook: play the sleep or wake animation without sleeping.)
             i.getStringExtra("powertest")?.let { PowerAnim.test(it) }
+            //   --es powerkey apply|release|status   the remote's power button through Ghost TV
+            i.getStringExtra("powerkey")?.let { k ->
+                when (k) { "apply" -> PowerKey.apply(c); "release" -> PowerKey.release(c) }
+                Log.i("GhostAgent", "powerkey $k: " + PowerKey.status(c))
+            }
             // (adb test hook: show the plugin-update card.)
             if (i.getBooleanExtra("ytnotice", false))
                 HeadsUp.notice("Plugin update available", "YouTube plugin\n32.99s (3)  →  33.10s (4)", "Settings › YouTube to update, or turn on auto-update")

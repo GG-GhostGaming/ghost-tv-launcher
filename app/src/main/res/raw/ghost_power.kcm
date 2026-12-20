@@ -1,0 +1,6 @@
+# Ghost TV: the remote's power button as KEYCODE_STEM_1 (while the TV is on), so Ghost TV
+# gets it and can play the sleep animation before turning the TV off. See PowerKey.kt.
+type OVERLAY
+
+map key 116 STEM_1
+map key 152 STEM_1

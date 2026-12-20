@@ -618,6 +618,15 @@ private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit, onPickPicture
                 trailing = { Switch(pa, null) }) { pa = !pa; prefs.powerAnim = pa; if (!pa) online.ghostnode.tvlauncher.PowerAnim.hide() }
         }
         item {
+            val ctx = LocalContext.current
+            var pk by remember { mutableStateOf(prefs.powerKey) }
+            SettingRow(Icons.Rounded.PowerSettingsNew, "Remote's power button through Ghost TV", if (pk) "On: press to play the sleep animation and turn off, hold for the quick panel" else "Off: the TV turns off at once",
+                trailing = { Switch(pk, null) }) {
+                pk = !pk; prefs.powerKey = pk
+                if (pk) online.ghostnode.tvlauncher.PowerKey.apply(ctx) else online.ghostnode.tvlauncher.PowerKey.disable(ctx)
+            }
+        }
+        item {
             SettingRow(Icons.Rounded.Schedule, "24-hour clock", if (clock) "On" else "Off", trailing = { Switch(clock, null) }) {
                 clock = !clock; prefs.clock24h = clock; UiState.bump()
             }
