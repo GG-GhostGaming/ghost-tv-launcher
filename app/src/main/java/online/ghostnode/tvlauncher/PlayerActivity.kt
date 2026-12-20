@@ -398,7 +398,15 @@ class PlayerActivity : ComponentActivity() {
                 Log.i(TAG, "state=$name pos=${player.currentPosition} buffered=${player.bufferedPosition}")
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { Log.i(TAG, "playing=$isPlaying pos=${player.currentPosition}") }
-            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) { Log.i(TAG, "video ${v.width}x${v.height}"); portrait = v.height > v.width }
+            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
+                // Upright 4K told to the decoder as landscape (FreshCodecRenderers): the driver then
+                // reports the landscape size and the picture came out stretched (build 190, seen on
+                // the TV). The stream's real shape decides the picture's shape instead.
+                val f = player.videoFormat
+                trueAspect = if (f != null && f.width > 0 && f.height > f.width && v.width > v.height) f.width.toFloat() / f.height else null
+                Log.i(TAG, "video ${v.width}x${v.height}${trueAspect?.let { " (really ${f!!.width}x${f.height}: shown at that shape)" } ?: ""}")
+                portrait = v.height > v.width || trueAspect != null
+            }
             // Sound and picture start together: playback waits for the first frame on screen.
             override fun onRenderedFirstFrame() {
                 Log.i(TAG, "first frame on screen${if (preparedAt > 0) " ${android.os.SystemClock.elapsedRealtime() - preparedAt}ms after prepare" else ""}")
@@ -889,7 +897,8 @@ class PlayerActivity : ComponentActivity() {
     private var accent = JF_BLUE
     // Web player settings menu (Aspect Ratio, Playback Speed, Quality, Repeat Mode, Playback Info)
     private var aspect by mutableIntStateOf(0)          // 0 Auto, 1 Zoom, 2 Stretch
-    private var portrait by mutableStateOf(false)       // a tall video (YouTube Shorts): always shown whole, never zoomed or stretched
+    private var portrait by mutableStateOf(false)
+    private var trueAspect by mutableStateOf<Float?>(null)   // the stream's real width/height when the decoder reports another       // a tall video (YouTube Shorts): always shown whole, never zoomed or stretched
     private var quality by mutableIntStateOf(0)         // bitrate in bps, 0 = Auto (direct play)
     private var repeat by mutableIntStateOf(0)          // 0 None, 1 Repeat one, 2 Repeat all
     private var showInfo by mutableStateOf(false)
@@ -1471,8 +1480,9 @@ class PlayerActivity : ComponentActivity() {
                 useController = false
                 player = this@PlayerActivity.player
             }.also { pv = it; videoView = it } }, update = { v ->
-                v.resizeMode = if (portrait) AspectRatioFrameLayout.RESIZE_MODE_FIT else when (aspect) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
-            }, modifier = Modifier.fillMaxSize())
+                v.resizeMode = if (trueAspect != null) AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    else if (portrait) AspectRatioFrameLayout.RESIZE_MODE_FIT else when (aspect) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
+            }, modifier = trueAspect?.let { Modifier.fillMaxHeight().aspectRatio(it).align(Alignment.Center) } ?: Modifier.fillMaxSize())
             if (showInfo) PlaybackInfo(item, Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 150.dp))
             if (shortsMode) ShortsOverlay(pos, dur, maxHeight)
 
