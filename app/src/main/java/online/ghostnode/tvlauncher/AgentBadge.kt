@@ -79,15 +79,11 @@ object AgentBadge {
             i.getStringExtra("qs_revoke")?.let { QuickShare.revoke(c, it); Log.i("GhostAgent", "qs_revoke $it") }
             // (adb test hook: play a YouTube video in Ghost TV's player, e.g. a 4K upright Short.)
             i.getStringExtra("ytplay")?.let { id -> Log.i("GhostAgent", "ytplay $id"); PlayerActivity.startYouTube(c.applicationContext, id) }
-            // (adb test hook: try upright 4K on the hardware decoder again after it was given up.)
+            // (adb test hook: upright 4K on its side on the hardware decoder, 1 on (default) / 0 off, until restart.)
             if (i.hasExtra("rotated_hw_mode")) {
-                FreshCodecRenderers.experimentMode = i.getIntExtra("rotated_hw_mode", 0)
-                FreshCodecRenderers.rotatedHw = FreshCodecRenderers.experimentMode > 0
-                Log.i("GhostAgent", "rotated_hw mode ${FreshCodecRenderers.experimentMode}")
-            }
-            if (i.getBooleanExtra("rotated_hw_reset", false)) {
-                c.getSharedPreferences("player", android.content.Context.MODE_PRIVATE).edit().putBoolean("rotated_hw_try", true).apply()
-                FreshCodecRenderers.rotatedHw = true; Log.i("GhostAgent", "rotated_hw reset")
+                FreshCodecRenderers.enabled = i.getIntExtra("rotated_hw_mode", 1) > 0
+                FreshCodecRenderers.rotatedHw = FreshCodecRenderers.enabled
+                Log.i("GhostAgent", "rotated_hw ${FreshCodecRenderers.enabled}")
             }
             // (adb test hook: show the plugin-update card.)
             if (i.getBooleanExtra("ytnotice", false))

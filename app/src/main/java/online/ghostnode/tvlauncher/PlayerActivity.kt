@@ -379,11 +379,11 @@ class PlayerActivity : ComponentActivity() {
         // This TV's chip shows video at most 4096x2176: a taller stream (upright 4K) decodes but its
         // picture can't be presented (measured build 185: "C2_VDEC: failed to update crop" every frame;
         // tunneled: decoder init failed). Upright 4K therefore plays at its next size, 1080x1920.
-        // (Experiment, adb hook rotated_hw_reset: no cap, and the picture drawn by the GPU from a
-        // TextureView, so a screenshot shows what the chip really decoded.)
+        // Since build 193 upright videos taller than that are told to the decoder on their side
+        // (FreshCodecRenderers), which the chip shows; sizes that don't fit either way are left
+        // out by the decoder's own capability check.
         if (!FreshCodecRenderers.rotatedHw) player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setMaxVideoSize(FreshCodecRenderers.MAX_W, FreshCodecRenderers.MAX_H).build()
-        else Log.i(TAG, "upright 4K try: no size cap, TextureView output")
         Log.i(TAG, "start item=$itemId at ${startMs}ms")
         // Diagnostics: what the decoder is doing, and any stall long enough to look like a freeze.
         var bufferingSince = 0L
@@ -402,9 +402,8 @@ class PlayerActivity : ComponentActivity() {
                 // Upright 4K told to the decoder as landscape (FreshCodecRenderers): the driver then
                 // reports the landscape size and the picture came out stretched (build 190, seen on
                 // the TV). The stream's real shape decides the picture's shape instead.
-                val f = player.videoFormat
-                trueAspect = if (f != null && f.width > 0 && f.height > f.width && v.width > v.height) f.width.toFloat() / f.height else null
-                Log.i(TAG, "video ${v.width}x${v.height}${trueAspect?.let { " (really ${f!!.width}x${f.height}: shown at that shape)" } ?: ""}")
+                setShape(player.videoFormat)
+                Log.i(TAG, "video ${v.width}x${v.height}${trueAspect?.let { " (shown at the stream's own shape ${"%.3f".format(it)})" } ?: ""}")
                 portrait = v.height > v.width || trueAspect != null
             }
             // Sound and picture start together: playback waits for the first frame on screen.
@@ -416,6 +415,11 @@ class PlayerActivity : ComponentActivity() {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 // Nothing to wait for without a picture.
                 if (holdForFrame && !tracks.isEmpty && !tracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_VIDEO)) releaseHold()
+                // Upright video (a Short, a phone video): its quality is counted by its width.
+                val vf = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO }
+                    .flatMap { g -> (0 until g.length).map { g.getTrackFormat(it) } }.filter { it.width > 0 && it.height > 0 }
+                val up = vf.isNotEmpty() && vf.count { it.height > it.width } * 2 > vf.size
+                if (up != uprightStream) { uprightStream = up; if (ytId != null) applyYtQuality(settings.ytQuality) }
             }
         })
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
@@ -425,6 +429,7 @@ class PlayerActivity : ComponentActivity() {
             // Which stream it picked (codec, size, frame rate, bitrate): what lag reports are traced by.
             override fun onVideoInputFormatChanged(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, f: androidx.media3.common.Format, r: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
                 Log.i(TAG, "video stream ${f.sampleMimeType} ${f.codecs} ${f.width}x${f.height} ${f.frameRate}fps ${f.bitrate / 1000}kbps")
+                setShape(f)
             }
             override fun onAudioDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, name: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
                 Log.i(TAG, "audio decoder $name format=${player.audioFormat?.sampleMimeType}")
@@ -441,8 +446,10 @@ class PlayerActivity : ComponentActivity() {
                 // (The format isn't known by then: the decoder is set up for the largest size first.)
                 if (FreshCodecRenderers.rotatedHw &&
                     error.errorCode in PlaybackException.ERROR_CODE_DECODER_INIT_FAILED..PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) {
-                    Log.w(TAG, "upright 4K refused by the hardware decoder: dropping a size")
+                    Log.w(TAG, "upright size refused by the hardware decoder: this player drops a size")
                     FreshCodecRenderers.refused(applicationContext)
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setMaxVideoSize(FreshCodecRenderers.MAX_W, FreshCodecRenderers.MAX_H).build()
                     val at = player.currentPosition
                     player.seekTo(at); holdUntilFrame(armNow = true); player.prepare(); return
                 }
@@ -898,7 +905,8 @@ class PlayerActivity : ComponentActivity() {
     // Web player settings menu (Aspect Ratio, Playback Speed, Quality, Repeat Mode, Playback Info)
     private var aspect by mutableIntStateOf(0)          // 0 Auto, 1 Zoom, 2 Stretch
     private var portrait by mutableStateOf(false)
-    private var trueAspect by mutableStateOf<Float?>(null)   // the stream's real width/height when the decoder reports another       // a tall video (YouTube Shorts): always shown whole, never zoomed or stretched
+    private var trueAspect by mutableStateOf<Float?>(null)   // an upright stream's own width/height: its shape on screen
+    private var uprightStream = false                        // the video's versions are upright (quality = width)
     private var quality by mutableIntStateOf(0)         // bitrate in bps, 0 = Auto (direct play)
     private var repeat by mutableIntStateOf(0)          // 0 None, 1 Repeat one, 2 Repeat all
     private var showInfo by mutableStateOf(false)
@@ -1001,10 +1009,28 @@ class PlayerActivity : ComponentActivity() {
     private var ytSignedIn by mutableStateOf(false)
 
     private fun applyYtQuality(h: Int) {
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            // Never taller than the chip can show (2176): upright 4K plays at 1080x1920 instead (see FreshCodecRenderers).
-            .setMaxVideoSize(FreshCodecRenderers.MAX_W, if (FreshCodecRenderers.rotatedHw) (if (h > 0) h else Int.MAX_VALUE)
-                else if (h > 0) minOf(h, FreshCodecRenderers.MAX_H) else FreshCodecRenderers.MAX_H).build()
+        val q = if (h > 0) h else Int.MAX_VALUE
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().run {
+            when {
+                // Without the sideways trick: never taller than the chip shows (2176).
+                !FreshCodecRenderers.rotatedHw -> setMaxVideoSize(FreshCodecRenderers.MAX_W, minOf(q, FreshCodecRenderers.MAX_H))
+                // "1080p" of an upright video is 1080 wide (1080x1920), as on YouTube.
+                uprightStream -> setMaxVideoSize(q, Int.MAX_VALUE)
+                else -> setMaxVideoSize(Int.MAX_VALUE, q)
+            }
+        }.build()
+    }
+
+    /**
+     * The picture's shape. An upright stream is shown at its own width/height (with its pixel
+     * shape): the decoder may have been told it on its side and then reports that landscape
+     * size (build 190 came out stretched). Any upright shape keeps its proportions; a stream
+     * marked to be turned (phone video) or a landscape one goes by the decoder's size as before.
+     */
+    private fun setShape(f: androidx.media3.common.Format?) {
+        trueAspect = if (f != null && f.width > 0 && f.height > f.width && f.rotationDegrees % 180 == 0)
+            f.width * (if (f.pixelWidthHeightRatio > 0f) f.pixelWidthHeightRatio else 1f) / f.height else null
+        if (trueAspect != null) portrait = true
     }
     /** Jellyfin's own item (not the test clip, not YouTube): reports, episodes, Google Home. */
     private val jfMode get() = testUrl == null && ytId == null
@@ -1476,7 +1502,7 @@ class PlayerActivity : ComponentActivity() {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(factory = { c ->
                 // In a pane: a TextureView (the hardware video plane is the HDMI pane's).
-                (if (pane != null || (FreshCodecRenderers.rotatedHw && FreshCodecRenderers.experimentMode != 1)) android.view.LayoutInflater.from(c).inflate(R.layout.pane_player, null) as PlayerView else PlayerView(c)).apply {
+                (if (pane != null) android.view.LayoutInflater.from(c).inflate(R.layout.pane_player, null) as PlayerView else PlayerView(c)).apply {
                 useController = false
                 player = this@PlayerActivity.player
             }.also { pv = it; videoView = it } }, update = { v ->

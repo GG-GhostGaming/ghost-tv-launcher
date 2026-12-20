@@ -41,21 +41,23 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
         const val MAX_H = 2176
 
         /**
-         * Try upright 4K on the hardware decoder. Off: measured build 183 on this TV (RTD6748,
-         * c2.realtek.video.av1.decoder): configured for 2160x3840 the driver fails every frame
-         * ("work failed to complete: 14", even the 608x1080 start, because the decoder is set up
-         * for the largest size the stream can switch to), then "Decoder init failed" at 2160x3840.
-         * So the limit is the chip's driver, not just its spec sheet. On by the adb hook only
-         * (rotated_hw_reset), e.g. to try again after a firmware update.
+         * Upright videos taller than the chip's 2176 (upright 4K/1440p, any shape: 9:16, 4:5,
+         * 3:4...) on the hardware decoder, told the video is on its side. Measured on this TV
+         * (RTD6748): told the real 2160x3840, the driver refuses the setup or every frame fails
+         * (builds 183-190); told 3840x2160 with its frame compression off, it decodes and shows
+         * the real upright picture (build 192, checked on screen). The picture's shape comes from
+         * the stream itself (PlayerActivity), since the driver then reports the landscape size.
+         * Any video it still refuses plays one size down, for that player only ([refused]).
+         * Off for comparison with the adb hook rotated_hw_mode 0.
          */
-        @Volatile var rotatedHw = false
-        /** Experiment (adb hook): 1 = video plane, 2 = TextureView; both with compression off. */
-        @Volatile var experimentMode = 0
-        // Not saved: the experiment lasts until Ghost TV restarts (build 187 saved it, and an upright
-        // 4K video then froze on its first 4K frame: "C2_VDEC: failed to lock anb graphic buffer for
-        // compress header", "fetch buffer at init fail").
-        fun load(ctx: Context) { logVendor(); ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("rotated_hw_try").apply() }
+        @Volatile var rotatedHw = true
+        @Volatile var enabled = true          // the adb hook's setting; [refused] lasts one player
+        fun load(ctx: Context) { logVendor(); rotatedHw = enabled
+            ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("rotated_hw_try").apply() }
         fun refused(ctx: Context) { rotatedHw = false }
+
+        /** Too tall for the chip, but fits turned on its side: told to the decoder on its side. */
+        fun toldSideways(w: Int, h: Int) = h > MAX_H && h > w && w <= MAX_H && h <= MAX_W
 
         /** The decoder's vendor settings (Android 12+), logged once, for the upright-4K work. */
         @Volatile private var vendorLogged = false
@@ -106,12 +108,12 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
                     // The chip stores frames compressed; locking a buffer "for compress header" is what
                     // failed for 2160x3840 (build 187). Its own switch to store them plain:
                     mf.setInteger("vendor.realtek.disable-compress", 1)
-                    // Starting straight at upright 4K, the driver refuses the setup (build 189): tell it
-                    // landscape; the real size comes from the video itself once frames arrive.
+                    // Starting straight at an upright size, the driver refuses the setup (build 189):
+                    // tell it the size on its side; the picture keeps the real shape (PlayerActivity).
                     val fw = mf.getInteger(android.media.MediaFormat.KEY_WIDTH); val fh = mf.getInteger(android.media.MediaFormat.KEY_HEIGHT)
-                    if (fh > MAX_H) { mf.setInteger(android.media.MediaFormat.KEY_WIDTH, fh); mf.setInteger(android.media.MediaFormat.KEY_HEIGHT, fw)
-                        android.util.Log.i("GhostPlayer", "upright 4K try: told the decoder ${fh}x$fw (really ${fw}x$fh)") }
-                    android.util.Log.i("GhostPlayer", "upright 4K try (mode $experimentMode): vendor.realtek.disable-compress=1")
+                    if (toldSideways(fw, fh)) { mf.setInteger(android.media.MediaFormat.KEY_WIDTH, fh); mf.setInteger(android.media.MediaFormat.KEY_HEIGHT, fw)
+                        android.util.Log.i("GhostPlayer", "upright: told the decoder ${fh}x$fw (really ${fw}x$fh), compression off") }
+                    else android.util.Log.i("GhostPlayer", "upright stream up to ${w}x$h: compression off")
                 }
                 if (h > MAX_H) {
                     val nw = minOf(MAX_W, maxOf(w, h)); val nh = MAX_H
@@ -131,7 +133,7 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
             override fun supportsFormat(selector: MediaCodecSelector, format: androidx.media3.common.Format): Int {
                 val r = super.supportsFormat(selector, format)
                 if (!rotatedHw || androidx.media3.exoplayer.RendererCapabilities.getFormatSupport(r) == androidx.media3.common.C.FORMAT_HANDLED) return r
-                if (format.height <= format.width || format.width <= 0) return r
+                if (format.width <= 0 || !toldSideways(format.width, format.height)) return r
                 val hw = runCatching { selector.getDecoderInfos(format.sampleMimeType ?: return r, false, false) }.getOrNull()?.firstOrNull() ?: return r
                 if (!hw.hardwareAccelerated) return r
                 val fps = if (format.frameRate > 0) format.frameRate.toDouble() else 30.0
