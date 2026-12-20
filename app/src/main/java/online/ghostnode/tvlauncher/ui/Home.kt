@@ -316,6 +316,8 @@ private sealed class HomeRow(val id: String, val title: String) {
     class Media(id: String, title: String, val items: List<Jellyfin.Item>) : HomeRow(id, title)
     class Libraries(val libs: List<Jellyfin.Library>) : HomeRow("libraries", "My media")
     object AppsRow_ : HomeRow("apps", "Your apps")
+    /** YouTube's Home feed through the plugin, after a "Browse YouTube" tile. */
+    class YouTube(val videos: List<org.json.JSONObject>) : HomeRow("youtube", "YouTube")
     /** A row another app publishes for the TV's Home (a preview channel), or Watch Next from every app. */
     class AppChannel(id: String, title: String, val programs: List<TvChannels.Program>, val showApp: Boolean) : HomeRow(id, title)
 }
@@ -329,6 +331,11 @@ private fun loadRows(ctx: android.content.Context, prefs: Prefs, jf: Jellyfin, i
         runCatching { TvChannels.channels(ctx) }.getOrDefault(emptyList()).filter { it.key !in off }.map { c ->
             HomeRow.AppChannel("ch:${c.key}", if (c.name.isBlank() || c.name.equals(c.app, true)) c.app else "${c.app} · ${c.name}", c.programs.take(30), showApp = false)
         }
+    }
+    "youtube" -> if (!prefs.ytHome || online.ghostnode.tvlauncher.YouTubePlugin.installedCode(ctx) <= 0) emptyList() else {
+        val r = runCatching { online.ghostnode.tvlauncher.YouTubePlugin.browse(ctx, "home") }.getOrNull()
+        val videos = r?.let { ytRows(it).flatMap(::ytItems) }.orEmpty().filter { !it.optBoolean("shorts") }.distinctBy { it.optString("id") }.take(30)
+        listOf(HomeRow.YouTube(videos))
     }
     else -> listOfNotNull(loadRow(jf, id, order))
 }
@@ -493,6 +500,23 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
                         is HomeRow.Libraries -> LibraryRow(r.libs, jf, rowMod, first, resetKey) { hero = null; onPreview(null) }
                         is HomeRow.AppChannel -> ChannelRow(r.title, r.programs, r.showApp, rowMod, first, resetKey, onFocus = { hero = null; onPreview(null) }) {
                             TvChannels.open(ctx, it)
+                        }
+                        is HomeRow.YouTube -> Column(rowMod) {
+                            RowTitle(r.title)
+                            val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+                            LaunchedEffect(resetKey) { if (resetKey != 0L) rowState.scrollToItem(0) }
+                            LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
+                                item(key = "browse") {
+                                    YtBrowseTile(if (first != null) Modifier.focusRequester(first) else Modifier, onFocus = { hero = null; onPreview(null) }) {
+                                        online.ghostnode.tvlauncher.YouTubeBrowseActivity.start(ctx)
+                                    }
+                                }
+                                items(r.videos, key = { it.optString("id") }) { v ->
+                                    YtCard(v, onFocus = { hero = null; onPreview(null); onBackdrop(ytBackdrop(v)) }) {
+                                        PlayerActivity.startYouTube(ctx, v.optString("id"))
+                                    }
+                                }
+                            }
                         }
                         HomeRow.AppsRow_ -> Box(rowMod) {
                             AppsRow(prefs, apps, first, resetKey, onFocusApp = { hero = null; onPreview(null) }, onAppsChanged = onAppsChanged)

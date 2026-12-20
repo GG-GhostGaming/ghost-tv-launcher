@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 
-private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, MultiviewApps, Buttons, QuickPanel, HomeScreen, Picture, Diagnostics, Pip, YouTube }
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, MultiviewApps, Buttons, QuickPanel, HomeScreen, Picture, Diagnostics, Pip, YouTube, QuickShare }
 
 @Composable
 fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAccent: (Long) -> Unit, onClose: () -> Unit) {
@@ -54,6 +54,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
                     Page.Appearance -> "Size, colours, focus zoom, profile picture, player colour and clock. Changes show right away."
                     Page.YouTube -> "YouTube plays in Ghost TV's own player. The YouTube part comes from SmartTube (open source, by yuliskov) as a plugin Ghost TV downloads and keeps up to date, signed with Ghost TV's own key. Signing in uses a code you enter on your phone; Ghost TV never sees your password."
+                    Page.QuickShare -> "A phone's first share asks you, with the PIN its screen shows; OK allows that phone from then on. Allowed phones share straight in until you revoke them here; a revoked or new phone is asked again."
                     Page.Diagnostics -> "Ghost TV keeps a log of what the TV is doing in /sdcard/GhostTV/logs, up to about 470 MB, oldest deleted first. It survives restarts, so freezes and surprise reboots can be traced. Nothing leaves the TV."
                     Page.Picture -> "Pick any picture on the TV or a USB drive. It's copied into Ghost TV, so you can remove the original."
                     Page.HomeScreen -> "Turn Home rows and top-bar buttons on or off and move them up or down. The welcome text shows when nothing is selected."
@@ -82,6 +83,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Diagnostics -> DiagnosticsPage(prefs)
                     Page.Pip -> PipPage(prefs)
                     Page.YouTube -> YouTubePage()
+                    Page.QuickShare -> QuickSharePage()
                 }
             }
         }
@@ -229,15 +231,13 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item {
             val qs = online.ghostnode.tvlauncher.QuickShare
             var on by remember { mutableStateOf(qs.on(ctx)) }
-            var trusted by remember { mutableStateOf(qs.trusted(ctx)) }
+            val n = remember { qs.devices(ctx).size }
             SettingRow(Icons.Rounded.Share, "Quick Share",
                 if (on) "On: phones on this network see \"${qs.name(ctx)}\" in Quick Share. Links play here, files go to Downloads" +
-                    ". Each share asks first: OK accept, Right always from that phone, Back decline"
+                    ". A new phone is asked once; OK allows it from then on"
                 else "Off: the TV doesn't show up in Quick Share",
                 trailing = { Switch(on, null) }) { on = !on; qs.setOn(ctx, on) }
-            if (trusted.isNotEmpty()) SettingRow(Icons.Rounded.PhonelinkErase, "Ask again for every share", "Accepted without asking: ${trusted.joinToString()}") {
-                qs.forgetTrusted(ctx); trusted = emptySet()
-            }
+            SettingRow(Icons.Rounded.PhonelinkLock, "Allowed phones", if (n == 0) "None yet: a phone's first share asks you" else "$n allowed · see, and revoke") { go(Page.QuickShare) }
         }
         item { SettingRow(Icons.Rounded.SmartDisplay, "YouTube", "Plugin ${online.ghostnode.tvlauncher.YouTubePlugin.installedName(ctx) ?: "not installed"} · sign in, links, updates") { go(Page.YouTube) } }
         item { SettingRow(Icons.Rounded.BugReport, "Diagnostics", "Problem log, restart history, report a problem") { go(Page.Diagnostics) } }
@@ -979,6 +979,35 @@ private fun AppChannelsSection(prefs: Prefs) {
                         prefs.hiddenChannels = off; UiState.bump()
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickSharePage() {
+    val ctx = LocalContext.current
+    val qs = online.ghostnode.tvlauncher.QuickShare
+    var list by remember { mutableStateOf(qs.devices(ctx)) }
+    var armed by remember { mutableStateOf<String?>(null) }   // press OK twice to revoke
+    val fmt = remember { java.text.SimpleDateFormat("MMM d, yyyy h:mm a", java.util.Locale.getDefault()) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        if (list.isEmpty()) item { Text("No phones allowed yet. The first time a phone shares to the TV you'll be asked, with its PIN.", style = Type.body.copy(color = TextMid)) }
+        items(list.size) { i ->
+            val d = list[i]
+            val sub = buildString {
+                append("Allowed ${fmt.format(java.util.Date(d.first))}")
+                if (d.last > 0) append(" · last share ${fmt.format(java.util.Date(d.last))}")
+                append(" · ${d.count} share${if (d.count == 1) "" else "s"}")
+                if (armed == d.name) append("  ·  OK again to revoke")
+            }
+            SettingRow(if (armed == d.name) Icons.Rounded.PhonelinkErase else Icons.Rounded.Smartphone, d.name, sub) {
+                if (armed == d.name) { qs.revoke(ctx, d.name); list = qs.devices(ctx); armed = null } else armed = d.name
+            }
+        }
+        if (list.size > 1) item {
+            SettingRow(Icons.Rounded.DeleteSweep, "Revoke all phones", if (armed == "*") "OK again to revoke all" else "Every phone is asked again next time") {
+                if (armed == "*") { qs.forgetTrusted(ctx); list = qs.devices(ctx); armed = null } else armed = "*"
             }
         }
     }

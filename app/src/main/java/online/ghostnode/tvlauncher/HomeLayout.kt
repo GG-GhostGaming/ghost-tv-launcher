@@ -19,8 +19,9 @@ object HomeLayout {
         Entry("episodes", "Latest episodes", Icons.Rounded.Tv),
         Entry("watchnext", "Continue in your apps", Icons.Rounded.History),
         Entry("appchannels", "Your apps' channels (a row each)", Icons.Rounded.LiveTv),
+        Entry("youtube", "YouTube (needs the YouTube plugin)", Icons.Rounded.SmartDisplay),
     )
-    val defaultRows = listOf("resume", "latest", "apps", "watchnext", "appchannels", "favorites", "libraries")
+    val defaultRows = listOf("resume", "latest", "apps", "watchnext", "appchannels", "youtube", "favorites", "libraries")
 
     val icons = listOf(
         Entry("inputs", "Inputs", Icons.Rounded.Input),

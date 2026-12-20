@@ -35,6 +35,9 @@ object JellyfinLive {
     private var retryMs = 2000L
     private val bump = Runnable { version++; Log.i(TAG, "server changed: reloading Home") }
     private val reconnect = Runnable { connect() }
+
+    /** Reload Home now (e.g. the Jellyfin pop-up closed: you may have changed things in it). */
+    fun refresh(why: String) { main.removeCallbacks(bump); version++; Log.i(TAG, "$why: reloading Home") }
     private val keepAlive = object : Runnable {
         override fun run() { socket?.send("""{"MessageType":"KeepAlive"}"""); main.postDelayed(this, 30_000) }
     }

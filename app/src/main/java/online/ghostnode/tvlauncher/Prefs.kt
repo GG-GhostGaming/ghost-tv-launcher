@@ -240,6 +240,15 @@ class Prefs(ctx: Context) {
                 p.edit().putString("home_rows", v.joinToString(",")).putBoolean("rows_app_channels", true).apply()
                 return v
             }
+            // Once: the YouTube row joins a saved layout, after your apps' rows.
+            if (!p.getBoolean("rows_youtube", false)) {
+                val v = if ("youtube" in saved) saved else {
+                    val at = listOf("appchannels", "watchnext", "apps").map { saved.indexOf(it) }.firstOrNull { it >= 0 }?.plus(1) ?: saved.size
+                    saved.take(at) + "youtube" + saved.drop(at)
+                }
+                p.edit().putString("home_rows", v.joinToString(",")).putBoolean("rows_youtube", true).apply()
+                return v
+            }
             return saved
         }
         set(v) = p.edit().putString("home_rows", v.joinToString(",")).apply()

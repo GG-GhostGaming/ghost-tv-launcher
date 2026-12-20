@@ -44,7 +44,8 @@ object JellyfinPopup {
     /** The page showing (with when it was asked for, so asking again for the same page reopens it). */
     var open by mutableStateOf<Pair<String, Long>?>(null)
     val isOpen get() = open != null
-    fun close() { open = null }
+    /** Closing reloads Home: favorites, watched state or progress may have changed in the page. */
+    fun close() { if (open != null) { open = null; online.ghostnode.tvlauncher.JellyfinLive.refresh("pop-up closed") } }
     private fun show(route: String) { open = route to System.nanoTime() }
 
     fun details(id: String) = show("#/details?id=$id")

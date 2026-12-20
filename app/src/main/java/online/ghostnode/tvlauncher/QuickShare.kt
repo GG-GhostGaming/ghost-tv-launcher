@@ -46,6 +46,7 @@ object QuickShare {
     private const val TAG = "GhostQuickShare"
     private const val SERVICE_TYPE = "_FC9F5ED42C8A._tcp"
     private const val PREFS = "quickshare"
+    private const val UNKNOWN = "a phone"
     private val rnd = SecureRandom()
 
     @Volatile private var server: ServerSocket? = null
@@ -55,11 +56,41 @@ object QuickShare {
 
     fun on(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", true)
     fun name(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("name", null) ?: "Ghost TV"
-    fun trusted(ctx: Context): Set<String> = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet("trusted", emptySet())!!
-    fun forgetTrusted(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("trusted").apply()
-    private fun trust(ctx: Context, device: String) {
+    // ---- Authorized phones: asked once, then shares come straight in until you revoke ---------
+
+    /** A phone you said yes to: when first, when it last shared, how many shares. */
+    class Device(val name: String, val first: Long, val last: Long, val count: Int)
+
+    private fun deviceJson(ctx: Context): org.json.JSONObject {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        sp.edit().putStringSet("trusted", trusted(ctx) + device).apply()
+        val o = runCatching { org.json.JSONObject(sp.getString("devices", "{}")!!) }.getOrDefault(org.json.JSONObject())
+        // Phones trusted before the log existed.
+        val old = sp.getStringSet("trusted", null)
+        if (old != null) {
+            val now = System.currentTimeMillis()
+            old.forEach { if (!o.has(it)) o.put(it, org.json.JSONObject().put("first", now).put("last", 0L).put("count", 0)) }
+            sp.edit().putString("devices", o.toString()).remove("trusted").apply()
+        }
+        return o
+    }
+    @Synchronized private fun saveDevices(ctx: Context, o: org.json.JSONObject) =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("devices", o.toString()).apply()
+
+    fun devices(ctx: Context): List<Device> = deviceJson(ctx).let { o ->
+        o.keys().asSequence().map { k -> o.getJSONObject(k).let { Device(k, it.optLong("first"), it.optLong("last"), it.optInt("count")) } }
+            .sortedByDescending { maxOf(it.last, it.first) }.toList()
+    }
+    fun trusted(ctx: Context): Set<String> = deviceJson(ctx).keys().asSequence().toSet()
+    fun revoke(ctx: Context, name: String) { val o = deviceJson(ctx); o.remove(name); saveDevices(ctx, o); Log.i(TAG, "revoked $name") }
+    fun forgetTrusted(ctx: Context) { saveDevices(ctx, org.json.JSONObject()); Log.i(TAG, "revoked all phones") }
+    @Synchronized private fun trust(ctx: Context, device: String) {
+        val o = deviceJson(ctx); val now = System.currentTimeMillis()
+        if (!o.has(device)) o.put(device, org.json.JSONObject().put("first", now).put("last", 0L).put("count", 0))
+        saveDevices(ctx, o); Log.i(TAG, "authorized $device")
+    }
+    @Synchronized private fun used(ctx: Context, device: String) {
+        val o = deviceJson(ctx); val d = o.optJSONObject(device) ?: return
+        d.put("last", System.currentTimeMillis()).put("count", d.optInt("count") + 1); saveDevices(ctx, o)
     }
     fun setOn(ctx: Context, on: Boolean) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("on", on).apply()
@@ -179,15 +210,16 @@ object QuickShare {
         }
     }
 
-    // ---- Prompt: OK accepts, Back declines, Right = always from this phone -----------------
+    // ---- Prompt (a phone's first share): OK authorizes it, Left just this once, Back declines ---
 
     @Volatile private var answer: ((Int) -> Unit)? = null
     /** Called from the accessibility service for every key: true = it was for the prompt. */
     fun promptKey(code: Int, down: Boolean): Boolean {
         val a = answer ?: return false
         val choice = when (code) {
-            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> 1
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
             android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 2
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> 1
             android.view.KeyEvent.KEYCODE_BACK, android.view.KeyEvent.KEYCODE_ESCAPE -> 0
             else -> return false
         }
@@ -195,16 +227,27 @@ object QuickShare {
         return true
     }
 
-    /** Waits (up to 30 s) for an answer: 0 no, 1 yes, 2 yes and always from [from]. */
+    /** A phone that told us its name (one that didn't can't be remembered, so it's asked each time). */
+    private fun known(from: String) = from.isNotBlank() && from != UNKNOWN
+
+    /**
+     * An authorized phone's share comes straight in. A new phone (or one you revoked) is asked
+     * once, with the PIN its screen shows: OK authorizes it for good (Settings › Quick Share
+     * lists and revokes phones), Left accepts just this share, Back declines. Waits up to 30 s.
+     * Returns 0 no, 1 yes this once, 2 yes and authorized.
+     */
     private fun ask(from: String, what: String, pin: String): Int {
-        if (from in trusted(app)) return 1
+        if (known(from) && from in trusted(app)) { used(app, from); return 2 }
         val q = java.util.concurrent.ArrayBlockingQueue<Int>(1)
         answer = { q.offer(it) }
-        HeadsUp.prompt("Quick Share from $from", what, "OK accept  ·  → always from $from  ·  Back decline  ·  PIN $pin")
-        val r = q.poll(30, java.util.concurrent.TimeUnit.SECONDS) ?: 0
+        HeadsUp.prompt("New phone: $from wants to share", what,
+            if (known(from)) "Check the PIN matches your phone: $pin\nOK allow this phone from now on  ·  ← just this once  ·  Back decline"
+            else "PIN $pin  ·  OK accept  ·  Back decline  (this phone didn't send its name, so it can't be remembered)")
+        var r = q.poll(30, java.util.concurrent.TimeUnit.SECONDS) ?: 0
         answer = null
         HeadsUp.dismissPrompt()
-        if (r == 2) trust(app, from)
+        if (r == 2 && !known(from)) r = 1
+        if (r == 2) { trust(app, from); used(app, from) }
         return r
     }
 
@@ -213,7 +256,7 @@ object QuickShare {
     private class Conn(val s: Socket) {
         val inp = DataInputStream(s.getInputStream().buffered())
         val out = DataOutputStream(s.getOutputStream())
-        var from = "a phone"
+        var from = UNKNOWN
         var decKey = ByteArray(0); var encKey = ByteArray(0); var recvMac = ByteArray(0); var sendMac = ByteArray(0)
         var seqOut = 0; var seqIn = 0
         var pin = ""
