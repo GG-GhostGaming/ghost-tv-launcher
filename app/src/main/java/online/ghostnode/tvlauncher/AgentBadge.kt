@@ -154,7 +154,7 @@ object AgentBadge {
                 val r = YouTubePlugin.raw(c.applicationContext, v.substringBefore('|'), v.substringAfter('|', "{}"))
                 val b = r.optString("body")
                 Log.i("GhostAgent", "ytraw ${r.optInt("code")} ${r.optString("error")} len=${b.length}")
-                b.chunked(3000).take(40).forEachIndexed { n, s -> Log.i("GhostRaw", "$n $s") }
+                runCatching { java.io.File(c.getExternalFilesDir(null), "ytraw.json").writeText(b) }
             }.start() }
             i.getStringExtra("play")?.let { u ->
                 c.startActivity(Intent(c, PlayerActivity::class.java).putExtra("test_url", u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

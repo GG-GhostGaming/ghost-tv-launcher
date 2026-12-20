@@ -248,7 +248,14 @@ public final class Entry {
             if (client == null) throw new IllegalStateException("the library's HTTP client wasn't found");
             okhttp3.Request.Builder rb = new okhttp3.Request.Builder().url(url)
                 .post(okhttp3.RequestBody.create(okhttp3.MediaType.parse("application/json"), body));
-            if (url.startsWith("https://music.youtube.com/")) rb.header("Origin", "https://music.youtube.com").header("Referer", "https://music.youtube.com/");
+            if (url.startsWith("https://music.youtube.com/")) {
+                rb.header("Origin", "https://music.youtube.com").header("Referer", "https://music.youtube.com/");
+                // The library signs only youtube.com / googleapis addresses: sign this one the same way.
+                java.lang.reflect.Method ah = null;
+                for (java.lang.reflect.Method m : h.getDeclaredMethods()) if (m.getName().equals("getAuthHeaders") && m.getParameterTypes().length == 0) ah = m;
+                if (ah != null) { ah.setAccessible(true); java.util.Map<?, ?> hs = (java.util.Map<?, ?>) ah.invoke(null);
+                    if (hs != null) for (java.util.Map.Entry<?, ?> e : hs.entrySet()) if (e.getValue() != null) rb.header(String.valueOf(e.getKey()), String.valueOf(e.getValue())); }
+            }
             okhttp3.Response r = client.newCall(rb.build()).execute();
             String text = r.body() != null ? r.body().string() : "";
             return ok().put("code", r.code()).put("body", text).toString();
