@@ -148,6 +148,14 @@ object AgentBadge {
                 c.startActivity(Intent(c, PlayerActivity::class.java).putExtra("test_url", u).putExtra("id", "test")
                     .putExtra("pip", i.getStringExtra("pipinput") ?: "").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK))
             }
+            // Plugin: install the newest now; "ytraw" = url|json body through the plugin's signed client.
+            if (i.hasExtra("ytplugin_update")) Thread { Log.i("GhostAgent", "ytplugin_update: ${YouTubePlugin.check(c.applicationContext, install = true)}") }.start()
+            i.getStringExtra("ytraw")?.let { v -> Thread {
+                val r = YouTubePlugin.raw(c.applicationContext, v.substringBefore('|'), v.substringAfter('|', "{}"))
+                val b = r.optString("body")
+                Log.i("GhostAgent", "ytraw ${r.optInt("code")} ${r.optString("error")} len=${b.length}")
+                b.chunked(3000).take(40).forEachIndexed { n, s -> Log.i("GhostRaw", "$n $s") }
+            }.start() }
             i.getStringExtra("play")?.let { u ->
                 c.startActivity(Intent(c, PlayerActivity::class.java).putExtra("test_url", u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }

@@ -52,4 +52,5 @@ dependencies {
     implementation project(':sharedutils')
     implementation project(':j2v8')
     implementation 'io.reactivex.rxjava2:rxjava:' + rxJavaVersion
+    implementation 'com.squareup.okhttp3:okhttp:' + okhttpVersion   // raw(): the library's own client
 }

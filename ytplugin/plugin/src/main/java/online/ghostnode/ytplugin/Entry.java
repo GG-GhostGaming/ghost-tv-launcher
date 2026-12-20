@@ -40,7 +40,7 @@ import java.util.Set;
  */
 public final class Entry {
     /** Bumped when a method or field Ghost TV relies on changes. */
-    public static final int API = 3;
+    public static final int API = 4;
     private static volatile boolean ready;
 
     private Entry() {}
@@ -226,6 +226,32 @@ public final class Entry {
             if (signInError != null) o.put("error", signInError);
             if (s.getSelectedAccount() != null) o.put("account", s.getSelectedAccount().getName());
             return o.toString();
+        } catch (Throwable t) { return err(t); }
+    }
+
+    /**
+     * API 4: a YouTube API request through the library's own HTTP client, so it's signed in as
+     * the library's account (its auth header is added there; Ghost TV never sees the token).
+     * [url] must be a YouTube API address (https://www.youtube.com/youtubei/v1/...); [body] JSON.
+     * For YouTube Music (the music plugin and its probes). {"code": http code, "body": text}.
+     */
+    public static String raw(String url, String body) {
+        try {
+            if (!url.startsWith("https://www.youtube.com/youtubei/v1/") && !url.startsWith("https://music.youtube.com/youtubei/v1/"))
+                throw new IllegalArgumentException("not a YouTube API address");
+            yt().getSignInService().isSigned();   // loads the account (and its auth header)
+            okhttp3.OkHttpClient client = null;
+            Class<?> h = Class.forName("com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper");
+            for (java.lang.reflect.Method m : h.getDeclaredMethods())
+                if (m.getName().startsWith("getClient") && m.getParameterTypes().length == 0 && java.lang.reflect.Modifier.isStatic(m.getModifiers())) {
+                    m.setAccessible(true); client = (okhttp3.OkHttpClient) m.invoke(null); break; }
+            if (client == null) throw new IllegalStateException("the library's HTTP client wasn't found");
+            okhttp3.Request.Builder rb = new okhttp3.Request.Builder().url(url)
+                .post(okhttp3.RequestBody.create(okhttp3.MediaType.parse("application/json"), body));
+            if (url.startsWith("https://music.youtube.com/")) rb.header("Origin", "https://music.youtube.com").header("Referer", "https://music.youtube.com/");
+            okhttp3.Response r = client.newCall(rb.build()).execute();
+            String text = r.body() != null ? r.body().string() : "";
+            return ok().put("code", r.code()).put("body", text).toString();
         } catch (Throwable t) { return err(t); }
     }
 

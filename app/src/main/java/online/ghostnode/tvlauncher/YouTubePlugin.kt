@@ -104,6 +104,8 @@ object YouTubePlugin {
     fun rate(ctx: Context, videoId: String, what: String) = call(ctx, "rate", videoId, what)
     fun subscribe(ctx: Context, channelId: String, on: Boolean) = call(ctx, "subscribe", channelId, on.toString())
     fun settings(ctx: Context) = call(ctx, "settings")
+    /** Plugin API 4: a signed YouTube / YouTube Music API request (the token stays in the plugin). */
+    fun raw(ctx: Context, url: String, body: String) = call(ctx, "raw", url, body)
     fun setSetting(ctx: Context, key: String, value: Boolean = true) = call(ctx, "setSetting", key, value.toString())
 
     // ---- Links ---------------------------------------------------------------------------
