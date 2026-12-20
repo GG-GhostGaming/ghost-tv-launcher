@@ -372,7 +372,7 @@ class PlayerActivity : ComponentActivity() {
                 Log.i(TAG, "state=$name pos=${player.currentPosition} buffered=${player.bufferedPosition}")
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { Log.i(TAG, "playing=$isPlaying pos=${player.currentPosition}") }
-            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) { Log.i(TAG, "video ${v.width}x${v.height}") }
+            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) { Log.i(TAG, "video ${v.width}x${v.height}"); portrait = v.height > v.width }
             // Sound and picture start together: playback waits for the first frame on screen.
             override fun onRenderedFirstFrame() {
                 Log.i(TAG, "first frame on screen${if (preparedAt > 0) " ${android.os.SystemClock.elapsedRealtime() - preparedAt}ms after prepare" else ""}")
@@ -826,6 +826,7 @@ class PlayerActivity : ComponentActivity() {
     private var accent = JF_BLUE
     // Web player settings menu (Aspect Ratio, Playback Speed, Quality, Repeat Mode, Playback Info)
     private var aspect by mutableIntStateOf(0)          // 0 Auto, 1 Zoom, 2 Stretch
+    private var portrait by mutableStateOf(false)       // a tall video (YouTube Shorts): always shown whole, never zoomed or stretched
     private var quality by mutableIntStateOf(0)         // bitrate in bps, 0 = Auto (direct play)
     private var repeat by mutableIntStateOf(0)          // 0 None, 1 Repeat one, 2 Repeat all
     private var showInfo by mutableStateOf(false)
@@ -1346,7 +1347,7 @@ class PlayerActivity : ComponentActivity() {
                 useController = false
                 player = this@PlayerActivity.player
             }.also { pv = it; videoView = it } }, update = { v ->
-                v.resizeMode = when (aspect) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
+                v.resizeMode = if (portrait) AspectRatioFrameLayout.RESIZE_MODE_FIT else when (aspect) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
             }, modifier = Modifier.fillMaxSize())
             if (showInfo) PlaybackInfo(item, Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 150.dp))
 

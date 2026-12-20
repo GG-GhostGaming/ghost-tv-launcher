@@ -61,17 +61,20 @@ private fun dur(ms: Long): String {
 /** A big still for the Home backdrop (720p; every HD video has one). */
 fun ytBackdrop(v: JSONObject) = "https://i.ytimg.com/vi/${v.optString("id")}/hq720.jpg"
 
-/** One YouTube video: 16:9 picture, title and channel over it, length and watched bar. */
+/** One YouTube video: 16:9 picture (a Short: a tall 9:16 one), title and channel over it, length and watched bar. */
 @Composable
 fun YtCard(v: JSONObject, modifier: Modifier = Modifier, onFocus: () -> Unit = {}, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val shape = RoundedCornerShape(18.dp)
-    Box(Modifier.size(306.dp, 172.dp).then(modifier)
+    val short = v.optBoolean("shorts")
+    Box((if (short) Modifier.size(172.dp, 306.dp) else Modifier.size(306.dp, 172.dp)).then(modifier)
         .focusGlow(shape, 1.1f, edge = true) { if (it) onFocus() }
         .background(Surface2)
         .clickable(interactionSource = null, indication = null, onClick = onClick)) {
-        val thumb = v.optString("thumb").ifBlank { "https://i.ytimg.com/vi/${v.optString("id")}/hqdefault.jpg" }
-        AsyncImage(model = ImageRequest.Builder(ctx).data(thumb).size(480, 270).crossfade(200).build(),
+        // A Short's own tall still (oar2), else the card's picture cropped to fit.
+        val thumb = if (short) "https://i.ytimg.com/vi/${v.optString("id")}/oar2.jpg"
+            else v.optString("thumb").ifBlank { "https://i.ytimg.com/vi/${v.optString("id")}/hqdefault.jpg" }
+        AsyncImage(model = ImageRequest.Builder(ctx).data(thumb).size(if (short) 270 else 480, if (short) 480 else 270).crossfade(200).build(),
             contentDescription = v.optString("title"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         val badge = when { v.optBoolean("live") -> "LIVE"; v.optLong("durationMs") > 0 -> dur(v.optLong("durationMs")); else -> v.optString("badge") }
         if (badge.isNotBlank()) Text(badge, style = Type.small.copy(fontSize = 14.sp, color = Color.White),
@@ -131,16 +134,20 @@ fun YouTubeBrowseScreen(startTab: String?, onBack: () -> Unit) {
     var backdrop by remember { mutableStateOf<String?>(null) }
     val tabFocus = remember { YtTab.entries.associateWith { FocusRequester() } }
     val searchFocus = remember { FocusRequester() }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     LaunchedEffect(Unit) { delay(120); runCatching { tabFocus.getValue(tab).requestFocus() } }
 
     fun load(kind: String, q: String = "") {
         rows = null; error = null
-        scope.launch {
+        // Only the newest tab's answer counts: an older, slower one must not land on this tab.
+        job?.cancel()
+        job = scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { YouTubePlugin.browse(ctx, kind, q) }.getOrElse { JSONObject().put("error", it.message) } }
             val err = r.optString("error").takeIf { it.isNotBlank() }
-            rows = if (err != null) emptyList() else ytRows(r).filter { ytItems(it).isNotEmpty() }
+            val got = if (err != null) emptyList() else ytRows(r).filter { ytItems(it).isNotEmpty() }
+            rows = got
             error = when {
-                err == null && rows!!.isEmpty() -> if (kind == "search") "Nothing found" else "Nothing here yet"
+                err == null && got.isEmpty() -> if (kind == "search") "Nothing found" else "Nothing here yet"
                 err == null -> null
                 err.contains("method", true) || err.contains("NoSuchMethod") -> "Update the YouTube plugin (Settings › YouTube) to browse"
                 kind != "home" && kind != "search" && !r.optBoolean("signedIn", false) -> "Sign in to YouTube (Settings › YouTube) to see this"
@@ -192,11 +199,13 @@ fun YouTubeBrowseScreen(startTab: String?, onBack: () -> Unit) {
                         decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search YouTube — OK to type", style = Type.body.copy(fontSize = 24.sp, color = TextLo)); inner() } })
                 }
             }
+            // Read once: the list below is built later, when rows may already be cleared for the next tab.
+            val shown = rows
             when {
-                rows == null -> Text("Loading…", style = Type.body.copy(color = TextMid), modifier = Modifier.padding(start = 116.dp, top = 40.dp))
-                error != null -> Text(error!!, style = Type.body.copy(color = TextMid, fontSize = 22.sp), modifier = Modifier.padding(start = 116.dp, top = 40.dp))
+                shown == null -> Text("Loading…", style = Type.body.copy(color = TextMid), modifier = Modifier.padding(start = 116.dp, top = 40.dp))
+                error != null -> Text(error ?: "", style = Type.body.copy(color = TextMid, fontSize = 22.sp), modifier = Modifier.padding(start = 116.dp, top = 40.dp))
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = 300.dp)) {
-                    itemsIndexed(rows!!, key = { i, r -> "$i:${r.optString("title")}:${tab.kind}:$searched" }) { _, row ->
+                    itemsIndexed(shown, key = { i, r -> "$i:${r.optString("title")}:${tab.kind}:$searched" }) { _, row ->
                         YtRow(row, onFocusVideo = { backdrop = ytBackdrop(it) }) { v -> PlayerActivity.startYouTube(ctx, v.optString("id")) }
                     }
                 }
