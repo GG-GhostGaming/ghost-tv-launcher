@@ -106,6 +106,11 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
                     // The chip stores frames compressed; locking a buffer "for compress header" is what
                     // failed for 2160x3840 (build 187). Its own switch to store them plain:
                     mf.setInteger("vendor.realtek.disable-compress", 1)
+                    // Starting straight at upright 4K, the driver refuses the setup (build 189): tell it
+                    // landscape; the real size comes from the video itself once frames arrive.
+                    val fw = mf.getInteger(android.media.MediaFormat.KEY_WIDTH); val fh = mf.getInteger(android.media.MediaFormat.KEY_HEIGHT)
+                    if (fh > MAX_H) { mf.setInteger(android.media.MediaFormat.KEY_WIDTH, fh); mf.setInteger(android.media.MediaFormat.KEY_HEIGHT, fw)
+                        android.util.Log.i("GhostPlayer", "upright 4K try: told the decoder ${fh}x$fw (really ${fw}x$fh)") }
                     android.util.Log.i("GhostPlayer", "upright 4K try (mode $experimentMode): vendor.realtek.disable-compress=1")
                 }
                 if (h > MAX_H) {

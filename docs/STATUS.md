@@ -307,3 +307,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 187: upright-4K experiment behind the adb hook (no size cap, picture through a TextureView so screenshots show what the chip decoded); normal playback unchanged from 186.
 - Build 188: the upright-4K experiment is no longer saved (187 left it on, and an upright 4K video froze: the chip's driver can't get an output buffer for frames taller than 2176, 'failed to lock anb graphic buffer for compress header'). Playback is back to 186's: upright 4K at 1080x1920 on the chip. Logs the decoder's vendor settings for the next try (disable-compress).
 - Build 189: upright-4K experiment modes over adb (compression off via the chip's vendor.realtek.disable-compress; video plane or TextureView); normal playback unchanged.
+- Build 190: upright-4K experiment: the decoder is also told landscape size at setup (adb hook only); normal playback unchanged.
