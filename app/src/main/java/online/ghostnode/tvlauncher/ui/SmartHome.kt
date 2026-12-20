@@ -29,6 +29,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -244,6 +247,7 @@ fun HaDetailDialog(ha: HomeAssistant, e: HomeAssistant.Entity, onDone: () -> Uni
                         StepButton("+5%") { by(5) }
                         StepButton("+10%") { by(10) }
                     }
+                    if (e.colorful || e.tunableWhite) LightColors(ha, e, onChanged)
                 }
                 e.domain == "climate" -> Stepper("Target", "${HomeAssistant.fmt(temp)}°", m,
                     minus = { temp -= step; val t = temp; run { ha.setTemperature(e, t) } },
@@ -277,6 +281,108 @@ fun HaDetailDialog(ha: HomeAssistant, e: HomeAssistant.Entity, onDone: () -> Uni
         }
     }
     LaunchedEffect(e.id) { delay(80); runCatching { first.requestFocus() } }
+}
+
+/**
+ * Colour for a light that has one (as in Home Assistant's light card): your last colours,
+ * presets, then hue and saturation (colour lights) and warm-to-cool white (tunable whites),
+ * each changed with Left/Right. Changes go out a quarter second after the last press.
+ */
+@Composable
+private fun LightColors(ha: HomeAssistant, e: HomeAssistant.Entity, onChanged: () -> Unit) {
+    val ctx = LocalContext.current
+    val prefs = remember { online.ghostnode.tvlauncher.Prefs(ctx) }
+    val scope = rememberCoroutineScope()
+    var hue by remember(e.id) { mutableFloatStateOf(e.hs?.first ?: 30f) }
+    var sat by remember(e.id) { mutableFloatStateOf(e.hs?.second ?: 80f) }
+    var k by remember(e.id) { mutableIntStateOf(e.kelvin ?: ((e.minKelvin + e.maxKelvin) / 2)) }
+    var recent by remember { mutableStateOf(prefs.haRecentColors) }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun remember(code: String) { recent = (listOf(code) + recent.filter { it != code }).take(6); prefs.haRecentColors = recent }
+    fun send(code: String, now: Boolean = false) {
+        job?.cancel()
+        job = scope.launch {
+            if (!now) delay(250)
+            withContext(Dispatchers.IO) {
+                if (code.contains(',')) { val (h, s) = code.split(',').map { it.toFloat() }; ha.setHs(e, h, s) } else ha.setKelvin(e, code.toInt())
+            }
+            remember(code); onChanged()
+        }
+    }
+    fun colorOf(code: String): Color = if (code.contains(',')) { val (h, s) = code.split(',').map { it.toFloat() }; Color(android.graphics.Color.HSVToColor(floatArrayOf(h, s / 100f, 1f))) }
+        else kelvinColor(code.toInt())
+    fun apply(code: String) {
+        if (code.contains(',')) { val (h, s) = code.split(',').map { it.toFloat() }; hue = h; sat = s } else k = code.toInt()
+        send(code, now = true)
+    }
+    val presets = buildList {
+        if (e.colorful) addAll(listOf("0,100", "30,100", "55,100", "120,100", "180,100", "230,100", "275,100", "320,80"))
+        if (e.tunableWhite) addAll(listOf(e.minKelvin, (e.minKelvin + e.maxKelvin) / 2, e.maxKelvin).map { it.toString() })
+    }
+    val usable = recent.filter { (it.contains(',') && e.colorful) || (!it.contains(',') && e.tunableWhite) }
+    Text("Colour", style = Type.label)
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        (usable + presets.filter { it !in usable }).take(12).forEachIndexed { i, code ->
+            Swatch(colorOf(code), recent = i < usable.size) { apply(code) }
+        }
+    }
+    if (e.colorful) {
+        LightSlider("Hue", "${hue.toInt()}°", hue / 360f, androidx.compose.ui.graphics.Brush.horizontalGradient(
+            listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red))) { d ->
+            hue = ((hue + d * 10f) % 360f + 360f) % 360f; send("${hue.toInt()},${sat.toInt()}") }
+        LightSlider("Saturation", "${sat.toInt()}%", sat / 100f, androidx.compose.ui.graphics.Brush.horizontalGradient(
+            listOf(Color.White, Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f)))))) { d ->
+            sat = (sat + d * 5f).coerceIn(0f, 100f); send("${hue.toInt()},${sat.toInt()}") }
+    }
+    if (e.tunableWhite) {
+        val span = (e.maxKelvin - e.minKelvin).coerceAtLeast(1)
+        LightSlider("White", "${k}K", (k - e.minKelvin).toFloat() / span, androidx.compose.ui.graphics.Brush.horizontalGradient(
+            listOf(kelvinColor(e.minKelvin), kelvinColor(e.maxKelvin)))) { d ->
+            k = (k + d * 100).coerceIn(e.minKelvin, e.maxKelvin); send(k.toString()) }
+    }
+}
+
+/** Rough colour of white light at [k] kelvin, for swatches. */
+private fun kelvinColor(k: Int): Color {
+    val t = ((k - 2000f) / 4500f).coerceIn(0f, 1f)
+    return androidx.compose.ui.graphics.lerp(Color(0xFFFFB46B), Color(0xFFDCE8FF), t)
+}
+
+@Composable
+private fun Swatch(c: Color, recent: Boolean, onClick: () -> Unit) {
+    val shape = androidx.compose.foundation.shape.CircleShape
+    Box(Modifier.size(46.dp).focusGlow(shape, 1.15f).clip(shape).background(c)
+        .clickable(interactionSource = null, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
+        if (recent) Icon(Icons.Rounded.History, null, tint = Color(0x88000000), modifier = Modifier.size(20.dp))
+    }
+}
+
+/** A value changed with Left/Right (onStep gets -1 or +1), drawn as a bar over [track]. */
+@Composable
+private fun LightSlider(label: String, value: String, frac: Float, track: androidx.compose.ui.graphics.Brush, onStep: (Int) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(14.dp)
+    Row(Modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.clip(shape).background(Surface2)
+        .onPreviewKeyEvent { ev ->
+            if (ev.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (ev.key) {
+                androidx.compose.ui.input.key.Key.DirectionLeft -> { onStep(-1); true }
+                androidx.compose.ui.input.key.Key.DirectionRight -> { onStep(1); true }
+                else -> false
+            }
+        }
+        .clickable(interactionSource = null, indication = null) {}
+        .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = Type.label, modifier = Modifier.width(120.dp))
+        Row(Modifier.weight(1f).height(24.dp).clip(RoundedCornerShape(8.dp)).background(track), verticalAlignment = Alignment.CenterVertically) {
+            val v = frac.coerceIn(0.001f, 0.999f)
+            Spacer(Modifier.weight(v))
+            Box(Modifier.width(6.dp).fillMaxHeight().background(Color.White))
+            Spacer(Modifier.weight(1f - v))
+        }
+        Text(value, style = Type.small, modifier = Modifier.padding(start = 14.dp).width(70.dp))
+        if (focused) Text("◀ ▶", style = Type.small)
+    }
 }
 
 @Composable

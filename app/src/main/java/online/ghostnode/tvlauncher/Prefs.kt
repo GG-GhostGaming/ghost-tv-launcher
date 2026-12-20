@@ -16,6 +16,10 @@ class Prefs(ctx: Context) {
     var highlight: Long
         get() = p.getLong("highlight", 0xFFFFFFFF)
         set(v) = p.edit().putLong("highlight", v).apply()
+    /** Last light colours used in quick settings, newest first: "h,s" or "k" (kelvin), "|" separated. */
+    var haRecentColors: List<String>
+        get() = p.getString("ha_recent_colors", "")!!.split('|').filter { it.isNotBlank() }
+        set(v) = p.edit().putString("ha_recent_colors", v.take(6).joinToString("|")).apply()
     /** Background glow colour; 0 = the accent. */
     var glowColor: Long
         get() = p.getLong("glow_color", 0L)

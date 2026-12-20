@@ -31,6 +31,16 @@ class HomeAssistant(private val prefs: Prefs) {
             (attrs.optInt("brightness") * 100 + 127) / 255 else null
         val dimmable get() = domain == "light" && (attrs.optJSONArray("supported_color_modes")?.let { m ->
             (0 until m.length()).any { m.optString(it) != "onoff" } } ?: attrs.has("brightness"))
+        private val colorModes: Set<String> get() = attrs.optJSONArray("supported_color_modes")?.let { m -> (0 until m.length()).map { m.optString(it) }.toSet() } ?: emptySet()
+        /** A light Home Assistant can set to any colour (its supported_color_modes). */
+        val colorful get() = domain == "light" && colorModes.any { it in setOf("hs", "rgb", "rgbw", "rgbww", "xy") }
+        /** A light with a white colour temperature (warm - cool). */
+        val tunableWhite get() = domain == "light" && "color_temp" in colorModes
+        val minKelvin get() = attrs.optInt("min_color_temp_kelvin", 2000)
+        val maxKelvin get() = attrs.optInt("max_color_temp_kelvin", 6500)
+        /** Current colour as hue (0-360) and saturation (0-100), if it has one. */
+        val hs: Pair<Float, Float>? get() = attrs.optJSONArray("hs_color")?.takeIf { it.length() == 2 }?.let { it.optDouble(0).toFloat() to it.optDouble(1).toFloat() }
+        val kelvin: Int? get() = attrs.optInt("color_temp_kelvin", 0).takeIf { it > 0 }
 
         /** What the tile says under the name. */
         val summary: String get() = when {
@@ -133,6 +143,9 @@ class HomeAssistant(private val prefs: Prefs) {
 
     fun setBrightness(e: Entity, pct: Int) = if (pct <= 0) service("light", "turn_off", JSONObject().put("entity_id", e.id))
         else service("light", "turn_on", JSONObject().put("entity_id", e.id).put("brightness_pct", pct.coerceIn(1, 100)))
+    fun setHs(e: Entity, h: Float, s: Float) = service("light", "turn_on", JSONObject().put("entity_id", e.id)
+        .put("hs_color", JSONArray().put(h.toDouble()).put(s.toDouble())))
+    fun setKelvin(e: Entity, k: Int) = service("light", "turn_on", JSONObject().put("entity_id", e.id).put("color_temp_kelvin", k))
     fun setTemperature(e: Entity, t: Double) = service("climate", "set_temperature", JSONObject().put("entity_id", e.id).put("temperature", t))
     fun setCoverPosition(e: Entity, p: Int) = service("cover", "set_cover_position", JSONObject().put("entity_id", e.id).put("position", p.coerceIn(0, 100)))
     fun setVolume(e: Entity, v: Double) = service("media_player", "volume_set", JSONObject().put("entity_id", e.id).put("volume_level", v.coerceIn(0.0, 1.0)))
