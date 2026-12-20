@@ -1104,6 +1104,12 @@ private fun YouTubePage() {
                     trailing = { Switch(on, null) }) { on = !on; prefs.ytAutoplay = on }
             }
             item {
+                var on by remember { mutableStateOf(prefs.ytShortsAuto) }
+                SettingRow(Icons.Rounded.SwipeUp, "Autoplay Shorts",
+                    if (on) "On: a Short plays once, then the next one starts (repeats while a menu is open)" else "Off: each Short repeats until you press Down",
+                    trailing = { Switch(on, null) }) { on = !on; prefs.ytShortsAuto = on }
+            }
+            item {
                 var on by remember { mutableStateOf(prefs.ytSkipSponsors) }
                 SettingRow(Icons.Rounded.FastForward, "Skip sponsors (SponsorBlock)",
                     if (on) "On: sponsor segments and the like are skipped (categories in the player's ⋮ menu)" else "Off",

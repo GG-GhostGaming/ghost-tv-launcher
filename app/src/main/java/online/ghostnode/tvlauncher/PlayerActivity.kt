@@ -432,8 +432,10 @@ class PlayerActivity : ComponentActivity() {
                 // YouTube: autoplay counts down to its next pick (not with repeat one, or the sleep
                 // timer set to "end of this video"); otherwise the player closes as before.
                 if (shortsMode) {
-                    // A Short: on to the next one (auto-scroll), or round again like the YouTube app.
-                    if (shortsAuto && repeat != 1 && sleepAtMs != -1L) shortGo(1) else if (sleepAtMs == -1L) finish() else { player.seekTo(0); player.play() }
+                    // A Short (as Morphe's "Autoplay Shorts", YouTube's own AUTO_ADVANCE): plays once and
+                    // the next one starts; with a menu or panel open it repeats instead, like the app.
+                    if (shortsAuto && repeat != 1 && sleepAtMs != -1L && !overlayUp) shortGo(1)
+                    else if (sleepAtMs == -1L) finish() else { player.seekTo(0); player.play() }
                     return
                 }
                 if (ytId != null) {
@@ -923,6 +925,11 @@ class PlayerActivity : ComponentActivity() {
     /** A menu or panel is up: Up/Down belong to it, not to the Shorts swipe. */
     private var overlayUp = false
     private val shortsMode get() = ytId != null && shorts.isNotEmpty()
+
+    private fun toggleShortsAuto() {
+        shortsAuto = !shortsAuto; settings.ytShortsAuto = shortsAuto
+        android.widget.Toast.makeText(this, if (shortsAuto) "Autoplay Shorts turned on" else "Autoplay Shorts turned off", android.widget.Toast.LENGTH_SHORT).show()
+    }
 
     private fun shortGo(d: Int) {
         val n = shortsAt + d
@@ -1549,9 +1556,7 @@ class PlayerActivity : ComponentActivity() {
                             Box(Modifier.focusRequester(ccFocus)) { OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { opener = ccFocus; trackDialog = C.TRACK_TYPE_TEXT } }
                             Box(Modifier.focusRequester(audioFocus)) { OsdButton(Icons.Rounded.Audiotrack, "Audio") { opener = audioFocus; trackDialog = C.TRACK_TYPE_AUDIO } }
                             if (shortsMode) OsdButton(if (shortsAuto) Icons.Rounded.SwipeUp else Icons.Rounded.Repeat,
-                                if (shortsAuto) "Auto-scroll is on: the next Short plays" else "Auto-scroll is off: each Short loops", tint = if (shortsAuto) accent else Color.White) {
-                                shortsAuto = !shortsAuto; settings.ytShortsAuto = shortsAuto
-                            }
+                                if (shortsAuto) "Autoplay Shorts · On" else "Autoplay Shorts · Off", tint = if (shortsAuto) accent else Color.White) { toggleShortsAuto() }
                             else if (ytId != null) OsdButton(if (ytAutoplay) Icons.Rounded.PlayCircle else Icons.Rounded.PauseCircleOutline,
                                 if (ytAutoplay) "Autoplay is on" else "Autoplay is off", tint = if (ytAutoplay) accent else Color.White) {
                                 ytAutoplay = !ytAutoplay; settings.ytAutoplay = ytAutoplay
@@ -1656,7 +1661,7 @@ class PlayerActivity : ComponentActivity() {
             Text(buildString {
                 if (ytLike == 1) append("Liked  ·  ")
                 if (ytSubscribed) append("Subscribed  ·  ")
-                append(if (shortsAuto) "Auto-scroll on" else "Loops")
+                append(if (shortsAuto) "Autoplay Shorts on" else "Repeats")
             }, style = osdText.copy(fontSize = 20.sp, color = Color(0x99FFFFFF)))
         }
         Column(Modifier.align(Alignment.CenterEnd).padding(end = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1855,7 +1860,7 @@ class PlayerActivity : ComponentActivity() {
                 when (sub) {
                     null -> {
                         val rows = buildList {
-                            if (shortsMode) add("Auto-scroll Shorts" to (if (shortsAuto) "On" else "Off: each Short loops"))
+                            if (shortsMode) add("Autoplay Shorts" to (if (shortsAuto) "On" else "Off: each Short repeats"))
                             else add("Autoplay" to (if (ytAutoplay) "On" else "Off"))
                             add("Quality" to (if (settings.ytQuality > 0) qName(settings.ytQuality) else "Auto" + (if (playingH > 0) " - ${playingH}p" else "")))
                             if (ytSignedIn) {
@@ -1879,7 +1884,7 @@ class PlayerActivity : ComponentActivity() {
                                             act(if (on) "subscribe" else "unsubscribe") { YouTubePlugin.subscribe(c, ch, on) }; onDone() }
                                         "Skip Sponsors" -> { settings.ytSkipSponsors = !settings.ytSkipSponsors; if (!settings.ytSkipSponsors) ytSegments = emptyList(); onDone() }
                                         "More videos" -> { onDone(); onMore() }
-                                        "Auto-scroll Shorts" -> { shortsAuto = !shortsAuto; settings.ytShortsAuto = shortsAuto; onDone() }
+                                        "Autoplay Shorts" -> { toggleShortsAuto(); onDone() }
                                         "Autoplay" -> { ytAutoplay = !ytAutoplay; settings.ytAutoplay = ytAutoplay; onDone() }
                                         else -> onDone()
                                     } }
