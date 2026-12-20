@@ -311,3 +311,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 191: upright-4K experiment: the picture keeps the video's real upright shape (190's was stretched: the driver reports the landscape size it was told).
 - Build 192: same as 191 (191's CI failed downloading Gradle dependencies: Maven Central returned 429 Too Many Requests).
 - Build 193: upright videos taller than the chip's 2176 (upright 4K/1440p, any shape) now play at full size on the hardware decoder by default: told to the decoder on their side with its compression off, shown at the stream's own shape (checked on screen with a 2160x3840 Short in 192). A video the chip still refuses drops one size for that player only. Quality for upright videos counts by width (1080p = 1080x1920).
+- Build 194: adb hook to measure whether the chip's compression-off is needed for upright videos (default unchanged).

@@ -52,6 +52,8 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
          */
         @Volatile var rotatedHw = true
         @Volatile var enabled = true          // the adb hook's setting; [refused] lasts one player
+        /** Frame compression off for these streams (adb hook upright_compress_off, to measure whether it's needed). */
+        @Volatile var compressOff = true
         fun load(ctx: Context) { logVendor(); rotatedHw = enabled
             ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("rotated_hw_try").apply() }
         fun refused(ctx: Context) { rotatedHw = false }
@@ -107,13 +109,13 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
                 if (rotatedHw && h > MAX_H) {
                     // The chip stores frames compressed; locking a buffer "for compress header" is what
                     // failed for 2160x3840 (build 187). Its own switch to store them plain:
-                    mf.setInteger("vendor.realtek.disable-compress", 1)
+                    if (compressOff) mf.setInteger("vendor.realtek.disable-compress", 1)
                     // Starting straight at an upright size, the driver refuses the setup (build 189):
                     // tell it the size on its side; the picture keeps the real shape (PlayerActivity).
                     val fw = mf.getInteger(android.media.MediaFormat.KEY_WIDTH); val fh = mf.getInteger(android.media.MediaFormat.KEY_HEIGHT)
                     if (toldSideways(fw, fh)) { mf.setInteger(android.media.MediaFormat.KEY_WIDTH, fh); mf.setInteger(android.media.MediaFormat.KEY_HEIGHT, fw)
-                        android.util.Log.i("GhostPlayer", "upright: told the decoder ${fh}x$fw (really ${fw}x$fh), compression off") }
-                    else android.util.Log.i("GhostPlayer", "upright stream up to ${w}x$h: compression off")
+                        android.util.Log.i("GhostPlayer", "upright: told the decoder ${fh}x$fw (really ${fw}x$fh), compression ${if (compressOff) "off" else "on"}") }
+                    else android.util.Log.i("GhostPlayer", "upright stream up to ${w}x$h: compression ${if (compressOff) "off" else "on"}")
                 }
                 if (h > MAX_H) {
                     val nw = minOf(MAX_W, maxOf(w, h)); val nh = MAX_H
