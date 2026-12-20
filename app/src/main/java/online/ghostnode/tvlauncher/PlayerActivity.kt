@@ -1396,7 +1396,7 @@ class PlayerActivity : ComponentActivity() {
                                         else -> steps.firstOrNull { it > left + 1 }?.let { System.currentTimeMillis() + it * 60_000L } ?: -1L
                                     }
                             }
-                            OsdButton(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Add to favorites", tint = if (fav) accent else Color.White) {
+                            if (jfMode) OsdButton(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Add to favorites", tint = if (fav) accent else Color.White) {
                                 val f = !fav; fav = f; thread { jf.setFavorite(itemId, f) }
                             }
                             if (item?.trickplay != null) OsdButton(if (thumbs) Icons.Rounded.Image else Icons.Rounded.HideImage, "Episode preview") { thumbs = !thumbs }
@@ -1573,6 +1573,16 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Same menu as the Jellyfin web player's settings cog. */
+    /** "en (original)" -> "English (original)"; makes audio/subtitle rows read like YouTube's. */
+    private fun prettyLang(lang: String?): String? {
+        if (lang.isNullOrBlank()) return null
+        val code = lang.substringBefore(" (").trim()
+        val suffix = lang.substringAfter(" (", "").trim().removeSuffix(")").takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+        val disp = runCatching { Locale.forLanguageTag(code.replace('_', '-')).getDisplayLanguage(Locale.getDefault()) }
+            .getOrNull()?.takeIf { it.isNotBlank() && !it.equals(code, true) } ?: code
+        return (disp + suffix).replaceFirstChar { it.uppercase() }
+    }
+
     @Composable
     private fun SettingsMenu(speed: Float, onSpeed: (Float) -> Unit, onDone: () -> Unit) {
         var sub by remember { mutableStateOf<String?>(null) }
@@ -1592,8 +1602,11 @@ class PlayerActivity : ComponentActivity() {
                 item { Text(sub ?: "Settings", style = osdText.copy(fontSize = 30.sp)) }
                 when (sub) {
                     null -> {
-                        val rows = listOf("Aspect Ratio" to aspects[aspect], "Playback Speed" to spd(speed), "Quality" to qLabel,
-                            "Repeat Mode" to repeats[repeat], "Playback Info" to (if (showInfo) "On" else ""))
+                        val rows = buildList {
+                            add("Aspect Ratio" to aspects[aspect]); add("Playback Speed" to spd(speed))
+                            if (jfMode) add("Quality" to qLabel)
+                            add("Repeat Mode" to repeats[repeat]); add("Playback Info" to (if (showInfo) "On" else ""))
+                        }
                         rows.forEachIndexed { i, (k, v) ->
                             item {
                                 Box(if (i == 0) Modifier.focusRequester(first) else Modifier) {
@@ -1684,8 +1697,7 @@ class PlayerActivity : ComponentActivity() {
                     var firstRow = true
                     groups.forEach { g ->
                         val f = g.getTrackFormat(0)
-                        val name = (f.label ?: f.language?.let { runCatching { Locale(it).displayLanguage }.getOrNull()?.replaceFirstChar { c -> c.uppercase() } })
-                            ?.takeIf { it.isNotBlank() } ?: "Audio"
+                        val name = (f.label?.takeIf { it.isNotBlank() } ?: prettyLang(f.language)) ?: "Audio"
                         if (!seen.add(name)) return@forEach
                         val focusThis = firstRow; firstRow = false
                         item {
@@ -1702,8 +1714,7 @@ class PlayerActivity : ComponentActivity() {
                 } else groups.forEachIndexed { gi, g ->
                     for (t in 0 until g.length) {
                         val f = g.getTrackFormat(t)
-                        val name = listOfNotNull(f.label, f.language?.let { Locale(it).displayLanguage }, f.codecs, f.channelCount.takeIf { it > 0 }?.let { "${it}ch" })
-                            .distinct().joinToString(" · ").ifBlank { "Track ${gi + 1}" }
+                        val name = (f.label?.takeIf { it.isNotBlank() } ?: prettyLang(f.language)) ?: "Track ${gi + 1}"
                         item {
                             Box {
                                 TrackRow(name, g.isTrackSelected(t)) {
