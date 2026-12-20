@@ -227,8 +227,8 @@ private fun ago(s: Long) = when {
 private fun Pill(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
-    val fg = if (focused) Color.Black else TextHi
-    Row(modifier.focusGlow(shape, 1.05f) { focused = it }.clip(shape).background(if (focused) Color.White else Surface2)
+    val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi
+    Row(modifier.focusGlow(shape, 1.05f) { focused = it }.clip(shape).background(if (focused) online.ghostnode.tvlauncher.ui.Palette.highlight else Surface2)
         .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))

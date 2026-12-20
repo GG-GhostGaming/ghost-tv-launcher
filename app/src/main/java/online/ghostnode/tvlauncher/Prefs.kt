@@ -12,6 +12,14 @@ class Prefs(ctx: Context) {
     var accent: Long
         get() = p.getLong("accent", 0xFF8AB4F8)
         set(v) = p.edit().putLong("accent", v).apply()
+    /** Focus ring and selected-row fill (white like Google TV). */
+    var highlight: Long
+        get() = p.getLong("highlight", 0xFFFFFFFF)
+        set(v) = p.edit().putLong("highlight", v).apply()
+    /** Background glow colour; 0 = the accent. */
+    var glowColor: Long
+        get() = p.getLong("glow_color", 0L)
+        set(v) = p.edit().putLong("glow_color", v).apply()
     var clock24h: Boolean
         get() = p.getBoolean("clock24h", false)
         set(v) = p.edit().putBoolean("clock24h", v).apply()

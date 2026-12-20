@@ -20,6 +20,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawOutline
@@ -40,6 +41,21 @@ val TextMid = Color(0xB3E8EAED)
 val TextLo = Color(0x80E8EAED)
 
 val LocalAccent = compositionLocalOf { Color(0xFF8AB4F8) }
+
+/**
+ * Colours from Settings › Appearance beyond the accent: the highlight (focus ring and the
+ * selected row's fill, white by default) and the background glow (null = the accent).
+ * Process-wide so every screen and window follows a change straight away.
+ */
+object Palette {
+    var highlight by mutableStateOf(Color.White)
+    var glow by mutableStateOf<Color?>(null)
+    /** Text and icons on the highlight: black on a light one, white on a dark one. */
+    val onHighlight: Color get() = if (highlight.luminance() > 0.45f) Color.Black else Color.White
+    private var loaded = false
+    fun load(p: online.ghostnode.tvlauncher.Prefs) { highlight = Color(p.highlight); glow = p.glowColor.takeIf { it != 0L }?.let { Color(it) }; loaded = true }
+    fun ensure(ctx: android.content.Context) { if (!loaded) load(online.ghostnode.tvlauncher.Prefs(ctx)) }
+}
 
 /** Look-and-feel options from Settings › Appearance. */
 data class UiOpts(val zoom: Float = 1f, val cardTitles: Boolean = true, val bgStyle: Int = 0)
@@ -68,6 +84,8 @@ object Type {
 
 @Composable
 fun GhostTheme(accent: Color, scale: Float = 1f, ui: UiOpts = UiOpts(), content: @Composable () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    remember { Palette.ensure(ctx) }
     MaterialTheme(
         colorScheme = darkColorScheme(primary = accent, background = Bg, surface = Color(0xFF1B1C21), onSurface = TextHi),
     ) {
@@ -141,7 +159,7 @@ private fun Modifier.focusRing(shape: Shape): Modifier = composed {
     this.drawBehind {
         val a = breath?.value ?: 1f   // read while drawing: the breathing only redraws, never recomposes
         val sw = 3.dp.toPx()
-        drawOutline(outset(shape, 3.dp.toPx() + sw / 2), Color.White.copy(alpha = a), style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+        drawOutline(outset(shape, 3.dp.toPx() + sw / 2), Palette.highlight.copy(alpha = a), style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
     }
 }
 

@@ -119,9 +119,9 @@ fun GeminiTab(prefs: Prefs, jf: Jellyfin) {
                         .background(when { f -> Color.White; sel -> Color(0x40FFFFFF); else -> Color.Transparent })
                         .clickable { cat = c; if (c == GemCat.Ask) SystemActions.openGemini(ctx) }.padding(horizontal = 24.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Icon(c.icon, null, tint = if (f) Color.Black else TextHi, modifier = Modifier.size(34.dp))
+                        Icon(c.icon, null, tint = if (f) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi, modifier = Modifier.size(34.dp))
                         Spacer(Modifier.width(16.dp))
-                        Text(c.label, style = Type.tab.copy(color = if (f) Color.Black else TextHi, fontSize = 28.sp))
+                        Text(c.label, style = Type.tab.copy(color = if (f) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi, fontSize = 28.sp))
                     }
                 }
             }

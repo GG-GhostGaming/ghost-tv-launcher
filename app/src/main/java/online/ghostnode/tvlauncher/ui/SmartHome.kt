@@ -78,8 +78,8 @@ private fun Chip(icon: ImageVector, label: String, selected: Boolean, modifier: 
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
     val accent = LocalAccent.current
-    val bg = when { focused -> Color.White; selected -> accent.copy(alpha = 0.3f); else -> Surface2 }
-    val fg = if (focused) Color.Black else TextHi
+    val bg = when { focused -> online.ghostnode.tvlauncher.ui.Palette.highlight; selected -> accent.copy(alpha = 0.3f); else -> Surface2 }
+    val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi
     Row(modifier.focusGlow(shape, 1.05f) { focused = it }.clip(shape).background(bg)
         .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -294,10 +294,10 @@ private fun Stepper(label: String, value: String, modifier: Modifier, minus: () 
 private fun StepButton(label: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
-    Box(Modifier.focusGlow(shape, 1.05f) { focused = it }.clip(shape).background(if (focused) Color.White else Surface2)
+    Box(Modifier.focusGlow(shape, 1.05f) { focused = it }.clip(shape).background(if (focused) online.ghostnode.tvlauncher.ui.Palette.highlight else Surface2)
         .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-        Text(label, style = Type.label.copy(color = if (focused) Color.Black else TextHi))
+        Text(label, style = Type.label.copy(color = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi))
     }
 }
 
@@ -305,8 +305,8 @@ private fun StepButton(label: String, onClick: () -> Unit) {
 private fun DialogButton(icon: ImageVector, label: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
-    val fg = if (focused) Color.Black else TextHi
-    Row(modifier.focusGlow(shape, 1.05f) { focused = it }.clip(shape).background(if (focused) Color.White else Surface2)
+    val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi
+    Row(modifier.focusGlow(shape, 1.05f) { focused = it }.clip(shape).background(if (focused) online.ghostnode.tvlauncher.ui.Palette.highlight else Surface2)
         .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = fg, modifier = Modifier.size(22.dp))

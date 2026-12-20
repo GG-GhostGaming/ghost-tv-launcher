@@ -576,12 +576,12 @@ private fun VolumeRow() {
             am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0); sync()
         }
         .padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-        val fg = if (focused) Color.Black else TextHi
+        val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi
         Icon(if (muted || vol == 0) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, null, tint = fg, modifier = Modifier.size(28.dp))
         Spacer(Modifier.width(16.dp))
         Box(Modifier.weight(1f).height(8.dp).clip(CircleShape).background(if (focused) Color(0x33000000) else Color(0x33FFFFFF))) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(if (muted) 0f else vol / max.toFloat()).clip(CircleShape)
-                .background(if (focused) Color.Black else accent))
+                .background(if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else accent))
         }
         Spacer(Modifier.width(16.dp))
         Text(if (muted) "Muted" else "$vol", style = Type.label.copy(color = fg), modifier = Modifier.widthIn(min = 54.dp))
@@ -595,7 +595,7 @@ private fun Chip(icon: ImageVector, label: String, onClick: () -> Unit) {
     Row(Modifier.focusGlow(RoundedCornerShape(50), 1.05f) { focused = it }.background(if (focused) Color(0xFFE3F1FF) else TileBg)
         .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        val fg = if (focused) Color.Black else TextHi
+        val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi
         Icon(icon, null, tint = fg, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(8.dp))
         Text(label, style = Type.label.copy(color = fg))
@@ -759,7 +759,7 @@ private fun DetailButton(icon: ImageVector, label: String, onClick: () -> Unit) 
         .background(if (focused) Color(0xFFE3F1FF) else TileBg)
         .clickable(interactionSource = null, indication = null, onClick = onClick).padding(horizontal = 28.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        val fg = if (focused) Color.Black else TextHi
+        val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi
         Icon(icon, null, tint = fg, modifier = Modifier.size(32.dp))
         Spacer(Modifier.width(18.dp))
         Text(label, style = Type.label.copy(color = fg, fontSize = 26.sp))
@@ -878,7 +878,7 @@ private fun MediaButton(icon: ImageVector, label: String, big: Boolean = false, 
     val size = if (big) 60.dp else 50.dp
     Box(Modifier.size(size).focusGlow(CircleShape, 1.1f) { f = it }.background(if (f) Color(0xFFE3F1FF) else Color(0xFF3A414B))
         .clickable(interactionSource = null, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = if (f) Color.Black else TextHi, modifier = Modifier.size(if (big) 34.dp else 28.dp))
+        Icon(icon, label, tint = if (f) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi, modifier = Modifier.size(if (big) 34.dp else 28.dp))
     }
 }
 

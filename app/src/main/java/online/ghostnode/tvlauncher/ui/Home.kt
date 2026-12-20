@@ -177,7 +177,7 @@ fun HomeRoot(prefs: Prefs, refreshKey: Int, tabRequest: Pair<String, Long>?, onO
 
 @Composable
 private fun DefaultBackdrop() {
-    val a = LocalAccent.current
+    val a = Palette.glow ?: LocalAccent.current
     when (LocalUi.current.bgStyle) {
         1 -> Box(Modifier.fillMaxSize().background(Bg))
         2 -> Box(Modifier.fillMaxSize().background(Color.Black))
@@ -276,8 +276,8 @@ private fun TopBar(prefs: Prefs, jf: Jellyfin, tab: Tab, homeTabFocus: FocusRequ
 @Composable
 private fun PillButton(label: String, selected: Boolean, icon: ImageVector? = null, modifier: Modifier = Modifier, onFocus: (Boolean) -> Unit = {}, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val bg = when { focused -> Color.White; selected -> Color(0x40FFFFFF); else -> Color.Transparent }
-    val fg = if (focused) Color.Black else TextHi
+    val bg = when { focused -> online.ghostnode.tvlauncher.ui.Palette.highlight; selected -> Color(0x40FFFFFF); else -> Color.Transparent }
+    val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi
     Row(modifier.height(72.dp).focusGlow(RoundedCornerShape(50), 1.04f) { focused = it; onFocus(it) }.background(bg)
         .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = if (icon != null) 28.dp else 32.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -289,9 +289,9 @@ private fun PillButton(label: String, selected: Boolean, icon: ImageVector? = nu
 @Composable
 private fun PillIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.08f) { focused = it }.background(if (focused) Color.White else Color.Transparent)
+    Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.08f) { focused = it }.background(if (focused) online.ghostnode.tvlauncher.ui.Palette.highlight else Color.Transparent)
         .clickable(interactionSource = null, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, desc, tint = if (focused) Color.Black else TextHi, modifier = Modifier.size(34.dp))
+        Icon(icon, desc, tint = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi, modifier = Modifier.size(34.dp))
     }
 }
 

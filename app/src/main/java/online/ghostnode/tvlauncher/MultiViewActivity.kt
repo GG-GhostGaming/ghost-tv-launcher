@@ -859,9 +859,9 @@ private fun PanelMenu(st: MvState, slot: Int, inputs: List<Hdmi>, onDone: () -> 
 private fun MenuRow(icon: ImageVector, label: String, sub: String?, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(16.dp)
-    val fg = if (focused) Color.Black else TextHi
+    val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi
     Row(modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.clip(shape)
-        .background(if (focused) Color.White else Color(0x14FFFFFF))
+        .background(if (focused) online.ghostnode.tvlauncher.ui.Palette.highlight else Color(0x14FFFFFF))
         .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = fg, modifier = Modifier.size(28.dp))

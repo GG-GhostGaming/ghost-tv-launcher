@@ -21,6 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
@@ -94,15 +97,15 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
 private fun SettingRow(icon: ImageVector, title: String, sub: String? = null, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
-    Row(Modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.background(if (focused) Color.White else Surface2)
+    Row(Modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.background(if (focused) online.ghostnode.tvlauncher.ui.Palette.highlight else Surface2)
         .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = 22.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        val fg = if (focused) Color.Black else TextHi
+        val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi
         Icon(icon, null, tint = fg, modifier = Modifier.size(28.dp))
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = Type.label.copy(color = fg))
-            if (sub != null) Text(sub, style = Type.small.copy(color = if (focused) Color(0xAA000000) else TextMid))
+            if (sub != null) Text(sub, style = Type.small.copy(color = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight.copy(alpha = 0.67f) else TextMid))
         }
         trailing?.invoke()
     }
@@ -569,17 +572,15 @@ private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit, onPickPicture
     var avatar by remember { mutableIntStateOf(prefs.avatarSource) }
     var player by remember { mutableLongStateOf(prefs.playerAccent) }
     var accent by remember { mutableLongStateOf(prefs.accent) }
+    var highlight by remember { mutableLongStateOf(prefs.highlight) }
+    var glow by remember { mutableLongStateOf(prefs.glowColor) }
+    val highlightColors = listOf(0xFFFFFFFF, 0xFF8AB4F8, 0xFFFDD663, 0xFF81C995, 0xFFF28B82, 0xFFFF8BCB, 0xFFA142F4, 0xFF78D9EC)
     LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
-        item { Text("Accent color", style = Type.rowTitle) }
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(8.dp)) {
-                items(colors) { c ->
-                    Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.15f).background(Color(c))
-                        .then(if (accent == c) Modifier.border(4.dp, Color.Black, CircleShape) else Modifier)
-                        .clickable { prefs.accent = c; accent = c; onAccent(c) })
-                }
-            }
-        }
+        item { ColorChoice("Accent color", "Buttons, progress, the glow behind Home", colors, accent) { c -> prefs.accent = c; accent = c; onAccent(c) } }
+        item { ColorChoice("Highlight color", "The ring around what's selected, and the selected row", highlightColors, highlight) { c ->
+            prefs.highlight = c; highlight = c; Palette.highlight = Color(c) } }
+        item { ColorChoice("Background glow", "The glow behind Home (with Background: Accent glow)", listOf(0L) + colors, glow, followLabel = "Same as accent") { c ->
+            prefs.glowColor = c; glow = c; Palette.glow = c.takeIf { it != 0L }?.let { Color(it) } } }
         item {
             SettingRow(Icons.Rounded.ZoomOutMap, "Screen size", "$scale% · select to change (100% = Google TV size)") {
                 scale = if (scale >= 120) 80 else scale + 5; prefs.uiScale = scale; UiState.bump()
@@ -607,21 +608,79 @@ private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit, onPickPicture
             }
         }
         item { SettingRow(Icons.Rounded.AddPhotoAlternate, "Choose your own picture", "From the TV's storage or a USB drive") { onPickPicture() } }
-        item { Text("Player colour", style = Type.rowTitle) }
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(8.dp)) {
-                items(playerColors) { c ->
-                    Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.15f).background(Color(c))
-                        .then(if (player == c) Modifier.border(4.dp, Color.Black, CircleShape) else Modifier)
-                        .clickable { prefs.playerAccent = c; player = c })
-                }
-            }
-        }
+        item { ColorChoice("Player colour", "The video player's progress bar and buttons", playerColors, player) { c -> prefs.playerAccent = c; player = c } }
         item {
             SettingRow(Icons.Rounded.Schedule, "24-hour clock", if (clock) "On" else "Off", trailing = { Switch(clock, null) }) {
                 clock = !clock; prefs.clock24h = clock; UiState.bump()
             }
         }
+    }
+}
+
+/**
+ * A colour setting: a row of swatches and a Custom swatch (rainbow). Custom opens hue,
+ * saturation and brightness rows underneath, each changed with Left/Right on the remote,
+ * applied as you go. [followLabel]: a swatch for 0 ("Same as accent"), drawn hatched.
+ */
+@Composable
+private fun ColorChoice(title: String, sub: String, swatches: List<Long>, current: Long, followLabel: String? = null, onPick: (Long) -> Unit) {
+    var custom by remember { mutableStateOf(false) }
+    val isCustom = current != 0L && current !in swatches
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = Type.rowTitle)
+        Text(if (current == 0L && followLabel != null) "$sub · $followLabel" else if (isCustom) "$sub · Custom #${"%06X".format(current and 0xFFFFFF)}" else sub, style = Type.small)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(8.dp)) {
+            items(swatches) { c ->
+                val fill = if (c == 0L) Modifier.background(Brush.linearGradient(listOf(LocalAccent.current, Surface2))) else Modifier.background(Color(c))
+                Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.15f).then(fill)
+                    .then(if (current == c) Modifier.border(4.dp, Color.Black, CircleShape) else Modifier)
+                    .clickable { custom = false; onPick(c) })
+            }
+            item {
+                Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.15f)
+                    .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
+                    .then(if (isCustom) Modifier.border(4.dp, Color.Black, CircleShape) else Modifier)
+                    .clickable { custom = !custom }, contentAlignment = Alignment.Center) {
+                    if (isCustom) Box(Modifier.size(30.dp).clip(CircleShape).background(Color(current)))
+                }
+            }
+        }
+        if (custom) {
+            val hsv = remember(current) { FloatArray(3).also { android.graphics.Color.colorToHSV((if (current == 0L) 0xFF8AB4F8 else current).toInt(), it) } }
+            fun set(i: Int, v: Float) { hsv[i] = v; onPick(android.graphics.Color.HSVToColor(hsv).toLong() and 0xFFFFFFFFL) }
+            SliderRow("Hue", hsv[0] / 360f, Brush.horizontalGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red))) { set(0, (it * 360f).coerceIn(0f, 359.9f)) }
+            SliderRow("Saturation", hsv[1], Brush.horizontalGradient(listOf(Color.White, Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 1f, 1f)))))) { set(1, it) }
+            SliderRow("Brightness", hsv[2], Brush.horizontalGradient(listOf(Color.Black, Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], hsv[1], 1f)))))) { set(2, it) }
+        }
+    }
+}
+
+/** A 0..1 value changed with Left/Right (5% a press), drawn as a bar over [track]. */
+@Composable
+private fun SliderRow(label: String, value: Float, track: Brush, onChange: (Float) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(14.dp)
+    Row(Modifier.fillMaxWidth().focusGlow(shape, 1.02f) { focused = it }.background(Surface2)
+        .onPreviewKeyEvent { e ->
+            if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (e.key) {
+                androidx.compose.ui.input.key.Key.DirectionLeft -> { onChange((value - 0.05f).coerceIn(0f, 1f)); true }
+                androidx.compose.ui.input.key.Key.DirectionRight -> { onChange((value + 0.05f).coerceIn(0f, 1f)); true }
+                else -> false
+            }
+        }
+        .clickable(interactionSource = null, indication = null) {}
+        .padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = Type.label, modifier = Modifier.width(150.dp))
+        Row(Modifier.weight(1f).height(26.dp).clip(RoundedCornerShape(9.dp)).background(track), verticalAlignment = Alignment.CenterVertically) {
+            val v = value.coerceIn(0.001f, 0.999f)
+            Spacer(Modifier.weight(v))
+            Box(Modifier.width(6.dp).fillMaxHeight().background(Color.White).border(1.dp, Color.Black))
+            Spacer(Modifier.weight(1f - v))
+        }
+        Spacer(Modifier.width(16.dp))
+        Text("${(value * 100).toInt()}%", style = Type.small, modifier = Modifier.width(56.dp))
+        if (focused) Text("◀ ▶", style = Type.small)
     }
 }
 
@@ -759,9 +818,9 @@ private fun OrderList(all: List<online.ghostnode.tvlauncher.HomeLayout.Entry>, o
 @Composable
 private fun MoveButton(icon: ImageVector, desc: String, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
-    Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.1f) { f = it }.background(if (f) Color.White else Surface2)
+    Box(Modifier.size(64.dp).focusGlow(CircleShape, 1.1f) { f = it }.background(if (f) online.ghostnode.tvlauncher.ui.Palette.highlight else Surface2)
         .clickable(interactionSource = null, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, desc, tint = if (f) Color.Black else TextHi, modifier = Modifier.size(34.dp))
+        Icon(icon, desc, tint = if (f) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi, modifier = Modifier.size(34.dp))
     }
 }
 
