@@ -312,6 +312,10 @@ class Prefs(ctx: Context) {
     var ytAutoplay: Boolean
         get() = p.getBoolean("yt_autoplay", true)
         set(v) = p.edit().putBoolean("yt_autoplay", v).apply()
+    /** YouTube Shorts: when a Short ends, the next one plays (off = it loops, as in the YouTube app). */
+    var ytShortsAuto: Boolean
+        get() = p.getBoolean("yt_shorts_auto", true)
+        set(v) = p.edit().putBoolean("yt_shorts_auto", v).apply()
     /** Show the YouTube row (browse) on Home. */
     var ytHome: Boolean
         get() = p.getBoolean("yt_home", true)

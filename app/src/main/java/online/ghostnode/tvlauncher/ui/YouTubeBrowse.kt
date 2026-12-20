@@ -118,7 +118,7 @@ fun YtBrowseTile(modifier: Modifier = Modifier, onFocus: () -> Unit = {}, onClic
 
 private enum class YtTab(val label: String, val kind: String) {
     Home("Home", "home"), Subs("Subscriptions", "subscriptions"), Trending("Trending", "trending"),
-    History("History", "history"), Search("Search", "search")
+    Shorts("Shorts", "shorts"), History("History", "history"), Search("Search", "search")
 }
 
 /** Full-screen YouTube: Home, Subscriptions, Trending, History, Search; rows load more at their end. */
@@ -206,7 +206,13 @@ fun YouTubeBrowseScreen(startTab: String?, onBack: () -> Unit) {
                 error != null -> Text(error ?: "", style = Type.body.copy(color = TextMid, fontSize = 22.sp), modifier = Modifier.padding(start = 116.dp, top = 40.dp))
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = 300.dp)) {
                     itemsIndexed(shown, key = { i, r -> "$i:${r.optString("title")}:${tab.kind}:$searched" }) { _, row ->
-                        YtRow(row, onFocusVideo = { backdrop = ytBackdrop(it) }) { v -> PlayerActivity.startYouTube(ctx, v.optString("id")) }
+                        YtRow(row, allShorts = tab == YtTab.Shorts, onFocusVideo = { backdrop = ytBackdrop(it) }) { v, list ->
+                            // A Short opens the Shorts player with the row's Shorts to swipe through (the feed follows).
+                            if (v.optBoolean("shorts") || tab == YtTab.Shorts) {
+                                val ss = list.filter { it.optBoolean("shorts") || tab == YtTab.Shorts }.map { JSONObject(it.toString()).put("shorts", true) }
+                                PlayerActivity.startShorts(ctx, ss, ss.indexOfFirst { it.optString("id") == v.optString("id") }.coerceAtLeast(0))
+                            } else PlayerActivity.startYouTube(ctx, v.optString("id"))
+                        }
                     }
                 }
             }
@@ -217,7 +223,7 @@ fun YouTubeBrowseScreen(startTab: String?, onBack: () -> Unit) {
 
 /** A row of videos; at its end, "More" loads the next page of the same row. */
 @Composable
-private fun YtRow(row: JSONObject, onFocusVideo: (JSONObject) -> Unit, onPlay: (JSONObject) -> Unit) {
+private fun YtRow(row: JSONObject, allShorts: Boolean = false, onFocusVideo: (JSONObject) -> Unit, onPlay: (JSONObject, List<JSONObject>) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var items by remember(row) { mutableStateOf(ytItems(row)) }
@@ -228,7 +234,7 @@ private fun YtRow(row: JSONObject, onFocusVideo: (JSONObject) -> Unit, onPlay: (
         if (title.isNotBlank()) Text(title, style = Type.rowTitle.copy(fontSize = 24.sp, color = TextHi), modifier = Modifier.padding(start = 116.dp, top = 18.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 116.dp, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
             itemsIndexed(items, key = { i, v -> "$i:${v.optString("id")}" }) { _, v ->
-                YtCard(v, onFocus = { onFocusVideo(v) }) { onPlay(v) }
+                YtCard(if (allShorts) v.put("shorts", true) else v, onFocus = { onFocusVideo(v) }) { onPlay(v, items) }
             }
             more?.let { key ->
                 item(key = "more") {

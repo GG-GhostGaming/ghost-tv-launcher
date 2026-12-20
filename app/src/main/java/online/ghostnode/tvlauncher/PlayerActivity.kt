@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -97,6 +98,15 @@ class PlayerActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK), opts)
         }
         /** A YouTube video, through the YouTube plugin, in this same player (full screen). */
+        /** YouTube Shorts: [list] (Shorts, as the plugin gives them) from [at]; Up/Down move through them. */
+        fun startShorts(ctx: Context, list: List<org.json.JSONObject>, at: Int) {
+            val v = list.getOrNull(at) ?: return
+            stopAll()
+            val opts = android.app.ActivityOptions.makeBasic().toBundle().apply { putInt("android.activity.windowingMode", 1) }
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
+                .putExtra("yt", v.optString("id")).putExtra("yt_shorts", org.json.JSONArray(list).toString()).putExtra("yt_shorts_at", at)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK), opts)
+        }
         fun startYouTube(ctx: Context, videoId: String, startMs: Long = 0) {
             stopAll()
             val opts = android.app.ActivityOptions.makeBasic().toBundle().apply { putInt("android.activity.windowingMode", 1) }
@@ -336,6 +346,10 @@ class PlayerActivity : ComponentActivity() {
         testUrl = intent.getStringExtra("test_url")
         // A YouTube video (YouTube plugin): nothing reported to Jellyfin either.
         ytId = intent.getStringExtra("yt")
+        intent.getStringExtra("yt_shorts")?.let { s -> runCatching {
+            val a = org.json.JSONArray(s); for (k in 0 until a.length()) a.optJSONObject(k)?.let { shorts.add(it) }
+            shortsAt = intent.getIntExtra("yt_shorts_at", 0).coerceIn(0, (shorts.size - 1).coerceAtLeast(0))
+        } }
         itemId = when {
             testUrl != null -> "test"
             ytId != null -> "yt:$ytId"
@@ -377,6 +391,7 @@ class PlayerActivity : ComponentActivity() {
             override fun onRenderedFirstFrame() {
                 Log.i(TAG, "first frame on screen${if (preparedAt > 0) " ${android.os.SystemClock.elapsedRealtime() - preparedAt}ms after prepare" else ""}")
                 releaseHold()
+                shortFrame = true
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 // Nothing to wait for without a picture.
@@ -416,6 +431,11 @@ class PlayerActivity : ComponentActivity() {
                 if (state != Player.STATE_ENDED) return
                 // YouTube: autoplay counts down to its next pick (not with repeat one, or the sleep
                 // timer set to "end of this video"); otherwise the player closes as before.
+                if (shortsMode) {
+                    // A Short: on to the next one (auto-scroll), or round again like the YouTube app.
+                    if (shortsAuto && repeat != 1 && sleepAtMs != -1L) shortGo(1) else if (sleepAtMs == -1L) finish() else { player.seekTo(0); player.play() }
+                    return
+                }
                 if (ytId != null) {
                     if (ytAutoplay && ytNext != null && repeat != 1 && sleepAtMs != -1L) { ytEnded = true; osd = false; Log.i(TAG, "autoplay: up next ${ytNext?.optString("id")}") }
                     else finish()
@@ -429,7 +449,8 @@ class PlayerActivity : ComponentActivity() {
         })
         // Last used player settings (Settings cog), remembered across videos and updates.
         settings = prefs
-        ytAutoplay = prefs.ytAutoplay
+        ytAutoplay = prefs.ytAutoplay; shortsAuto = prefs.ytShortsAuto
+        if (shortsMode && shorts.size - shortsAt <= 3) loadMoreShorts()
         aspect = prefs.playerAspect; quality = prefs.playerQuality; repeat = prefs.playerRepeat; showInfo = prefs.playerInfo
         if (repeat == 1 || testUrl != null) player.repeatMode = Player.REPEAT_MODE_ONE
         player.setPlaybackSpeed(prefs.playerSpeed)
@@ -512,6 +533,12 @@ class PlayerActivity : ComponentActivity() {
             // Remote / Google Home remote next & previous: the next / previous episode.
             KeyEvent.KEYCODE_MEDIA_NEXT -> { if (once) nextEpisode?.let { switchTo(it) }; return true }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (once) { val p = prevEpisode; if (p == null || player.currentPosition > 5000) player.seekTo(0) else switchTo(p) }; return true }
+        }
+        // Shorts: Down = swipe up to the next Short, Up = back to the one before (controls hidden).
+        if (shortsMode && !osd && !overlayUp && event.keyCode in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN)) {
+            if (event.action == KeyEvent.ACTION_DOWN && once)
+                shortGo(if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) 1 else -1)
+            return true
         }
         if ((upNextShown || skipShown || ytEnded) && !osd) return super.dispatchKeyEvent(event)
         if (!osd && event.action == KeyEvent.ACTION_DOWN) {
@@ -883,6 +910,48 @@ class PlayerActivity : ComponentActivity() {
     private var ytNext by mutableStateOf<org.json.JSONObject?>(null)
     private var ytEnded by mutableStateOf(false)
     private var ytAutoplay by mutableStateOf(true)
+
+    // ---- YouTube Shorts: a vertical queue; Up/Down are the app's swipes, a Short loops or moves on ----
+    private val shorts = androidx.compose.runtime.mutableStateListOf<org.json.JSONObject>()
+    private var shortsAt by mutableIntStateOf(0)
+    private var shortsMore: String? = null          // the plugin's key for the next page of the Shorts feed
+    @Volatile private var shortsLoading = false
+    private var shortsFeedTried = false
+    private var shortDir by mutableIntStateOf(0)    // the last swipe: 1 next (slides up from below), -1 previous
+    private var shortFrame by mutableStateOf(true)  // the new Short's picture is on screen (the slide-in still covers it until then)
+    private var shortsAuto by mutableStateOf(true)
+    /** A menu or panel is up: Up/Down belong to it, not to the Shorts swipe. */
+    private var overlayUp = false
+    private val shortsMode get() = ytId != null && shorts.isNotEmpty()
+
+    private fun shortGo(d: Int) {
+        val n = shortsAt + d
+        if (n < 0) return
+        if (n >= shorts.size) { loadMoreShorts(); android.widget.Toast.makeText(this, if (shortsLoading) "Loading more Shorts…" else "No more Shorts", android.widget.Toast.LENGTH_SHORT).show(); return }
+        Log.i(TAG, "shorts: ${if (d > 0) "next" else "previous"} ${n + 1}/${shorts.size}")
+        shortDir = d; shortFrame = false; shortsAt = n
+        playYtVideo(shorts[n].optString("id"))
+        if (shorts.size - n <= 3) loadMoreShorts()
+    }
+
+    /** More Shorts at the end of the queue: the Shorts feed, page by page. */
+    private fun loadMoreShorts() {
+        if (shortsLoading || (shortsFeedTried && shortsMore == null)) return
+        shortsLoading = true
+        val c = applicationContext; val key = shortsMore
+        thread(name = "shorts") {
+            val r = runCatching { if (key != null) YouTubePlugin.browse(c, "more", key) else YouTubePlugin.browse(c, "shorts") }.getOrNull()
+            val rows = r?.let { online.ghostnode.tvlauncher.ui.ytRows(it) }.orEmpty()
+            val got = rows.flatMap { online.ghostnode.tvlauncher.ui.ytItems(it) }.filter { !it.optBoolean("live") }
+            runOnUiThread {
+                shortsFeedTried = true; shortsLoading = false
+                shortsMore = rows.firstOrNull()?.optString("more")?.takeIf { it.isNotBlank() }
+                val have = shorts.map { it.optString("id") }.toHashSet()
+                got.filter { have.add(it.optString("id")) }.forEach { shorts.add(it.put("shorts", true)) }
+                Log.i(TAG, "shorts: ${got.size} more (queue ${shorts.size})${if (r?.has("error") == true) " error ${r.optString("error")}" else ""}")
+            }
+        }
+    }
     // Your YouTube account's view of this video (needs sign-in): like status 0/1 like/2 dislike.
     private var ytLike by mutableStateOf(0)
     private var ytSubscribed by mutableStateOf(false)
@@ -1336,6 +1405,7 @@ class PlayerActivity : ComponentActivity() {
 
         val chapters = if (jfMode) item?.chapters.orEmpty() else ytChapters
         var ytPanel by remember { mutableStateOf(false) }
+        SideEffect { overlayUp = ytPanel || trackDialog != null }
         // Quick settings / app switcher up: shrink the picture into the space they leave.
         // Animated straight on the view's scale and position each frame (no recomposition,
         // no relayout, so the video surface keeps its size and just moves).
@@ -1369,6 +1439,7 @@ class PlayerActivity : ComponentActivity() {
                 v.resizeMode = if (portrait) AspectRatioFrameLayout.RESIZE_MODE_FIT else when (aspect) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
             }, modifier = Modifier.fillMaxSize())
             if (showInfo) PlaybackInfo(item, Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 150.dp))
+            if (shortsMode) ShortsOverlay(pos, dur, maxHeight)
 
             seekFlash?.let { s ->
                 Text(s, style = TextStyle(color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Medium),
@@ -1477,11 +1548,15 @@ class PlayerActivity : ComponentActivity() {
                             if (item?.trickplay != null) OsdButton(if (thumbs) Icons.Rounded.Image else Icons.Rounded.HideImage, "Episode preview") { thumbs = !thumbs }
                             Box(Modifier.focusRequester(ccFocus)) { OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { opener = ccFocus; trackDialog = C.TRACK_TYPE_TEXT } }
                             Box(Modifier.focusRequester(audioFocus)) { OsdButton(Icons.Rounded.Audiotrack, "Audio") { opener = audioFocus; trackDialog = C.TRACK_TYPE_AUDIO } }
-                            if (ytId != null) OsdButton(if (ytAutoplay) Icons.Rounded.PlayCircle else Icons.Rounded.PauseCircleOutline,
+                            if (shortsMode) OsdButton(if (shortsAuto) Icons.Rounded.SwipeUp else Icons.Rounded.Repeat,
+                                if (shortsAuto) "Auto-scroll is on: the next Short plays" else "Auto-scroll is off: each Short loops", tint = if (shortsAuto) accent else Color.White) {
+                                shortsAuto = !shortsAuto; settings.ytShortsAuto = shortsAuto
+                            }
+                            else if (ytId != null) OsdButton(if (ytAutoplay) Icons.Rounded.PlayCircle else Icons.Rounded.PauseCircleOutline,
                                 if (ytAutoplay) "Autoplay is on" else "Autoplay is off", tint = if (ytAutoplay) accent else Color.White) {
                                 ytAutoplay = !ytAutoplay; settings.ytAutoplay = ytAutoplay
                             }
-                            if (ytId != null && (ytRows?.length() ?: 0) > 0) OsdButton(Icons.Rounded.VideoLibrary, "More videos") { ytPanel = true }
+                            if (ytId != null && !shortsMode && (ytRows?.length() ?: 0) > 0) OsdButton(Icons.Rounded.VideoLibrary, "More videos") { ytPanel = true }
                             if (ytId != null) Box(Modifier.focusRequester(ytFocus)) { OsdButton(Icons.Rounded.MoreVert, "YouTube") { opener = ytFocus; trackDialog = -2 } }
                             // Picture in picture: this video small over an HDMI input (not in Multiview).
                             if (pipAllowed()) OsdButton(Icons.Rounded.PictureInPictureAlt, "Picture on picture") { askPip() }
@@ -1496,7 +1571,7 @@ class PlayerActivity : ComponentActivity() {
                 player.seekTo(seg.endMs)
             }
             val yn = ytNext
-            if (ytEnded && yn != null && trackDialog == null && !ytPanel)
+            if (ytEnded && yn != null && trackDialog == null && !ytPanel && !shortsMode)
                 YtUpNextCard(yn, Modifier.align(Alignment.BottomEnd).padding(end = 60.dp, bottom = 60.dp),
                     onPlay = { Log.i(TAG, "autoplay: playing ${yn.optString("id")}"); playYtVideo(yn.optString("id")) },
                     onCancel = { ytEnded = false; Log.i(TAG, "autoplay: cancelled"); osd = true })
@@ -1543,6 +1618,53 @@ class PlayerActivity : ComponentActivity() {
                     UpNextButton("Hide", Modifier, onHide)
                 }
             }
+        }
+    }
+
+    /**
+     * Shorts around the tall picture: the swipe slide-in (the next Short's still slides up from
+     * below, or down from above, and stays until its first frame), title, channel and likes on
+     * the right, a thin progress line under the picture, and the Up/Down hint.
+     */
+    @Composable
+    private fun BoxWithConstraintsScope.ShortsOverlay(pos: Long, dur: Long, h: androidx.compose.ui.unit.Dp) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val w = h * 9f / 16f
+        val v = shorts.getOrNull(shortsAt) ?: return
+        val slide = remember { androidx.compose.animation.core.Animatable(0f) }
+        LaunchedEffect(shortsAt) {
+            if (shortDir != 0) { slide.snapTo(shortDir.toFloat()); slide.animateTo(0f, tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+        }
+        val hPx = with(androidx.compose.ui.platform.LocalDensity.current) { h.toPx() }
+        if (!shortFrame || slide.value != 0f) Box(Modifier.align(Alignment.Center).size(w, h)
+            .graphicsLayer { translationY = slide.value * hPx }.background(Color.Black)) {
+            coil.compose.AsyncImage(model = coil.request.ImageRequest.Builder(ctx).data("https://i.ytimg.com/vi/${v.optString("id")}/oar2.jpg").size(540, 960).build(),
+                contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        // Progress, under the picture (Shorts show no seek bar).
+        if (dur > 0) Box(Modifier.align(Alignment.BottomCenter).width(w).height(4.dp).background(Color(0x55FFFFFF))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth((pos.toFloat() / dur).coerceIn(0f, 1f)).background(Color(0xFFFF0033)))
+        }
+        if (osd) return
+        Column(Modifier.align(Alignment.BottomStart).padding(start = (maxWidth + w) / 2 + 40.dp, bottom = 80.dp).width(520.dp)) {
+            Text((ytTitle.ifBlank { v.optString("title") }), style = osdText.copy(fontSize = 28.sp, fontWeight = FontWeight.Medium), maxLines = 3,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            (ytAuthor.ifBlank { v.optString("author") }).takeIf { it.isNotBlank() && it != "null" }?.let {
+                Spacer(Modifier.height(8.dp)); Text("@$it".replace("@@", "@"), style = osdText.copy(fontSize = 22.sp, color = Color(0xCCFFFFFF)), maxLines = 1)
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(buildString {
+                if (ytLike == 1) append("Liked  ·  ")
+                if (ytSubscribed) append("Subscribed  ·  ")
+                append(if (shortsAuto) "Auto-scroll on" else "Loops")
+            }, style = osdText.copy(fontSize = 20.sp, color = Color(0x99FFFFFF)))
+        }
+        Column(Modifier.align(Alignment.CenterEnd).padding(end = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Rounded.KeyboardArrowUp, null, tint = if (shortsAt > 0) Color.White else Color(0x44FFFFFF), modifier = Modifier.size(48.dp))
+            Text("${shortsAt + 1}", style = osdText.copy(fontSize = 20.sp, color = Color(0xCCFFFFFF)))
+            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(48.dp))
+            Spacer(Modifier.height(6.dp))
+            Text("OK pause · ⋮ more", style = osdText.copy(fontSize = 16.sp, color = Color(0x88FFFFFF)))
         }
     }
 
@@ -1733,7 +1855,8 @@ class PlayerActivity : ComponentActivity() {
                 when (sub) {
                     null -> {
                         val rows = buildList {
-                            add("Autoplay" to (if (ytAutoplay) "On" else "Off"))
+                            if (shortsMode) add("Auto-scroll Shorts" to (if (shortsAuto) "On" else "Off: each Short loops"))
+                            else add("Autoplay" to (if (ytAutoplay) "On" else "Off"))
                             add("Quality" to (if (settings.ytQuality > 0) qName(settings.ytQuality) else "Auto" + (if (playingH > 0) " - ${playingH}p" else "")))
                             if (ytSignedIn) {
                                 add("Like" to (if (ytLike == 1) "Liked" else ""))
@@ -1756,6 +1879,7 @@ class PlayerActivity : ComponentActivity() {
                                             act(if (on) "subscribe" else "unsubscribe") { YouTubePlugin.subscribe(c, ch, on) }; onDone() }
                                         "Skip Sponsors" -> { settings.ytSkipSponsors = !settings.ytSkipSponsors; if (!settings.ytSkipSponsors) ytSegments = emptyList(); onDone() }
                                         "More videos" -> { onDone(); onMore() }
+                                        "Auto-scroll Shorts" -> { shortsAuto = !shortsAuto; settings.ytShortsAuto = shortsAuto; onDone() }
                                         "Autoplay" -> { ytAutoplay = !ytAutoplay; settings.ytAutoplay = ytAutoplay; onDone() }
                                         else -> onDone()
                                     } }

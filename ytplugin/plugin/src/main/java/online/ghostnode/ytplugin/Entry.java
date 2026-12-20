@@ -252,6 +252,7 @@ public final class Entry {
                 case "subscriptions": add(groups, cs.getSubscriptions()); break;
                 case "history": add(groups, cs.getHistory()); break;
                 case "trending": addAll(groups, cs.getTrendingObserve().blockingFirst()); break;
+                case "shorts": add(groups, cs.getShortsObserve().blockingFirst()); break;
                 case "search": addAll(groups, cs.getSearch(query)); break;
                 case "more": {
                     MediaGroup g; synchronized (pages) { g = pages.get(query); }
