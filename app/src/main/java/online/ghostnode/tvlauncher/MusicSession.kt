@@ -155,8 +155,8 @@ object MusicSession {
         // The radio / playlist YouTube Music would play after it (titles, art, artist for lyrics).
         val first = items.getOrNull(start) ?: return
         val token = playToken
-        thread(name = "music-next") {
-            val n = runCatching { YtMusic.next(first.videoId, playlistId) }.onFailure { Log.w(TAG, "next", it) }.getOrNull() ?: return@thread
+        bg("music-next") {
+            val n = runCatching { YtMusic.next(first.videoId, playlistId) }.onFailure { Log.w(TAG, "next", it) }.getOrNull() ?: return@bg
             main.post {
                 if (token != playToken && current?.videoId != first.videoId) return@post
                 lyricsId = n.lyricsId
@@ -190,7 +190,7 @@ object MusicSession {
         buffering = true
         val id = item.videoId ?: return
         lyrics = null; lyricsState = if (prefs.ytmLyrics) "loading" else ""
-        thread(name = "music-play") {
+        bg("music-play") {
             val r = streams(id)
             main.post {
                 if (token != playToken) return@post
@@ -217,7 +217,9 @@ object MusicSession {
     private fun after(item: YtMusic.Item, token: Int) {
         val id = item.videoId ?: return
         if (lyricsId != null || queue.size > 1) loadLyrics(item)
-        thread(name = "music-after") {
+        val c = continuation; val nearEnd = index >= queue.size - 4
+        val nextId = nextIndex(1)?.let { queue.getOrNull(it)?.videoId }
+        bg("music-after") {
             if (prefs.ytmOfftopic != SB_OFF) {
                 val host: PluginHost = if (MusicPlugin.installedCode(app) > 0) MusicPlugin else YouTubePlugin
                 val a = host.call(app, "sponsor", id, "music_offtopic").optJSONArray("segments")
@@ -229,13 +231,17 @@ object MusicSession {
             if (prefs.ytmHistory) runCatching { signer().call(app, "history", id, 0L) }
             runCatching { signer().call(app, "details", id) }.getOrNull()?.let { d -> main.post { if (token == playToken) liked = d.optInt("likeStatus") } }
             // Fetch the next song's streams ahead, so it starts at once.
-            nextIndex(1)?.let { n -> queue.getOrNull(n)?.videoId?.let { streams(it) } }
+            nextId?.let { streams(it) }
             // A radio keeps going: more songs as the end comes near.
-            val c = continuation
-            if (c != null && index >= queue.size - 4) runCatching { YtMusic.nextMore(c) }.getOrNull()?.let { m ->
+            if (c != null && nearEnd) runCatching { YtMusic.nextMore(c) }.getOrNull()?.let { m ->
                 main.post { queue.addAll(m.queue.filter { r -> queue.none { it.videoId == r.videoId } }); continuation = m.continuation }
             }
         }
+    }
+
+    /** Off the main thread; a failure is logged, never brings Ghost TV down. */
+    private fun bg(name: String, f: () -> Unit) = thread(name = name) {
+        try { f() } catch (t: Throwable) { Log.w(TAG, "$name failed", t) }
     }
 
     /** The plugin holding the account music uses (for history, likes). */
@@ -255,8 +261,8 @@ object MusicSession {
         if (!prefs.ytmLyrics) { lyrics = null; lyricsState = ""; return }
         val token = playToken; val lid = lyricsId
         lyricsState = "loading"
-        thread(name = "music-lyrics") {
-            val dur = item.durationMs.takeIf { it > 0 } ?: player?.duration?.takeIf { it > 0 } ?: 0
+        val dur = item.durationMs.takeIf { it > 0 } ?: player?.duration?.takeIf { it > 0 } ?: 0   // (the player: main thread only)
+        bg("music-lyrics") {
             // The lyrics tab belongs to the song now playing: ask for it when the queue came from elsewhere.
             val id = lid ?: runCatching { YtMusic.next(item.videoId, null).lyricsId }.getOrNull()
             val l = runCatching { YtMusic.lyrics(item, id, dur) }.getOrNull()
@@ -312,7 +318,7 @@ object MusicSession {
         val id = current?.videoId ?: return
         liked = when (what) { "like" -> if (liked == 1) 0 else 1; "dislike" -> if (liked == -1) 0 else -1; else -> 0 }
         val send = when (liked) { 1 -> "like"; -1 -> "dislike"; else -> "none" }
-        thread { runCatching { signer().call(app, "rate", id, send) } }
+        bg("music-rate") { signer().call(app, "rate", id, send) }
     }
     fun reloadLyrics() { current?.let { loadLyrics(it) } }
 
