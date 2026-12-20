@@ -71,6 +71,12 @@ object AgentBadge {
                 val app = c.applicationContext
                 kotlin.concurrent.thread { Log.i("GhostAgent", "ytplugin: ${YouTubePlugin.check(app, install = true)}") }
             }
+            // (adb test hook: answer a Quick Share prompt as the remote would: 0 decline, 1 just once,
+            // 2 allow this phone. adb-injected keys skip the accessibility key filter, so they can't.)
+            if (i.hasExtra("qs_answer")) Log.i("GhostAgent", "qs_answer ${i.getIntExtra("qs_answer", 0)}: ${QuickShare.answerPrompt(i.getIntExtra("qs_answer", 0))}")
+            // (adb test hook: the allowed-phones log, and revoking one.)
+            if (i.getBooleanExtra("qs_devices", false)) Log.i("GhostAgent", "qs_devices " + QuickShare.devices(c).joinToString { "${it.name} first=${it.first} last=${it.last} count=${it.count}" })
+            i.getStringExtra("qs_revoke")?.let { QuickShare.revoke(c, it); Log.i("GhostAgent", "qs_revoke $it") }
             // (adb test hook: show the plugin-update card.)
             if (i.getBooleanExtra("ytnotice", false))
                 HeadsUp.notice("Plugin update available", "YouTube plugin\n32.99s (3)  →  33.10s (4)", "Settings › YouTube to update, or turn on auto-update")

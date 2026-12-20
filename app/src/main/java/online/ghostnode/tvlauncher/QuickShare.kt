@@ -227,6 +227,9 @@ object QuickShare {
         return true
     }
 
+    /** Answers the open prompt (test hook); false = none open. */
+    fun answerPrompt(choice: Int): Boolean { val a = answer ?: return false; answer = null; a(choice); return true }
+
     /** A phone that told us its name (one that didn't can't be remembered, so it's asked each time). */
     private fun known(from: String) = from.isNotBlank() && from != UNKNOWN
 
