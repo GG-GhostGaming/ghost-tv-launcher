@@ -414,6 +414,13 @@ class PlayerActivity : ComponentActivity() {
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state != Player.STATE_ENDED) return
+                // YouTube: autoplay counts down to its next pick (not with repeat one, or the sleep
+                // timer set to "end of this video"); otherwise the player closes as before.
+                if (ytId != null) {
+                    if (ytAutoplay && ytNext != null && repeat != 1 && sleepAtMs != -1L) { ytEnded = true; osd = false; Log.i(TAG, "autoplay: up next ${ytNext?.optString("id")}") }
+                    else finish()
+                    return
+                }
                 // Episode over: the next one plays (Up Next counted down to this),
                 // unless Up Next was hidden or the sleep timer is "end of this video".
                 val next = nextEpisode
@@ -422,6 +429,7 @@ class PlayerActivity : ComponentActivity() {
         })
         // Last used player settings (Settings cog), remembered across videos and updates.
         settings = prefs
+        ytAutoplay = prefs.ytAutoplay
         aspect = prefs.playerAspect; quality = prefs.playerQuality; repeat = prefs.playerRepeat; showInfo = prefs.playerInfo
         if (repeat == 1 || testUrl != null) player.repeatMode = Player.REPEAT_MODE_ONE
         player.setPlaybackSpeed(prefs.playerSpeed)
@@ -505,7 +513,7 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_NEXT -> { if (once) nextEpisode?.let { switchTo(it) }; return true }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (once) { val p = prevEpisode; if (p == null || player.currentPosition > 5000) player.seekTo(0) else switchTo(p) }; return true }
         }
-        if ((upNextShown || skipShown) && !osd) return super.dispatchKeyEvent(event)
+        if ((upNextShown || skipShown || ytEnded) && !osd) return super.dispatchKeyEvent(event)
         if (!osd && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000); return true }
@@ -870,6 +878,11 @@ class PlayerActivity : ComponentActivity() {
     private var ytChapters by mutableStateOf<List<Jellyfin.Chapter>>(emptyList())
     private var ytSegments by mutableStateOf<List<Jellyfin.Segment>>(emptyList())
     private var ytRows by mutableStateOf<org.json.JSONArray?>(null)
+    // Autoplay: YouTube's own next pick for this video (the watch page's autoplay video), else
+    // the first suggestion. ytEnded = this video ran out and the countdown is on.
+    private var ytNext by mutableStateOf<org.json.JSONObject?>(null)
+    private var ytEnded by mutableStateOf(false)
+    private var ytAutoplay by mutableStateOf(true)
     // Your YouTube account's view of this video (needs sign-in): like status 0/1 like/2 dislike.
     private var ytLike by mutableStateOf(0)
     private var ytSubscribed by mutableStateOf(false)
@@ -916,6 +929,10 @@ class PlayerActivity : ComponentActivity() {
                     d.optJSONArray("chapters")?.let { a -> for (k in 0 until a.length()) a.optJSONObject(k)?.let { ch ->
                         chList.add(Jellyfin.Chapter(ch.optString("title"), ch.optLong("startMs"))) } }
                     val t = d.optString("title"); val au = d.optString("author"); val rows = d.optJSONArray("rows")
+                    val next = d.optJSONObject("next")?.takeIf { it.optString("id").isNotBlank() && it.optString("id") != id }
+                        ?: rows?.let { a -> (0 until a.length()).asSequence().mapNotNull { a.optJSONObject(it)?.optJSONArray("items") }
+                            .flatMap { its -> (0 until its.length()).asSequence().mapNotNull { its.optJSONObject(it) } }
+                            .firstOrNull { it.optString("id").isNotBlank() && it.optString("id") != id && !it.optBoolean("live") } }
                     val signed = YouTubePlugin.signInState(c).optBoolean("signedIn")
                     runOnUiThread {
                         if (ytId == id && !isFinishing) {
@@ -927,6 +944,7 @@ class PlayerActivity : ComponentActivity() {
                         if (ytAuthor.isBlank() && au.isNotBlank()) ytAuthor = au
                         if (chList.size > 1) ytChapters = chList
                         ytRows = rows
+                        ytNext = next
                     }
                 }
                 // SponsorBlock segments to auto-skip (when enabled).
@@ -1014,6 +1032,7 @@ class PlayerActivity : ComponentActivity() {
         ytId = id
         yt = null; ytTitle = ""; ytAuthor = ""; ytChapters = emptyList(); ytSegments = emptyList(); ytRows = null
         ytLike = 0; ytSubscribed = false; ytChannelId = ""
+        ytNext = null; ytEnded = false
         ytRetried = false
         runCatching { player.stop(); player.clearMediaItems() }
         loadYouTube(0)
@@ -1458,6 +1477,10 @@ class PlayerActivity : ComponentActivity() {
                             if (item?.trickplay != null) OsdButton(if (thumbs) Icons.Rounded.Image else Icons.Rounded.HideImage, "Episode preview") { thumbs = !thumbs }
                             Box(Modifier.focusRequester(ccFocus)) { OsdButton(Icons.Rounded.ClosedCaption, "Subtitles") { opener = ccFocus; trackDialog = C.TRACK_TYPE_TEXT } }
                             Box(Modifier.focusRequester(audioFocus)) { OsdButton(Icons.Rounded.Audiotrack, "Audio") { opener = audioFocus; trackDialog = C.TRACK_TYPE_AUDIO } }
+                            if (ytId != null) OsdButton(if (ytAutoplay) Icons.Rounded.PlayCircle else Icons.Rounded.PauseCircleOutline,
+                                if (ytAutoplay) "Autoplay is on" else "Autoplay is off", tint = if (ytAutoplay) accent else Color.White) {
+                                ytAutoplay = !ytAutoplay; settings.ytAutoplay = ytAutoplay
+                            }
                             if (ytId != null && (ytRows?.length() ?: 0) > 0) OsdButton(Icons.Rounded.VideoLibrary, "More videos") { ytPanel = true }
                             if (ytId != null) Box(Modifier.focusRequester(ytFocus)) { OsdButton(Icons.Rounded.MoreVert, "YouTube") { opener = ytFocus; trackDialog = -2 } }
                             // Picture in picture: this video small over an HDMI input (not in Multiview).
@@ -1472,6 +1495,11 @@ class PlayerActivity : ComponentActivity() {
                 Log.i(TAG, "skip ${seg.type} to ${seg.endMs}")
                 player.seekTo(seg.endMs)
             }
+            val yn = ytNext
+            if (ytEnded && yn != null && trackDialog == null && !ytPanel)
+                YtUpNextCard(yn, Modifier.align(Alignment.BottomEnd).padding(end = 60.dp, bottom = 60.dp),
+                    onPlay = { Log.i(TAG, "autoplay: playing ${yn.optString("id")}"); playYtVideo(yn.optString("id")) },
+                    onCancel = { ytEnded = false; Log.i(TAG, "autoplay: cancelled"); osd = true })
             if (upNext && nextUp != null && trackDialog == null)
                 UpNextCard(nextUp, ((dur - pos) / speed / 1000).toLong().coerceAtLeast(0), Modifier.align(Alignment.BottomEnd).padding(end = 60.dp, bottom = if (osd) 230.dp else 60.dp),
                     onPlay = { switchTo(nextUp) }, onHide = { upNextHidden = true })
@@ -1513,6 +1541,43 @@ class PlayerActivity : ComponentActivity() {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     UpNextButton("Start Now", Modifier.focusRequester(startFocus), onPlay)
                     UpNextButton("Hide", Modifier, onHide)
+                }
+            }
+        }
+    }
+
+    /** YouTube's "Up next": the next pick with an 8-second countdown; OK plays it now, Back/Cancel stops (this video only). */
+    @Composable
+    private fun YtUpNextCard(next: org.json.JSONObject, modifier: Modifier, onPlay: () -> Unit, onCancel: () -> Unit) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val startFocus = remember { FocusRequester() }
+        var left by remember(next) { mutableStateOf(8) }
+        LaunchedEffect(next) { delay(120); runCatching { startFocus.requestFocus() } }
+        LaunchedEffect(next) { while (left > 0) { delay(1000); left-- }; onPlay() }
+        BackHandler { onCancel() }
+        Row(modifier.width(900.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xE6101010)).padding(22.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(320.dp, 180.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF222222))) {
+                coil.compose.AsyncImage(model = coil.request.ImageRequest.Builder(ctx).data("https://i.ytimg.com/vi/${next.optString("id")}/hqdefault.jpg").size(480, 270).build(),
+                    contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                // The countdown ring fills as the 8 s run out, like YouTube's.
+                androidx.compose.material3.CircularProgressIndicator(progress = { (8 - left) / 8f }, color = Color.White, trackColor = Color(0x55FFFFFF),
+                    strokeWidth = 5.dp, modifier = Modifier.align(Alignment.Center).size(72.dp))
+                Text("$left", style = osdText.copy(fontSize = 28.sp, fontWeight = FontWeight.Medium), modifier = Modifier.align(Alignment.Center))
+            }
+            Spacer(Modifier.width(26.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Up next in $left", style = osdText.copy(fontSize = 22.sp, color = Color(0xB3FFFFFF)))
+                Spacer(Modifier.height(4.dp))
+                Text(next.optString("title"), style = osdText.copy(fontSize = 30.sp, fontWeight = FontWeight.Medium), maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                next.optString("author").takeIf { it.isNotBlank() && it != "null" }?.let {
+                    Spacer(Modifier.height(4.dp)); Text(it, style = osdText.copy(fontSize = 22.sp, color = Color(0xCCFFFFFF)), maxLines = 1)
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    UpNextButton("Play Now", Modifier.focusRequester(startFocus), onPlay)
+                    UpNextButton("Cancel", Modifier, onCancel)
                 }
             }
         }
@@ -1668,6 +1733,7 @@ class PlayerActivity : ComponentActivity() {
                 when (sub) {
                     null -> {
                         val rows = buildList {
+                            add("Autoplay" to (if (ytAutoplay) "On" else "Off"))
                             add("Quality" to (if (settings.ytQuality > 0) qName(settings.ytQuality) else "Auto" + (if (playingH > 0) " - ${playingH}p" else "")))
                             if (ytSignedIn) {
                                 add("Like" to (if (ytLike == 1) "Liked" else ""))
@@ -1690,6 +1756,7 @@ class PlayerActivity : ComponentActivity() {
                                             act(if (on) "subscribe" else "unsubscribe") { YouTubePlugin.subscribe(c, ch, on) }; onDone() }
                                         "Skip Sponsors" -> { settings.ytSkipSponsors = !settings.ytSkipSponsors; if (!settings.ytSkipSponsors) ytSegments = emptyList(); onDone() }
                                         "More videos" -> { onDone(); onMore() }
+                                        "Autoplay" -> { ytAutoplay = !ytAutoplay; settings.ytAutoplay = ytAutoplay; onDone() }
                                         else -> onDone()
                                     } }
                                 }

@@ -1098,6 +1098,12 @@ private fun YouTubePage() {
                 }
             }
             item {
+                var on by remember { mutableStateOf(prefs.ytAutoplay) }
+                SettingRow(Icons.Rounded.PlayCircle, "Autoplay",
+                    if (on) "On: when a video ends, YouTube's next suggestion plays after an 8-second countdown (Cancel stops it)" else "Off: the player stops at the end",
+                    trailing = { Switch(on, null) }) { on = !on; prefs.ytAutoplay = on }
+            }
+            item {
                 var on by remember { mutableStateOf(prefs.ytSkipSponsors) }
                 SettingRow(Icons.Rounded.FastForward, "Skip sponsors (SponsorBlock)",
                     if (on) "On: sponsor segments and the like are skipped (categories in the player's ⋮ menu)" else "Off",

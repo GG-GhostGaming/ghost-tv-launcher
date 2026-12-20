@@ -308,6 +308,10 @@ class Prefs(ctx: Context) {
     var ytSkipSponsors: Boolean
         get() = p.getBoolean("yt_skip_sponsors", true)
         set(v) = p.edit().putBoolean("yt_skip_sponsors", v).apply()
+    /** YouTube autoplay: when a video ends, YouTube's next pick plays after a short countdown. */
+    var ytAutoplay: Boolean
+        get() = p.getBoolean("yt_autoplay", true)
+        set(v) = p.edit().putBoolean("yt_autoplay", v).apply()
     /** Show the YouTube row (browse) on Home. */
     var ytHome: Boolean
         get() = p.getBoolean("yt_home", true)
