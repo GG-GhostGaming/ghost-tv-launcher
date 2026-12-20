@@ -43,11 +43,8 @@
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
+            <!-- No LAUNCHER / LEANBACK_LAUNCHER entry: Ghost TV is the Home screen, not an app in
+                 app lists (TCL's input menu and others list every app that has one). -->
         </activity>
 
         <activity

@@ -20,6 +20,10 @@ class Prefs(ctx: Context) {
     var haRecentColors: List<String>
         get() = p.getString("ha_recent_colors", "")!!.split('|').filter { it.isNotBlank() }
         set(v) = p.edit().putString("ha_recent_colors", v.take(6).joinToString("|")).apply()
+    /** Samsung-style sleep and wake animation. */
+    var powerAnim: Boolean
+        get() = p.getBoolean("power_anim", true)
+        set(v) = p.edit().putBoolean("power_anim", v).apply()
     /** Background glow colour; 0 = the accent. */
     var glowColor: Long
         get() = p.getLong("glow_color", 0L)

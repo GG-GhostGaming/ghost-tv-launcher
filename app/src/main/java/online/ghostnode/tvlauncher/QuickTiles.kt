@@ -193,7 +193,7 @@ object QuickTiles {
             "multiview" -> MultiViewActivity.open(ctx)
             "ghost" -> start(ctx, Intent(ctx, MainActivity::class.java).putExtra("tab", "Settings")
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-            "power" -> shell("input keyevent KEYCODE_SLEEP")
+            "power" -> PowerAnim.sleepThen(ctx) { shell("input keyevent KEYCODE_SLEEP") }
             "restart" -> shell("svc power reboot")
             "settings" -> SystemActions.openSettings(ctx)
             "sleep" -> { cycleSleep(ctx, prefs); return false }
@@ -213,8 +213,11 @@ class SleepReceiver : BroadcastReceiver() {
             try {
                 // A cold process gets the Shizuku binder a moment after start.
                 repeat(20) { if (ShizukuShell.hasPermission()) return@repeat; Thread.sleep(250) }
-                if (ShizukuShell.hasPermission()) ShizukuShell.exec("input keyevent KEYCODE_SLEEP")
-                else Log.w("GhostPanel", "sleep timer: Shizuku not available")
+                if (ShizukuShell.hasPermission()) {
+                    val gate = java.util.concurrent.CountDownLatch(1)
+                    PowerAnim.sleepThen(ctx) { ShizukuShell.exec("input keyevent KEYCODE_SLEEP"); gate.countDown() }
+                    gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                } else Log.w("GhostPanel", "sleep timer: Shizuku not available")
             } catch (t: Throwable) { Log.w("GhostPanel", "sleep timer", t) }
             done.finish()
         }.start()

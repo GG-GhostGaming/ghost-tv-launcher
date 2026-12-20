@@ -610,6 +610,11 @@ private fun AppearancePage(prefs: Prefs, onAccent: (Long) -> Unit, onPickPicture
         item { SettingRow(Icons.Rounded.AddPhotoAlternate, "Choose your own picture", "From the TV's storage or a USB drive") { onPickPicture() } }
         item { ColorChoice("Player colour", "The video player's progress bar and buttons", playerColors, player) { c -> prefs.playerAccent = c; player = c } }
         item {
+            var pa by remember { mutableStateOf(prefs.powerAnim) }
+            SettingRow(Icons.Rounded.PowerSettingsNew, "Sleep and wake animation", if (pa) "On: a line opens into the picture on waking, and closes when Ghost TV puts the TV to sleep" else "Off",
+                trailing = { Switch(pa, null) }) { pa = !pa; prefs.powerAnim = pa; if (!pa) online.ghostnode.tvlauncher.PowerAnim.hide() }
+        }
+        item {
             SettingRow(Icons.Rounded.Schedule, "24-hour clock", if (clock) "On" else "Off", trailing = { Switch(clock, null) }) {
                 clock = !clock; prefs.clock24h = clock; UiState.bump()
             }

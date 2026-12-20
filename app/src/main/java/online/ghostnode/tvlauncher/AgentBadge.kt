@@ -89,6 +89,8 @@ object AgentBadge {
                 FreshCodecRenderers.compressOff = i.getIntExtra("upright_compress_off", 1) > 0
                 Log.i("GhostAgent", "upright compress off ${FreshCodecRenderers.compressOff}")
             }
+            // (adb test hook: play the sleep or wake animation without sleeping.)
+            i.getStringExtra("powertest")?.let { PowerAnim.test(it) }
             // (adb test hook: show the plugin-update card.)
             if (i.getBooleanExtra("ytnotice", false))
                 HeadsUp.notice("Plugin update available", "YouTube plugin\n32.99s (3)  →  33.10s (4)", "Settings › YouTube to update, or turn on auto-update")
