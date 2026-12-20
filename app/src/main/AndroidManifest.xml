@@ -97,6 +97,19 @@
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation"
             android:screenOrientation="landscape" />
 
+        <!-- YouTube Music: browsing, and its player (the song plays on while you browse). -->
+        <activity
+            android:name=".MusicBrowseActivity"
+            android:exported="false"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation"
+            android:screenOrientation="landscape" />
+        <activity
+            android:name=".MusicPlayerActivity"
+            android:exported="false"
+            android:theme="@style/Theme.GhostTV.Player"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation"
+            android:screenOrientation="landscape" />
+
         <activity
             android:name=".YouTubeBrowseActivity"
             android:exported="false"

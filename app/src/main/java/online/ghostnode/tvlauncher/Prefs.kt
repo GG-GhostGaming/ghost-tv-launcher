@@ -256,6 +256,15 @@ class Prefs(ctx: Context) {
                 p.edit().putString("home_rows", v.joinToString(",")).putBoolean("rows_app_channels", true).apply()
                 return v
             }
+            // Once: the YouTube Music row joins a saved layout, after YouTube's.
+            if (!p.getBoolean("rows_ytmusic", false) && p.getBoolean("rows_youtube", false)) {
+                val v = if ("ytmusic" in saved) saved else {
+                    val at = saved.indexOf("youtube").let { if (it < 0) saved.size else it + 1 }
+                    saved.take(at) + "ytmusic" + saved.drop(at)
+                }
+                p.edit().putString("home_rows", v.joinToString(",")).putBoolean("rows_ytmusic", true).apply()
+                return v
+            }
             // Once: the YouTube row joins a saved layout, after your apps' rows.
             if (!p.getBoolean("rows_youtube", false)) {
                 val v = if ("youtube" in saved) saved else {
@@ -332,6 +341,49 @@ class Prefs(ctx: Context) {
     var ytShortsAuto: Boolean
         get() = p.getBoolean("yt_shorts_auto", true)
         set(v) = p.edit().putBoolean("yt_shorts_auto", v).apply()
+    // ---- YouTube Music ----
+    /** YouTube Music signs in with its own account (off: the YouTube account). */
+    var ytmSeparate: Boolean
+        get() = p.getBoolean("ytm_separate", false)
+        set(v) = p.edit().putBoolean("ytm_separate", v).apply()
+    /** Songs start with their video showing (off, as in YouTube Music: audio only, cover art). */
+    var ytmVideo: Boolean
+        get() = p.getBoolean("ytm_video", false)
+        set(v) = p.edit().putBoolean("ytm_video", v).apply()
+    /** Lyrics beside the cover art, when the song has them. */
+    var ytmLyrics: Boolean
+        get() = p.getBoolean("ytm_lyrics", true)
+        set(v) = p.edit().putBoolean("ytm_lyrics", v).apply()
+    var ytmHome: Boolean
+        get() = p.getBoolean("ytm_home", true)
+        set(v) = p.edit().putBoolean("ytm_home", v).apply()
+    /** SponsorBlock's "non-music" parts of music videos: 0 off, 1 Skip button, 2 skip automatically. */
+    var ytmOfftopic: Int
+        get() = p.getInt("ytm_offtopic", SB_AUTO)
+        set(v) = p.edit().putInt("ytm_offtopic", v).apply()
+    /** First tab of YouTube Music: home, explore, library, search. */
+    var ytmStart: String
+        get() = p.getString("ytm_start", "home") ?: "home"
+        set(v) = p.edit().putString("ytm_start", v).apply()
+    var ytmShuffle: Boolean
+        get() = p.getBoolean("ytm_shuffle", false)
+        set(v) = p.edit().putBoolean("ytm_shuffle", v).apply()
+    /** 0 off, 1 all, 2 one (Player.REPEAT_MODE_*). */
+    var ytmRepeat: Int
+        get() = p.getInt("ytm_repeat", 0)
+        set(v) = p.edit().putInt("ytm_repeat", v).apply()
+    var ytmSpeed: Float
+        get() = p.getFloat("ytm_speed", 1f)
+        set(v) = p.edit().putFloat("ytm_speed", v).apply()
+    /** Always the best audio the song has (off: adapts to the connection). */
+    var ytmBestAudio: Boolean
+        get() = p.getBoolean("ytm_best_audio", true)
+        set(v) = p.edit().putBoolean("ytm_best_audio", v).apply()
+    /** Plays count in your YouTube Music history (and recommendations). */
+    var ytmHistory: Boolean
+        get() = p.getBoolean("ytm_history", true)
+        set(v) = p.edit().putBoolean("ytm_history", v).apply()
+
     /** Show the YouTube row (browse) on Home. */
     var ytHome: Boolean
         get() = p.getBoolean("yt_home", true)

@@ -40,7 +40,7 @@ import java.util.Set;
  */
 public final class Entry {
     /** Bumped when a method or field Ghost TV relies on changes. */
-    public static final int API = 4;
+    public static final int API = 5;
     private static volatile boolean ready;
 
     private Entry() {}
@@ -51,14 +51,31 @@ public final class Entry {
      */
     private static final class PluginContext extends ContextWrapper {
         private final Resources res;
-        PluginContext(Context base, Resources res) { super(base); this.res = res; }
+        /** Null: the library's usual settings and files. A name: its own (a second account). */
+        private final String space;
+        PluginContext(Context base, Resources res, String space) { super(base); this.res = res; this.space = space; }
         @Override public Resources getResources() { return res; }
         @Override public AssetManager getAssets() { return res.getAssets(); }
         // The library keeps getApplicationContext(): it has to stay this one.
         @Override public Context getApplicationContext() { return this; }
+        @Override public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
+            return super.getSharedPreferences(space == null ? name : space + "_" + name, mode);
+        }
+        @Override public java.io.File getFilesDir() { return sub(super.getFilesDir()); }
+        @Override public java.io.File getCacheDir() { return sub(super.getCacheDir()); }
+        private java.io.File sub(java.io.File f) {
+            if (space == null) return f;
+            java.io.File d = new java.io.File(f, "space_" + space); d.mkdirs(); return d;
+        }
     }
 
-    public static String init(Context ctx, String apkPath) {
+    public static String init(Context ctx, String apkPath) { return initSpace(ctx, apkPath, null); }
+
+    /**
+     * API 5: as init, but the library keeps its account and settings apart, under [space]
+     * (YouTube Music signed in with another account). Null: shared with the YouTube plugin.
+     */
+    public static String initSpace(Context ctx, String apkPath, String space) {
         try {
             if (ready) return ok().toString();
             Context app = ctx.getApplicationContext();
@@ -66,7 +83,7 @@ public final class Entry {
             ApplicationInfo ai = pi.applicationInfo;
             ai.sourceDir = apkPath; ai.publicSourceDir = apkPath;
             Resources res = app.getPackageManager().getResourcesForApplication(ai);
-            GlobalPreferences.instance(new PluginContext(app, res));
+            GlobalPreferences.instance(new PluginContext(app, res, space));
             ready = true;
             return ok().put("api", API).put("version", pi.versionName).toString();
         } catch (Throwable t) { return err(t); }

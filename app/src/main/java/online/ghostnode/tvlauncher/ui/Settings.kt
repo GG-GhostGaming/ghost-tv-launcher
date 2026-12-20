@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 
-private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, MultiviewApps, Buttons, QuickPanel, HomeScreen, Picture, Diagnostics, Pip, YouTube, QuickShare }
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, MultiviewApps, Buttons, QuickPanel, HomeScreen, Picture, Diagnostics, Pip, YouTube, YouTubeMusic, QuickShare }
 
 @Composable
 fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAccent: (Long) -> Unit, onClose: () -> Unit) {
@@ -57,6 +57,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
                     Page.Appearance -> "Size, colours, focus zoom, profile picture, player colour and clock. Changes show right away."
                     Page.YouTube -> "YouTube plays in Ghost TV's own player. The YouTube part comes from SmartTube (open source, by yuliskov) as a plugin Ghost TV downloads and keeps up to date, signed with Ghost TV's own key. Signing in uses a code you enter on your phone; Ghost TV never sees your password."
+                    Page.YouTubeMusic -> "YouTube Music in Ghost TV: your music, mixes and playlists, Explore, search, lyrics beside the cover art, and the video when you want it. It plays through its own plugin (SmartTube's open-source library, updated like the YouTube one). It uses your YouTube sign-in unless you give it its own account."
                     Page.QuickShare -> "A phone's first share asks you, with the PIN its screen shows; OK allows that phone from then on. Allowed phones share straight in until you revoke them here; a revoked or new phone is asked again."
                     Page.Diagnostics -> "Ghost TV keeps a log of what the TV is doing in /sdcard/GhostTV/logs, up to about 470 MB, oldest deleted first. It survives restarts, so freezes and surprise reboots can be traced. Nothing leaves the TV."
                     Page.Picture -> "Pick any picture on the TV or a USB drive. It's copied into Ghost TV, so you can remove the original."
@@ -86,6 +87,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Diagnostics -> DiagnosticsPage(prefs)
                     Page.Pip -> PipPage(prefs)
                     Page.YouTube -> YouTubePage()
+                    Page.YouTubeMusic -> YouTubeMusicPage()
                     Page.QuickShare -> QuickSharePage()
                 }
             }
@@ -243,6 +245,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
             SettingRow(Icons.Rounded.PhonelinkLock, "Allowed phones", if (n == 0) "None yet: a phone's first share asks you" else "$n allowed · see, and revoke") { go(Page.QuickShare) }
         }
         item { SettingRow(Icons.Rounded.SmartDisplay, "YouTube", "Plugin ${online.ghostnode.tvlauncher.YouTubePlugin.installedName(ctx) ?: "not installed"} · sign in, links, updates") { go(Page.YouTube) } }
+        item { SettingRow(Icons.Rounded.LibraryMusic, "YouTube Music", "Plugin ${online.ghostnode.tvlauncher.MusicPlugin.installedName(ctx) ?: "not installed"} · account, video, lyrics, updates") { go(Page.YouTubeMusic) } }
         item { SettingRow(Icons.Rounded.BugReport, "Diagnostics", "Problem log, restart history, report a problem") { go(Page.Diagnostics) } }
         item {
             var auto by remember { mutableStateOf(online.ghostnode.tvlauncher.Updater.autoOn(ctx)) }
@@ -1074,6 +1077,115 @@ private fun QuickSharePage() {
                 if (armed == "*") { qs.forgetTrusted(ctx); list = qs.devices(ctx); armed = null } else armed = "*"
             }
         }
+    }
+}
+
+@Composable
+private fun YouTubeMusicPage() {
+    val ctx = LocalContext.current
+    val ym = online.ghostnode.tvlauncher.MusicPlugin
+    val prefs = remember { online.ghostnode.tvlauncher.Prefs(ctx) }
+    val scope = rememberCoroutineScope()
+    var refresh by remember { mutableIntStateOf(0) }
+    var msg by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var separate by remember { mutableStateOf(prefs.ytmSeparate) }
+    var account by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    val installed = remember(refresh) { ym.installedName(ctx) }
+    val pending = remember(refresh) { ym.pending(ctx) }
+    fun work(start: String, f: () -> String) { if (busy) return; busy = true; msg = start
+        scope.launch { msg = withContext(Dispatchers.IO) { runCatching(f).getOrElse { "Failed: ${it.message}" } }; busy = false; refresh++ } }
+    LaunchedEffect(refresh, separate) {
+        while (true) { account = withContext(Dispatchers.IO) { runCatching { online.ghostnode.tvlauncher.YtMusic.account(ctx) }.getOrNull() }; delay(3000) } }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item {
+            SettingRow(Icons.Rounded.Extension, if (installed == null) "Install the YouTube Music plugin" else "YouTube Music plugin",
+                if (installed == null) "About 27 MB from Ghost TV's GitHub releases (installs by itself the first time you play)" else "Installed: $installed") {
+                work("Checking…") { ym.check(ctx, install = true) }
+            }
+        }
+        if (pending != null) item {
+            SettingRow(Icons.Rounded.SystemUpdate, "Install update: ${pending.second}", "Takes effect the next time Ghost TV starts") {
+                work("Installing…") { ym.check(ctx, install = true) }
+            }
+        }
+        item {
+            var auto by remember { mutableStateOf(ym.autoUpdate(ctx)) }
+            SettingRow(Icons.Rounded.Update, "Update the plugin automatically",
+                if (auto) "On: new plugin builds install quietly" else "Off: Ghost TV tells you when there's one, and you install it here",
+                trailing = { Switch(auto, null) }) { auto = !auto; ym.setAutoUpdate(ctx, auto) }
+        }
+        item {
+            SettingRow(Icons.Rounded.LibraryMusic, "Open YouTube Music", "Home, Explore, your Library and Search") {
+                online.ghostnode.tvlauncher.MusicBrowseActivity.start(ctx) }
+        }
+        item { Text("Account", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }
+        item {
+            SettingRow(Icons.Rounded.People, "Separate YouTube Music account",
+                if (separate) "On: YouTube Music signs in on its own (a second account)" else "Off: YouTube Music uses your YouTube account (Settings › YouTube)",
+                trailing = { Switch(separate, null) }) { separate = !separate; prefs.ytmSeparate = separate; account = null }
+        }
+        item {
+            val a = account
+            val signed = a?.optBoolean("signedIn") == true
+            if (!separate) SettingRow(Icons.Rounded.AccountCircle, if (signed) "Using YouTube's account${a?.optString("account")?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""}" else "Not signed in",
+                if (signed) "Your mixes, playlists and liked songs come from it" else "Sign in under Settings › YouTube (or turn on a separate account above)") { }
+            else SettingRow(Icons.Rounded.AccountCircle, if (signed) "Signed in${a?.optString("account")?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""}" else "Sign in to YouTube Music",
+                when {
+                    installed == null -> "Install the plugin first (above)"
+                    signed -> "Your music, mixes and playlists. OK to sign out"
+                    a?.has("code") == true -> "On your phone go to youtube.com/activate and enter  ${a.optString("code")}"
+                    a?.has("error") == true -> "Couldn't get a code: ${a.optString("error")}"
+                    else -> "Shows a code to enter at youtube.com/activate on your phone"
+                }) {
+                if (installed == null) return@SettingRow
+                if (signed) work("Signing out…") { ym.signOut(ctx); "Signed out" }
+                else work("Getting a code…") { ym.signInStart(ctx); "Enter the code above on your phone" }
+            }
+        }
+        item { Text("Playing", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }
+        item {
+            var on by remember { mutableStateOf(prefs.ytmVideo) }
+            SettingRow(Icons.Rounded.Videocam, "Start with the video",
+                if (on) "On: songs play with their video" else "Off (as in YouTube Music): audio only with the cover art; switch to the video in the player",
+                trailing = { Switch(on, null) }) { on = !on; prefs.ytmVideo = on }
+        }
+        item {
+            var on by remember { mutableStateOf(prefs.ytmLyrics) }
+            SettingRow(Icons.Rounded.Lyrics, "Lyrics",
+                if (on) "On: beside the cover art (timed lyrics follow the song)" else "Off: the right side stays black, or shows Up next",
+                trailing = { Switch(on, null) }) { on = !on; prefs.ytmLyrics = on }
+        }
+        item {
+            var on by remember { mutableStateOf(prefs.ytmBestAudio) }
+            SettingRow(Icons.Rounded.HighQuality, "Best audio quality",
+                if (on) "On: always the best audio the song has" else "Off: adapts to the connection",
+                trailing = { Switch(on, null) }) { on = !on; prefs.ytmBestAudio = on }
+        }
+        item {
+            var a by remember { mutableIntStateOf(prefs.ytmOfftopic) }
+            SettingRow(Icons.Rounded.FastForward, "Non-music parts (SponsorBlock)", online.ghostnode.tvlauncher.sbActionName(a) + " — intros, talking and skits in music videos") {
+                a = online.ghostnode.tvlauncher.sbNext(a); prefs.ytmOfftopic = a }
+        }
+        item {
+            var on by remember { mutableStateOf(prefs.ytmHistory) }
+            SettingRow(Icons.Rounded.History, "Add plays to your history",
+                if (on) "On: what you play shapes your mixes and recommendations" else "Off: plays aren't recorded",
+                trailing = { Switch(on, null) }) { on = !on; prefs.ytmHistory = on }
+        }
+        item {
+            val tabs = listOf("home" to "Home", "explore" to "Explore", "library" to "Library", "search" to "Search")
+            var s by remember { mutableStateOf(prefs.ytmStart) }
+            SettingRow(Icons.Rounded.Start, "Opens on", tabs.firstOrNull { it.first == s }?.second ?: "Home") {
+                s = tabs[(tabs.indexOfFirst { it.first == s } + 1) % tabs.size].first; prefs.ytmStart = s }
+        }
+        item {
+            var on by remember { mutableStateOf(prefs.ytmHome) }
+            SettingRow(Icons.Rounded.Home, "Show YouTube Music on Home",
+                if (on) "On: a YouTube Music row (Browse YouTube Music, then your quick picks)" else "Off", trailing = { Switch(on, null) }) {
+                on = !on; prefs.ytmHome = on }
+        }
+        if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
     }
 }
 

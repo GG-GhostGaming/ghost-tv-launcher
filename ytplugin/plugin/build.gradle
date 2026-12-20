@@ -7,7 +7,8 @@ android {
     compileSdkVersion project.ext.compileSdkVersion
     buildToolsVersion project.ext.buildToolsVersion
     defaultConfig {
-        applicationId 'online.ghostnode.ytplugin'
+        // ytplugin (YouTube) and ymplugin (YouTube Music) are the same code, published apart.
+        applicationId(System.getenv('PLUGIN_ID') ?: 'online.ghostnode.ytplugin')
         minSdkVersion 21
         targetSdkVersion project.ext.targetSdkVersion
         versionCode((System.getenv('PLUGIN_CODE') ?: '1') as int)

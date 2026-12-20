@@ -318,6 +318,8 @@ private sealed class HomeRow(val id: String, val title: String) {
     object AppsRow_ : HomeRow("apps", "Your apps")
     /** YouTube's Home feed through the plugin, after a "Browse YouTube" tile. */
     class YouTube(val videos: List<org.json.JSONObject>) : HomeRow("youtube", "YouTube")
+    /** YouTube Music: a "Browse YouTube Music" tile, then your quick picks and mixes. */
+    class Music(val items: List<online.ghostnode.tvlauncher.YtMusic.Item>) : HomeRow("ytmusic", "YouTube Music")
     /** A row another app publishes for the TV's Home (a preview channel), or Watch Next from every app. */
     class AppChannel(id: String, title: String, val programs: List<TvChannels.Program>, val showApp: Boolean) : HomeRow(id, title)
 }
@@ -337,6 +339,8 @@ private fun loadRows(ctx: android.content.Context, prefs: Prefs, jf: Jellyfin, i
         val videos = r?.let { ytRows(it).flatMap(::ytItems) }.orEmpty().filter { !it.optBoolean("shorts") }.distinctBy { it.optString("id") }.take(30)
         listOf(HomeRow.YouTube(videos))
     }
+    "ytmusic" -> if (!prefs.ytmHome || online.ghostnode.tvlauncher.YouTubePlugin.installedCode(ctx) <= 0 && online.ghostnode.tvlauncher.MusicPlugin.installedCode(ctx) <= 0) emptyList()
+        else listOf(HomeRow.Music(runCatching { online.ghostnode.tvlauncher.YtMusic.quickPicks(ctx) }.getOrDefault(emptyList())))
     else -> listOfNotNull(loadRow(jf, id, order))
 }
 
@@ -500,6 +504,24 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
                         is HomeRow.Libraries -> LibraryRow(r.libs, jf, rowMod, first, resetKey) { hero = null; onPreview(null) }
                         is HomeRow.AppChannel -> ChannelRow(r.title, r.programs, r.showApp, rowMod, first, resetKey, onFocus = { hero = null; onPreview(null) }) {
                             TvChannels.open(ctx, it)
+                        }
+                        is HomeRow.Music -> Column(rowMod) {
+                            RowTitle(r.title)
+                            val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+                            LaunchedEffect(resetKey) { if (resetKey != 0L) rowState.scrollToItem(0) }
+                            LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
+                                item(key = "browse") {
+                                    YtmBrowseTile(if (first != null) Modifier.focusRequester(first) else Modifier, onFocus = { hero = null; onPreview(null) }) {
+                                        online.ghostnode.tvlauncher.MusicBrowseActivity.start(ctx)
+                                    }
+                                }
+                                items(r.items, key = { "m:" + (it.videoId ?: it.browseId) }) { v ->
+                                    MusicCard(v, onFocus = { hero = null; onPreview(null); onBackdrop(online.ghostnode.tvlauncher.YtMusic.big(v.thumb, 640)) }) {
+                                        if (v.playable) { online.ghostnode.tvlauncher.MusicSession.play(ctx, v); online.ghostnode.tvlauncher.MusicPlayerActivity.start(ctx) }
+                                        else online.ghostnode.tvlauncher.MusicBrowseActivity.start(ctx, page = v.browseId)
+                                    }
+                                }
+                            }
                         }
                         is HomeRow.YouTube -> Column(rowMod) {
                             RowTitle(r.title)

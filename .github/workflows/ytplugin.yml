@@ -92,6 +92,11 @@ jobs:
           cp plugin/build/outputs/apk/ststable/release/*.apk "../out/ytplugin-${{ github.run_number }}.apk"
           # A plugin that isn't signed would be refused by Ghost TV anyway: fail here instead.
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "../out/ytplugin-${{ github.run_number }}.apk"
+          # The YouTube Music plugin: the same code under its own id, published and updated apart.
+          PLUGIN_ID=online.ghostnode.ymplugin ../gradle-7.5/bin/gradle :plugin:assembleStstableRelease --no-daemon
+          mkdir -p ../outm
+          cp plugin/build/outputs/apk/ststable/release/*.apk "../outm/ymplugin-${{ github.run_number }}.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "../outm/ymplugin-${{ github.run_number }}.apk"
 
       - name: Publish (not as latest)
         if: steps.seen.outputs.skip != 'true'
@@ -104,3 +109,15 @@ jobs:
             SmartTube's YouTube library ${{ steps.up.outputs.tag }} for Ghost TV.
             ${{ steps.up.outputs.key }}
           files: out/*.apk
+
+      - name: Publish the YouTube Music plugin (not as latest)
+        if: steps.seen.outputs.skip != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ymplugin-${{ github.run_number }}
+          name: YouTube Music plugin ${{ steps.up.outputs.tag }} (${{ github.run_number }})
+          make_latest: false
+          body: |
+            SmartTube's YouTube library ${{ steps.up.outputs.tag }} for Ghost TV's YouTube Music.
+            ${{ steps.up.outputs.key }}
+          files: outm/*.apk
