@@ -49,6 +49,8 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
          * Off for comparison with the adb hook rotated_hw_mode 0.
          */
         @Volatile var rotatedHw = true
+        /** Told when a video goes to the software decoder (too big for the chip either way). */
+        @Volatile var onTooBig: ((Int, Int) -> Unit)? = null
         @Volatile var enabled = true          // the adb hook's setting; [refused] lasts one player
         /**
          * Frame compression off for these streams (adb hook upright_compress_off). Off by default:
@@ -82,14 +84,17 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
     }
     private fun isChip(i: androidx.media3.exoplayer.mediacodec.MediaCodecInfo) = i.hardwareAccelerated && !i.softwareOnly && !isSoftwareName(i.name)
 
-    /** How the chip can play this video: 1 natively, 2 told on its side, 0 not at all. */
+    /**
+     * How the chip can play this video: 1 natively, 2 told on its side, 0 not at all. By the
+     * chip's measured limits (4096x2176), not Android's capability check, which is wrong both
+     * ways here (measured build 196): it refuses 4096x2160 ("sizeAndRate.cover", the chip
+     * plays it told on its side) and passes 2400x3200 (the chip refuses it).
+     */
     private fun chipFit(infos: List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo>, f: androidx.media3.common.Format): Int {
-        val hw = infos.filter { isChip(it) }
-        if (hw.isEmpty()) return 0
+        if (infos.none { isChip(it) }) return 0
         if (f.width <= 0 || f.height <= 0) return 1
-        val fps = if (f.frameRate > 0) f.frameRate.toDouble() else 30.0
-        if (hw.any { it.isVideoSizeAndRateSupportedV21(f.width, f.height, fps) }) return 1
-        if (rotatedHw && toldSideways(f.width, f.height) && hw.any { it.isVideoSizeAndRateSupportedV21(f.height, f.width, fps) }) return 2
+        if (f.width <= MAX_W && f.height <= MAX_H) return 1
+        if (rotatedHw && toldSideways(f.width, f.height)) return 2
         return 0
     }
 
@@ -157,6 +162,7 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
                 if (!androidx.media3.common.MimeTypes.isVideo(format.sampleMimeType)) return all
                 val hw = all.filter { isChip(it) }; val sw = all - hw.toSet()
                 val fit = chipFit(all, format)
+                if (fit == 0 && sw.isNotEmpty() && hw.isNotEmpty() && format.width > 0) onTooBig?.invoke(format.width, format.height)
                 if (format.width > 0) android.util.Log.i("GhostPlayer", "decoder for ${format.width}x${format.height}: " +
                     when (fit) { 1 -> "chip"; 2 -> "chip, told on its side"; else -> if (sw.isEmpty()) "chip (nothing else)" else "software (the chip can't take this size either way)" })
                 return if (fit > 0 || sw.isEmpty()) hw + sw else sw + hw

@@ -359,8 +359,9 @@ class Jellyfin(private val prefs: Prefs) {
 
     fun directStreamUrl(id: String) = "$server/Videos/$id/stream?static=true&api_key=${prefs.jfToken}&DeviceId=${prefs.deviceId}"
 
-    fun hlsUrl(id: String, session: String, maxBitrate: Int = 60_000_000) =
+    fun hlsUrl(id: String, session: String, maxBitrate: Int = 60_000_000, maxW: Int = 0, maxH: Int = 0) =
         "$server/Videos/$id/master.m3u8?DeviceId=${prefs.deviceId}&MediaSourceId=$id&PlaySessionId=$session" +
+        (if (maxW > 0 && maxH > 0) "&MaxWidth=$maxW&MaxHeight=$maxH" else "") +
         "&VideoCodec=h264,hevc&AudioCodec=aac,ac3,eac3&TranscodingMaxAudioChannels=6&SegmentContainer=ts&MaxStreamingBitrate=$maxBitrate" +
         (if (maxBitrate < 60_000_000) "&VideoBitrate=${maxBitrate - 192_000}&AudioBitrate=192000" else "")
 
