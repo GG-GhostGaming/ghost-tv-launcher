@@ -331,3 +331,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 211: YouTube Music player: with lyrics off, the right side shows Up next (it showed a lone tab over nothing).
 - Build 212: YouTube Music: a song opened from a link now has its name in the media session, so the quick panel's now playing card (with its Close button) and Google Home show it.
 - Build 213: YouTube Music video: the same on-screen controls and remote as Ghost TV's player (header with song and clock, seek bar with time left, round accent buttons, Ends at; hidden: Left/Right seek 10 s/30 s, OK plays/pauses and shows them, Up/Down show them).
+- Build 214: sleep / wake animations slower (wake ~2.1 s, sleep ~1.7 s) and waking holds black ~0.45 s first so the start isn't lost while the backlight comes up.

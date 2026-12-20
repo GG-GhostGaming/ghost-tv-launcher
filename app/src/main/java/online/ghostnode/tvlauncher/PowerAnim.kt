@@ -40,6 +40,12 @@ object PowerAnim {
     private val SLEEP_BAND = floatArrayOf(1f, 1f, 0.90f, 0.81f, 0.60f, 0.27f, 0.17f, 0.10f, 0.056f, 0.033f, 0.022f, 0.022f, 0f)
     private val SLEEP_WHITE = floatArrayOf(0f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 0.65f, 0f)
 
+    // Each keyframe's length. The reference's 100 ms played too fast on this TV, so it's
+    // stretched (wake ~2.1 s, sleep ~1.7 s), and waking holds black a moment first: the
+    // panel's backlight comes up a little after the screen-on broadcast, which hid the start.
+    private const val STEP_MS = 140L
+    private const val WAKE_HOLD_MS = 450L
+
     private val main = Handler(Looper.getMainLooper())
     private var view: Anim? = null
     private var receiver: BroadcastReceiver? = null
@@ -99,7 +105,7 @@ object PowerAnim {
         else { cover(); main.postDelayed({ wake() }, 600) }
     }
 
-    private fun wake(): Boolean = main.post { play(WAKE_BAND, WAKE_WHITE, endBlack = false) { hide() } }
+    private fun wake(): Boolean = main.postDelayed({ play(WAKE_BAND, WAKE_WHITE, endBlack = false) { hide() } }, WAKE_HOLD_MS)
 
     private fun play(band: FloatArray, white: FloatArray, endBlack: Boolean, done: () -> Unit) {
         val v = ensureView() ?: run { done(); return }
@@ -107,7 +113,7 @@ object PowerAnim {
         playing = true
         val steps = band.size - 1
         v.anim = ValueAnimator.ofFloat(0f, steps.toFloat()).apply {
-            duration = steps * 100L
+            duration = steps * STEP_MS
             interpolator = LinearInterpolator()
             addUpdateListener { a ->
                 val t = a.animatedValue as Float
