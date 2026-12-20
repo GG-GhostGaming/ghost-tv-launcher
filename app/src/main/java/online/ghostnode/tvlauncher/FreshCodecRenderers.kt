@@ -36,10 +36,17 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
         hw.ifEmpty { all }
     }
     companion object {
-        /** Try upright 4K on the hardware decoder (off for good once the chip has refused it). */
-        @Volatile var rotatedHw = true
-        fun load(ctx: Context) { rotatedHw = !ctx.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("rotated_hw_failed", false) }
-        fun refused(ctx: Context) { rotatedHw = false; ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("rotated_hw_failed", true).apply() }
+        /**
+         * Try upright 4K on the hardware decoder. Off: measured build 183 on this TV (RTD6748,
+         * c2.realtek.video.av1.decoder): configured for 2160x3840 the driver fails every frame
+         * ("work failed to complete: 14", even the 608x1080 start, because the decoder is set up
+         * for the largest size the stream can switch to), then "Decoder init failed" at 2160x3840.
+         * So the limit is the chip's driver, not just its spec sheet. On by the adb hook only
+         * (rotated_hw_reset), e.g. to try again after a firmware update.
+         */
+        @Volatile var rotatedHw = false
+        fun load(ctx: Context) { rotatedHw = ctx.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("rotated_hw_try", false) }
+        fun refused(ctx: Context) { rotatedHw = false; ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("rotated_hw_try", false).apply() }
     }
     private fun isSoftwareName(n: String) = n.startsWith("c2.android.") || n.startsWith("OMX.google.") || n.startsWith("c2.google.")
 
@@ -71,7 +78,9 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
                 val fps = if (format.frameRate > 0) format.frameRate.toDouble() else 30.0
                 // Fits once turned on its side (2160x3840 -> 3840x2160)?
                 if (!hw.isVideoSizeAndRateSupportedV21(format.height, format.width, fps)) return r
-                return (r and androidx.media3.exoplayer.RendererCapabilities.FORMAT_SUPPORT_MASK.inv()) or androidx.media3.common.C.FORMAT_HANDLED
+                val tunnel = if (hw.tunneling) androidx.media3.exoplayer.RendererCapabilities.TUNNELING_SUPPORTED else 0
+                return (r and (androidx.media3.exoplayer.RendererCapabilities.FORMAT_SUPPORT_MASK or androidx.media3.exoplayer.RendererCapabilities.TUNNELING_SUPPORT_MASK).inv()) or
+                    androidx.media3.common.C.FORMAT_HANDLED or tunnel
             }
         }
     }

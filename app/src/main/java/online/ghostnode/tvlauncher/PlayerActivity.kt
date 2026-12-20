@@ -375,6 +375,11 @@ class PlayerActivity : ComponentActivity() {
                 androidx.media3.datasource.DefaultDataSource.Factory(this, androidx.media3.datasource.DefaultHttpDataSource.Factory()
                     .setDefaultRequestProperties(mapOf("Authorization" to jf.authHeader())))))
             .build()
+        // Experiment (adb hook rotated_hw_reset only): upright 4K through the chip's tunneled path,
+        // where the decoder feeds its video plane directly, in case only the normal path refuses it.
+        if (FreshCodecRenderers.rotatedHw) (player.trackSelector as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector)?.let { ts ->
+            ts.setParameters(ts.buildUponParameters().setTunnelingEnabled(true)); Log.i(TAG, "upright 4K try: tunneled playback on")
+        }
         Log.i(TAG, "start item=$itemId at ${startMs}ms")
         // Diagnostics: what the decoder is doing, and any stall long enough to look like a freeze.
         var bufferingSince = 0L
@@ -421,10 +426,10 @@ class PlayerActivity : ComponentActivity() {
                 Log.w(TAG, "playback error ${error.errorCodeName}", error)
                 // The chip refused upright 4K (tried on hardware, see FreshCodecRenderers): never
                 // again, and this video goes on from here at the next size down.
-                val vf = player.videoFormat
-                if (FreshCodecRenderers.rotatedHw && vf != null && vf.height > vf.width && vf.height > 2176 &&
+                // (The format isn't known by then: the decoder is set up for the largest size first.)
+                if (FreshCodecRenderers.rotatedHw &&
                     error.errorCode in PlaybackException.ERROR_CODE_DECODER_INIT_FAILED..PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) {
-                    Log.w(TAG, "upright ${vf.width}x${vf.height} refused by the hardware decoder: dropping a size")
+                    Log.w(TAG, "upright 4K refused by the hardware decoder: dropping a size")
                     FreshCodecRenderers.refused(applicationContext)
                     val at = player.currentPosition
                     player.seekTo(at); holdUntilFrame(armNow = true); player.prepare(); return

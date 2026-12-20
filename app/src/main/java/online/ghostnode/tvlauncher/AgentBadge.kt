@@ -81,7 +81,7 @@ object AgentBadge {
             i.getStringExtra("ytplay")?.let { id -> Log.i("GhostAgent", "ytplay $id"); PlayerActivity.startYouTube(c.applicationContext, id) }
             // (adb test hook: try upright 4K on the hardware decoder again after it was given up.)
             if (i.getBooleanExtra("rotated_hw_reset", false)) {
-                c.getSharedPreferences("player", android.content.Context.MODE_PRIVATE).edit().remove("rotated_hw_failed").apply()
+                c.getSharedPreferences("player", android.content.Context.MODE_PRIVATE).edit().putBoolean("rotated_hw_try", true).apply()
                 FreshCodecRenderers.rotatedHw = true; Log.i("GhostAgent", "rotated_hw reset")
             }
             // (adb test hook: show the plugin-update card.)
