@@ -199,7 +199,8 @@ object MusicSession {
                 if (err != null) { error = err; buffering = false; main.postDelayed({ if (token == playToken && queue.size > 1) skip(1) }, 2500); return@post }
                 val title = item.title.ifBlank { r.optString("title") }
                 val artist = item.artist.ifBlank { r.optString("author") }
-                if (item.title.isBlank() || item.artist.isBlank()) queue[i] = item.copy(title = title, artist = artist)
+                // Keep what YouTube Music already named (the streams answer often has no title).
+                if (queue.getOrNull(i)?.videoId == id) queue[i] = queue[i].let { it.copy(title = it.title.ifBlank { title }, artist = it.artist.ifBlank { artist }) }
                 val meta = MediaMetadata.Builder().setTitle(title).setDisplayTitle(title).setArtist(artist).setAlbumTitle(item.album)
                     .setArtworkUri(item.thumb?.let { Uri.parse(it) } ?: Uri.parse("https://i.ytimg.com/vi/$id/hqdefault.jpg")).build()
                 val src = runCatching { source(r, id, meta) }.onFailure { Log.w(TAG, "source", it) }.getOrNull()
@@ -208,7 +209,7 @@ object MusicSession {
                     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(lang).build() }
                 p.setMediaSource(src); p.prepare(); p.play()
                 Log.i(TAG, "playing $id: $title — $artist (${index + 1}/${queue.size}, ${if (video) "video" else "audio only"})")
-                after(item.copy(title = title, artist = artist), token)
+                after(queue.getOrNull(i)?.takeIf { it.videoId == id } ?: item.copy(title = title, artist = artist), token)
             }
         }
     }
@@ -216,7 +217,8 @@ object MusicSession {
     /** Once a song starts: lyrics, SponsorBlock, history, like state, the next song's streams, more radio. */
     private fun after(item: YtMusic.Item, token: Int) {
         val id = item.videoId ?: return
-        if (lyricsId != null || queue.size > 1) loadLyrics(item)
+        // Lyrics need the song's name: without it, they come once YouTube Music's queue names it.
+        if (item.title.isNotBlank() && (lyricsId != null || queue.size > 1)) loadLyrics(item)
         val c = continuation; val nearEnd = index >= queue.size - 4
         val nextId = nextIndex(1)?.let { queue.getOrNull(it)?.videoId }
         bg("music-after") {

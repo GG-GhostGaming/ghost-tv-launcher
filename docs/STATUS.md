@@ -325,3 +325,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 205: YouTube Music fix: the player crashed Ghost TV on the first song (missing wake-lock permission).
 - Build 206: YouTube Music fix: the lyrics lookup crashed Ghost TV (player read off its thread); the music player's background work can no longer crash Ghost TV.
 - Build 207: YouTube Music opens on the tab chosen in Settings (focus no longer snapped it back to Home).
+- Build 208: YouTube Music: a song's title and artist no longer blank out when it starts (and its lyrics are looked up by name, so timed lyrics are found).
