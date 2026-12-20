@@ -1022,6 +1022,7 @@ private fun YouTubePage() {
     var msg by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var account by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var sbOn by remember { mutableStateOf(online.ghostnode.tvlauncher.Prefs(ctx).ytSkipSponsors) }
     val installed = remember(refresh) { yt.installedName(ctx) }
     val pending = remember(refresh) { yt.pending(ctx) }
     fun work(start: String, f: () -> String) { if (busy) return; busy = true; msg = start
@@ -1112,8 +1113,16 @@ private fun YouTubePage() {
             item {
                 var on by remember { mutableStateOf(prefs.ytSkipSponsors) }
                 SettingRow(Icons.Rounded.FastForward, "Skip sponsors (SponsorBlock)",
-                    if (on) "On: sponsor segments and the like are skipped (categories in the player's ⋮ menu)" else "Off",
-                    trailing = { Switch(on, null) }) { on = !on; prefs.ytSkipSponsors = on }
+                    if (on) "On: each kind below is skipped, gets a Skip button, or is left alone" else "Off: nothing is skipped and no Skip buttons",
+                    trailing = { Switch(on, null) }) { on = !on; prefs.ytSkipSponsors = on; sbOn = on }
+            }
+            // Each SponsorBlock category on its own (as in SmartTube): OK steps through
+            // Skip automatically -> Show a Skip button -> Off.
+            if (sbOn) items(online.ghostnode.tvlauncher.SB_CATS.size) { i ->
+                val (key, label) = online.ghostnode.tvlauncher.SB_CATS[i]
+                var a by remember { mutableIntStateOf(prefs.ytSbAction(key)) }
+                SettingRow(Icons.Rounded.FastForward, label, online.ghostnode.tvlauncher.sbActionName(a)) {
+                    a = online.ghostnode.tvlauncher.sbNext(a); prefs.setYtSbAction(key, a) }
             }
             // SmartTube's own settings, kept by the plugin's library.
             item { Text("Feeds (SmartTube settings)", style = Type.label.copy(color = TextMid), modifier = Modifier.padding(top = 12.dp)) }

@@ -1460,7 +1460,8 @@ class PlayerActivity : ComponentActivity() {
         var segSince by remember { mutableLongStateOf(0L) }
         LaunchedEffect(seg) { segSince = System.currentTimeMillis(); if (seg != null) Log.i(TAG, "segment ${seg.type} ${seg.startMs}-${seg.endMs}") }
         // YouTube SponsorBlock: skip straight past the segment.
-        LaunchedEffect(seg) { if (!jfMode && seg != null) { Log.i(TAG, "sponsor skip ${seg.type} -> ${seg.endMs}"); player.seekTo(seg.endMs) } }
+        // (Each category: skipped straight away, a Skip button, or off: Settings › YouTube or the ⋮ menu.)
+        LaunchedEffect(seg) { if (!jfMode && seg != null && settings.ytSbAction(seg.type.lowercase()) == SB_AUTO) { Log.i(TAG, "sponsor skip ${seg.type} -> ${seg.endMs}"); player.seekTo(seg.endMs) } }
         val skipVisible = seg != null && !upNext && trackDialog == null && (osd || System.currentTimeMillis() - segSince < 8000)
         LaunchedEffect(skipVisible) { skipShown = skipVisible }
 
@@ -1791,7 +1792,8 @@ class PlayerActivity : ComponentActivity() {
 
     @Composable
     private fun SkipButton(seg: Jellyfin.Segment, osdUp: Boolean, modifier: Modifier, onClick: () -> Unit) {
-        val label = when (seg.type) { "Intro" -> "Skip Intro"; "Outro" -> "Skip Credits"; "Recap" -> "Skip Recap"; "Preview" -> "Skip Preview"; "Commercial" -> "Skip Ad"; else -> "Skip" }
+        val label = when (seg.type) { "Intro" -> "Skip Intro"; "Outro" -> if (jfMode) "Skip Credits" else "Skip Ending"; "Recap" -> "Skip Recap"; "Preview" -> "Skip Preview"; "Commercial" -> "Skip Ad"
+            "Sponsor" -> "Skip Sponsor"; "Selfpromo" -> "Skip Self-promo"; "Interaction" -> "Skip Reminder"; "Music_offtopic" -> "Skip Non-music"; "Filler" -> "Skip Filler"; else -> "Skip" }
         val focus = remember { FocusRequester() }
         var focused by remember { mutableStateOf(false) }
         LaunchedEffect(seg) { if (!osdUp) { delay(80); runCatching { focus.requestFocus() } } }
@@ -1914,9 +1916,7 @@ class PlayerActivity : ComponentActivity() {
                 runOnUiThread { android.widget.Toast.makeText(c, "YouTube: couldn't $what", android.widget.Toast.LENGTH_SHORT).show() }
             }
         }
-        val cats = listOf("sponsor" to "Sponsors", "selfpromo" to "Self-promotion", "interaction" to "Like/subscribe reminders",
-            "intro" to "Intros", "outro" to "End cards / credits", "preview" to "Previews / recaps", "music_offtopic" to "Non-music in music videos",
-            "filler" to "Filler / tangents")
+        val cats = SB_CATS
         Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
             LazyColumn(Modifier.width(560.dp).fillMaxHeight().background(Color(0xF0101010)).padding(28.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1959,13 +1959,10 @@ class PlayerActivity : ComponentActivity() {
                     "Quality" -> (listOf(0) + heights).forEach { h -> item { Box(if (h == settings.ytQuality) Modifier.focusRequester(first) else Modifier) {
                         TrackRow(qName(h), h == settings.ytQuality) { settings.ytQuality = h; applyYtQuality(h); onDone() } } } }
                     "Sponsor Categories" -> cats.forEachIndexed { i, (key, label) -> item { Box(if (i == 0) Modifier.focusRequester(first) else Modifier) {
-                        var on by remember { mutableStateOf(key in settings.ytSponsorCats.split(',')) }
-                        TrackRow(label, on) {
-                            on = !on
-                            val set = settings.ytSponsorCats.split(',').filter { it.isNotBlank() }.toMutableSet()
-                            if (on) set.add(key) else set.remove(key)
-                            settings.ytSponsorCats = set.joinToString(",")
-                            ytSegments = ytSegments.filter { s -> s.type.lowercase() in set }
+                        var a by remember { mutableIntStateOf(settings.ytSbAction(key)) }
+                        TrackRow("$label: ${sbActionName(a)}", a != SB_OFF) {
+                            a = sbNext(a); settings.setYtSbAction(key, a)
+                            ytSegments = ytSegments.filter { s -> settings.ytSbAction(s.type.lowercase()) != SB_OFF }
                         } } } }
                 }
             }

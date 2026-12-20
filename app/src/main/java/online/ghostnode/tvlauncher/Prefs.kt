@@ -328,10 +328,24 @@ class Prefs(ctx: Context) {
     var ytQuality: Int
         get() = p.getInt("yt_quality", 0)
         set(v) = p.edit().putInt("yt_quality", v).apply()
-    /** YouTube only: SponsorBlock categories to skip, comma separated ("" = all). */
-    var ytSponsorCats: String
-        get() = p.getString("yt_sponsor_cats", "sponsor,selfpromo,interaction,intro,outro,preview,music_offtopic") ?: ""
-        set(v) = p.edit().putString("yt_sponsor_cats", v).apply()
+    /**
+     * YouTube only: what SponsorBlock does per category ([SB_CATS]), as in SmartTube:
+     * [SB_OFF], [SB_BUTTON] (a Skip button for 8 s) or [SB_AUTO] (skipped straight away).
+     * Before build 196 a category was either skipped or not ("yt_sponsor_cats"); those keep
+     * their setting, except previews, which become a button (often informative).
+     */
+    fun ytSbAction(cat: String): Int {
+        if (p.contains("yt_sb_$cat")) return p.getInt("yt_sb_$cat", SB_OFF)
+        val old = p.getString("yt_sponsor_cats", null)?.split(',')
+        return when {
+            cat == "preview" -> SB_BUTTON
+            old != null -> if (cat in old) SB_AUTO else SB_OFF
+            else -> SB_DEFAULT[cat] ?: SB_OFF
+        }
+    }
+    fun setYtSbAction(cat: String, v: Int) = p.edit().putInt("yt_sb_$cat", v).apply()
+    /** The categories to ask SponsorBlock for (all not off), comma separated. */
+    val ytSponsorCats: String get() = SB_CATS.map { it.first }.filter { ytSbAction(it) != SB_OFF }.joinToString(",")
 
     /** Home previews: play trailers/video behind the hero after resting on an item. */
     var previews: Boolean
@@ -367,3 +381,16 @@ class Prefs(ctx: Context) {
         const val HA_PANEL = 2
     }
 }
+
+const val SB_OFF = 0
+const val SB_BUTTON = 1
+const val SB_AUTO = 2
+/** SponsorBlock categories (key to the name shown), in SmartTube's order. */
+val SB_CATS = listOf("sponsor" to "Sponsors", "selfpromo" to "Self-promotion", "interaction" to "Like/subscribe reminders",
+    "intro" to "Intros", "outro" to "End cards / credits", "preview" to "Previews / recaps",
+    "music_offtopic" to "Non-music in music videos", "filler" to "Filler / tangents")
+private val SB_DEFAULT = mapOf("sponsor" to SB_AUTO, "selfpromo" to SB_AUTO, "interaction" to SB_AUTO, "intro" to SB_AUTO,
+    "outro" to SB_AUTO, "preview" to SB_BUTTON, "music_offtopic" to SB_AUTO, "filler" to SB_OFF)
+fun sbActionName(a: Int) = when (a) { SB_AUTO -> "Skip automatically"; SB_BUTTON -> "Show a Skip button"; else -> "Off" }
+/** Next setting when a row is pressed: automatic -> button -> off -> automatic. */
+fun sbNext(a: Int) = when (a) { SB_AUTO -> SB_BUTTON; SB_BUTTON -> SB_OFF; else -> SB_AUTO }
