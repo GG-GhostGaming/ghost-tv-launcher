@@ -74,10 +74,6 @@ object AgentBadge {
             // (adb test hook: show the plugin-update card.)
             if (i.getBooleanExtra("ytnotice", false))
                 HeadsUp.notice("Plugin update available", "YouTube plugin\n32.99s (3)  →  33.10s (4)", "Settings › YouTube to update, or turn on auto-update")
-            // (adb test hooks: tune how the TV shows in the phone's Quick Share list.)
-            if (i.hasExtra("qs_type")) { QuickShare.advType = i.getIntExtra("qs_type", 3); QuickShare.readvertise(); Log.i("GhostAgent", "qs type=${QuickShare.advType}") }
-            i.getStringExtra("qs_name")?.let { QuickShare.advName = it.ifBlank { null }; QuickShare.readvertise(); Log.i("GhostAgent", "qs name=$it") }
-            if (i.getBooleanExtra("qs_readv", false)) QuickShare.readvertise()
             if (i.hasExtra("focusprobe")) { HomeKeyService.focusProbe = i.getBooleanExtra("focusprobe", false); Log.i("GhostAgent", "focusprobe ${HomeKeyService.focusProbe}") }
             i.getStringExtra("tap")?.let { v ->
                 val (x, y) = v.split(',').map { it.trim().toFloat() }
