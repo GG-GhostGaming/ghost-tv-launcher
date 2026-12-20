@@ -868,6 +868,12 @@ private fun NowPlaying(entered: kotlinx.coroutines.Deferred<Unit>, onLaunched: (
             }
             MediaButton(Icons.Rounded.Forward30, "Forward 30 seconds") { if (has(android.media.session.PlaybackState.ACTION_SEEK_TO)) tc.seekTo(m.pos + 30_000) else tc.fastForward() }
             if (has(android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT)) MediaButton(Icons.Rounded.SkipNext, "Next") { tc.skipToNext() }
+            // Close: stops it for good (YouTube Music and Ghost TV's player close; other apps stop).
+            MediaButton(Icons.Rounded.Close, "Stop and close") {
+                if (m.c.packageName == ctx.packageName) { MusicSession.close(); PlayerActivity.current?.takeIf { !it.inPane }?.finish() }
+                else tc.stop()
+                p = null
+            }
         }
     }
 }

@@ -143,6 +143,8 @@ class PlayerActivity : ComponentActivity() {
          * the one exception, with their own player.
          */
         private val live = mutableListOf<PlayerActivity>()
+        /** YouTube Music is starting: a full-screen player stops (Multiview panes keep playing). */
+        fun stopForMusic() { for (p in live.toList()) if (p.pane == null) p.stopNow() }
         /** Every player stops now and goes: before another opens, or a mode changes. */
         fun stopAll() { for (p in live.toList()) p.stopNow() }
     }
@@ -340,6 +342,8 @@ class PlayerActivity : ComponentActivity() {
         pane = intent.getFloatArrayExtra("pane")?.takeIf { it.size == 4 }
         // (In a pane its window is the pane: startInPane.)
         if (pane != null) livePane.incrementAndGet()
+        // One thing playing at a time: YouTube Music closes (not in Multiview, where panes share the screen).
+        if (pane == null) MusicSession.close()
         val prefs = Prefs(this)
         jf = Jellyfin(prefs)
         // Test clip (from the adb-only AGENT broadcast): a local file, nothing reported to Jellyfin.

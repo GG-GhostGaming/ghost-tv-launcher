@@ -96,9 +96,12 @@ object MusicSession {
         p.setPlaybackSpeed(speed)
         player = p
         session = runCatching {
-            MediaSession.Builder(app, p).setId("ghost-music")
+            // Stop from outside (the quick panel's close button, a remote's Stop) closes YouTube Music.
+            MediaSession.Builder(app, object : androidx.media3.common.ForwardingPlayer(p) {
+                override fun stop() { main.post { close() } }
+            }).setId("ghost-music")
                 .setSessionActivity(android.app.PendingIntent.getActivity(app, 7, android.content.Intent(app, MusicPlayerActivity::class.java)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
                 .build()
         }.onFailure { Log.w(TAG, "media session", it) }.getOrNull()
         applyTracks()
@@ -131,6 +134,8 @@ object MusicSession {
      */
     fun play(ctx: Context, item: YtMusic.Item, list: List<YtMusic.Item>? = null, playlistId: String? = null) {
         init(ctx)
+        // The song already playing: carry on (its player opens) instead of starting it over.
+        if (item.videoId != null && item.videoId == current?.videoId && player != null) return
         if (list != null && list.any { it.playable }) {
             val songs = list.filter { it.playable }
             setQueue(songs, songs.indexOfFirst { it.videoId == item.videoId }.coerceAtLeast(0), playlistId, fetchMore = false)
@@ -185,6 +190,8 @@ object MusicSession {
         index = i; played += i
         error = null; offtopic = emptyList(); liked = 0
         val token = ++playToken
+        // One thing playing at a time: Ghost TV's video player stops for the music.
+        runCatching { PlayerActivity.stopForMusic() }
         val p = ensurePlayer()
         p.stop()
         buffering = true
@@ -329,6 +336,19 @@ object MusicSession {
         playToken++
         player?.stop(); queue.clear(); index = -1; playing = false
     }
+
+    /** Closes YouTube Music: stops, lets go of the player and its media session (gone from
+     *  the quick panel and Google Home), and closes its player screen. */
+    fun close() {
+        if (player == null && queue.isEmpty()) return
+        stop()
+        runCatching { session?.release() }; session = null
+        runCatching { player?.release() }; player = null
+        videoSize = 0 to 0
+        closing++
+    }
+    /** Bumped by [close]: an open player screen finishes. */
+    var closing by mutableIntStateOf(0); private set
 
     // ---- Streams -------------------------------------------------------------------------------
 

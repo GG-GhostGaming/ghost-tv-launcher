@@ -4,6 +4,9 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -77,6 +80,29 @@ fun YtmBrowseTile(modifier: Modifier = Modifier, onFocus: () -> Unit = {}, onCli
             Spacer(Modifier.height(14.dp))
             Text("Browse YouTube Music", style = Type.small.copy(color = TextHi, fontSize = 19.sp), textAlign = TextAlign.Center)
             Text("Your music · Explore · Search", style = Type.small.copy(color = TextMid, fontSize = 14.sp))
+        }
+    }
+}
+
+/** On Home, after Browse: the song playing; OK opens its player (it carries on). */
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+fun YtmNowPlayingTile(onFocus: () -> Unit = {}) {
+    val ctx = LocalContext.current
+    val cur = MusicSession.current ?: return
+    val shape = RoundedCornerShape(18.dp)
+    Box(Modifier.size(230.dp, 230.dp).focusGlow(shape, 1.1f, edge = true) { if (it) onFocus() }.background(Color(0xFF101014))
+        .clickable(interactionSource = null, indication = null) { MusicPlayerActivity.start(ctx) }) {
+        AsyncImage(model = ImageRequest.Builder(ctx).data(YtMusic.big(cur.thumb, 480) ?: "https://i.ytimg.com/vi/${cur.videoId}/hqdefault.jpg").size(480).build(),
+            contentDescription = cur.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xE6000000))))
+        Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (MusicSession.playing) Icons.Rounded.GraphicEq else Icons.Rounded.Pause, null, tint = YtmRed, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (MusicSession.playing) "Now playing" else "Paused", style = Type.small.copy(color = TextHi, fontSize = 14.sp))
+            }
+            Text(cur.title, style = Type.small.copy(color = TextHi, fontSize = 18.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -214,7 +240,7 @@ fun MusicBrowseScreen(startTab: String?, startPage: String?, onBack: () -> Unit)
             }
             MusicTabContent(tab, onBackdrop = { backdrop = it }) { b, p -> stack.add(b to p) }
         }
-        NowPlayingBar(Modifier.align(Alignment.BottomCenter))
+        NowPlayingBar(Modifier.align(Alignment.TopEnd).padding(top = 26.dp, end = 60.dp))
     }
     androidx.activity.compose.BackHandler { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else onBack() }
 }
@@ -278,7 +304,7 @@ private fun MusicTabContent(tab: MTab, onBackdrop: (String?) -> Unit, push: (Str
         when {
             shown == null -> Text("Loading…", style = Type.body.copy(color = TextMid, fontSize = 20.sp), modifier = Modifier.padding(start = 96.dp, top = 40.dp))
             error != null -> Text(error ?: "", style = Type.body.copy(color = TextMid, fontSize = 22.sp), modifier = Modifier.padding(start = 96.dp, top = 40.dp))
-            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = 260.dp)) {
+            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = 120.dp)) {
                 itemsIndexed(shown, key = { i, s -> "$i:${s.title}:${tab.key}:$searched:$filter" }) { _, s ->
                     ShelfRow(s, onFocus = { onBackdrop(YtMusic.big(it.thumb, 640)) }) { v -> open(ctx, v, null, null, push) }
                 }
@@ -321,7 +347,7 @@ private fun MusicPageView(browseId: String, params: String?, onBackdrop: (String
         ?: p.shelves.firstOrNull { s -> s.items.isNotEmpty() && s.items.all { it.playable } && s.items.none { it.kind == "video" } && s.title.contains("Song", true) }
     val others = p.shelves.filter { it !== songs }
     val isArtist = browseId.startsWith("UC")
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 50.dp, bottom = 260.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 120.dp, bottom = 120.dp)) {
         item {
             Row(Modifier.padding(horizontal = 96.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (p.thumb != null) AsyncImage(model = ImageRequest.Builder(ctx).data(YtMusic.big(p.thumb, 720)).size(720).crossfade(200).build(),
@@ -383,7 +409,7 @@ private fun NowPlayingBar(modifier: Modifier) {
     val ctx = LocalContext.current
     val cur = MusicSession.current ?: return
     var f by remember { mutableStateOf(false) }
-    Row(modifier.padding(bottom = 26.dp).width(760.dp).onFocusChanged { f = it.isFocused }
+    Row(modifier.width(440.dp).onFocusChanged { f = it.isFocused }
         .clip(RoundedCornerShape(16.dp)).background(if (f) Palette.highlight else Color(0xF01C1C20))
         .clickable(interactionSource = null, indication = null) { MusicPlayerActivity.start(ctx) }
         .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -425,7 +451,9 @@ fun MusicPlayerScreen(onBack: () -> Unit) {
         now = System.currentTimeMillis(); delay(200) } }
     LaunchedEffect(Unit) { delay(150); runCatching { playFocus.requestFocus() } }
     val video = MusicSession.video
-    val controlsVisible = !video || now - controlsAt < 5000 || showQueue
+    // Over a video the controls fade after 5 s of no keys (never while paused or the queue is open).
+    // They stay in place, just invisible, so focus stays on them and the next key still works.
+    val controlsVisible = !video || !MusicSession.playing || now - controlsAt < 5000 || showQueue
     LaunchedEffect(controlsVisible) { if (controlsVisible) { delay(60); runCatching { playFocus.requestFocus() } } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)
@@ -442,10 +470,26 @@ fun MusicPlayerScreen(onBack: () -> Unit) {
                 else -> wasHidden && e.key != Key.Back   // the first key over a video only shows the controls
             }
         }) {
+        // The video: with Up next open it moves aside and shrinks into the room the flyout
+        // leaves (the view's scale and position, animated; the surface keeps its size), like Ghost TV's player.
+        var pv by remember { mutableStateOf<androidx.media3.ui.PlayerView?>(null) }
+        val queueW = 720.dp
+        val queueFrac = with(androidx.compose.ui.platform.LocalDensity.current) { queueW.toPx() } /
+            ctx.resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val room = remember { floatArrayOf(0f) }
+        LaunchedEffect(pv, video && showQueue) {
+            val v = pv ?: return@LaunchedEffect
+            val from = room[0]; val to = if (video && showQueue) queueFrac else 0f
+            androidx.compose.animation.core.Animatable(0f).animateTo(1f,
+                androidx.compose.animation.core.tween(online.ghostnode.tvlauncher.Entrance.GLIDE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing)) {
+                room[0] = from + (to - from) * value
+                fitRight(v, room[0])
+            }
+        }
         if (video) AndroidView(factory = { c -> androidx.media3.ui.PlayerView(c).apply {
             useController = false; setShutterBackgroundColor(android.graphics.Color.BLACK)
-            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT; player = MusicSession.player } },
-            update = { it.player = MusicSession.player }, onRelease = { it.player = null }, modifier = Modifier.fillMaxSize())
+            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT; player = MusicSession.player }.also { pv = it } },
+            update = { it.player = MusicSession.player; fitRight(it, room[0]) }, onRelease = { it.player = null; pv = null }, modifier = Modifier.fillMaxSize())
 
         if (cur == null) {
             Text("Nothing playing", style = Type.body.copy(fontSize = 24.sp), modifier = Modifier.align(Alignment.Center))
@@ -483,8 +527,9 @@ fun MusicPlayerScreen(onBack: () -> Unit) {
             }
         }
         // Over a video: the controls along the bottom, for a few seconds after a key.
-        if (video && cur != null) AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000)))).padding(start = 90.dp, end = 90.dp, top = 80.dp, bottom = 40.dp)) {
+        val controlsAlpha by androidx.compose.animation.core.animateFloatAsState(if (controlsVisible) 1f else 0f, label = "controls")
+        if (video && cur != null) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().graphicsLayer { alpha = controlsAlpha }) {
+            Box(Modifier.fillMaxWidth().padding(end = if (showQueue) queueW else 0.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000)))).padding(start = 90.dp, end = 90.dp, top = 80.dp, bottom = 40.dp)) {
                 Column {
                     SongInfo(cur, pos, dur)
                     Spacer(Modifier.height(16.dp))
@@ -493,7 +538,10 @@ fun MusicPlayerScreen(onBack: () -> Unit) {
                 }
             }
         }
-        if (video && showQueue) Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(720.dp).background(Color(0xF0000000)).padding(30.dp)) { QueuePanel { showQueue = false } }
+        AnimatedVisibility(video && showQueue, enter = slideInHorizontally { it } + fadeIn(), exit = slideOutHorizontally { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.CenterEnd)) {
+            Box(Modifier.fillMaxHeight().width(queueW).background(Color.Black).padding(30.dp)) { QueuePanel { showQueue = false } }
+        }
         MusicSession.error?.let { Text(it, style = Type.body.copy(color = TextHi, fontSize = 18.sp),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xCC3A0B0B)).padding(horizontal = 18.dp, vertical = 10.dp)) }
         // SponsorBlock: a Skip button over the "non-music" part, when set to ask.
@@ -501,6 +549,17 @@ fun MusicPlayerScreen(onBack: () -> Unit) {
             PillButton(Icons.Rounded.FastForward, "Skip non-music part", Modifier.align(Alignment.TopEnd).padding(30.dp)) { MusicSession.skipOfftopic() }
     }
     androidx.activity.compose.BackHandler { if (showQueue) showQueue = false else onBack() }
+}
+
+/** Scales and moves [v] so its whole frame fits the screen left of a flyout [right] (fraction of the width) wide. */
+private fun fitRight(v: android.view.View, right: Float) {
+    val w = v.width.toFloat(); val h = v.height.toFloat()
+    if (w == 0f) return
+    val sc = (1f - right).coerceIn(0.1f, 1f)
+    v.pivotX = w / 2; v.pivotY = h / 2
+    v.scaleX = sc; v.scaleY = sc
+    v.translationX = w * (1f - right) / 2f - w / 2
+    v.translationY = 0f
 }
 
 @Composable

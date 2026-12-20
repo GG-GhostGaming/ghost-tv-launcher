@@ -515,6 +515,9 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
                                         online.ghostnode.tvlauncher.MusicBrowseActivity.start(ctx)
                                     }
                                 }
+                                if (online.ghostnode.tvlauncher.MusicSession.current != null) item(key = "nowplaying") {
+                                    YtmNowPlayingTile(onFocus = { hero = null; onPreview(null) })
+                                }
                                 items(r.items, key = { "m:" + (it.videoId ?: it.browseId) }) { v ->
                                     MusicCard(v, onFocus = { hero = null; onPreview(null); onBackdrop(online.ghostnode.tvlauncher.YtMusic.big(v.thumb, 640)) }) {
                                         if (v.playable) { online.ghostnode.tvlauncher.MusicSession.play(ctx, v); online.ghostnode.tvlauncher.MusicPlayerActivity.start(ctx) }

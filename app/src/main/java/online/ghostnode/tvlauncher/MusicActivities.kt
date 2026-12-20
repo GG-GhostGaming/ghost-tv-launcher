@@ -51,6 +51,10 @@ class MusicPlayerActivity : ComponentActivity() {
         val prefs = Prefs(this)
         setContent {
             GhostTheme(Color(prefs.accent), prefs.uiScale / 100f, UiState.opts(prefs)) {
+                // Closed (the quick panel's close button, a video starting): this screen goes too.
+                val closing = MusicSession.closing
+                val first = androidx.compose.runtime.remember { closing }
+                androidx.compose.runtime.LaunchedEffect(closing) { if (closing != first) finish() }
                 MusicPlayerScreen { finish() }
             }
         }

@@ -201,6 +201,9 @@ object QuickShare {
         val yt = YouTubePlugin.videoId(link ?: t)
         ui.post {
             when {
+                // Shared from the YouTube Music app: its own player (no video), not the video player.
+                link != null && YtMusic.link(link) != null -> app.startActivity(Intent(app, YouTubeLinkActivity::class.java)
+                    .setAction(Intent.ACTION_VIEW).setData(Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 yt != null -> PlayerActivity.startYouTube(app, yt, YouTubePlugin.startMs(link ?: t))
                 link != null -> runCatching {
                     app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
