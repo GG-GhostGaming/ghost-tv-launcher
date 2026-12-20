@@ -71,6 +71,9 @@ object AgentBadge {
                 val app = c.applicationContext
                 kotlin.concurrent.thread { Log.i("GhostAgent", "ytplugin: ${YouTubePlugin.check(app, install = true)}") }
             }
+            // (adb test hook: show the plugin-update card.)
+            if (i.getBooleanExtra("ytnotice", false))
+                HeadsUp.notice("Plugin update available", "YouTube plugin\n32.99s (3)  →  33.10s (4)", "Settings › YouTube to update, or turn on auto-update")
             if (i.hasExtra("focusprobe")) { HomeKeyService.focusProbe = i.getBooleanExtra("focusprobe", false); Log.i("GhostAgent", "focusprobe ${HomeKeyService.focusProbe}") }
             i.getStringExtra("tap")?.let { v ->
                 val (x, y) = v.split(',').map { it.trim().toFloat() }

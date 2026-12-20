@@ -205,9 +205,12 @@ public final class Entry {
 
     public static synchronized String signInStart() {
         try {
+            SignInService s = yt().getSignInService();
+            // Already signed in: don't start a new device-code flow (that's what made it
+            // ask for a code every time). Just report the signed-in state.
+            if (s.isSigned()) { code = null; return signInState(); }
             if (signIn != null && !signIn.isDisposed()) return signInState();
             code = null; signInError = null;
-            SignInService s = yt().getSignInService();
             signIn = s.signInObserve().subscribeOn(io.reactivex.schedulers.Schedulers.io()).subscribe(
                 c -> code = c, e -> signInError = String.valueOf(e.getMessage()), () -> code = null);
             return signInState();

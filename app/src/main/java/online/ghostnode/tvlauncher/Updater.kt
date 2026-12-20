@@ -64,9 +64,9 @@ object Updater {
                 val sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 if (p != null && sp.getInt("yt_told", 0) != p.first) {
                     sp.edit().putInt("yt_told", p.first).apply()
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        android.widget.Toast.makeText(app, "YouTube plugin has an update (${p.second}). Settings › YouTube to install it", android.widget.Toast.LENGTH_LONG).show()
-                    }
+                    val from = YouTubePlugin.installedName(app) ?: "build ${YouTubePlugin.installedCode(app)}"
+                    HeadsUp.notice("Plugin update available", "YouTube plugin\n$from  →  ${p.second}",
+                        "Settings › YouTube to update, or turn on auto-update")
                 }
             }.onFailure { Log.w(TAG, "youtube plugin check", it) }
         }
