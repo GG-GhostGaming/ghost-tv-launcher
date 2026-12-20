@@ -178,7 +178,9 @@ fun MusicBrowseScreen(startTab: String?, startPage: String?, onBack: () -> Unit)
     val stack = remember { mutableStateListOf<Pair<String, String?>>().apply { startPage?.let { add(it to null) } } }
     val tabFocus = remember { MTab.entries.associateWith { FocusRequester() } }
     var backdrop by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { delay(150); if (stack.isEmpty()) runCatching { tabFocus.getValue(tab).requestFocus() } }
+    // Focus first lands on the first tab: only once the asked-for tab has focus does focus pick tabs.
+    var tabsReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(150); if (stack.isEmpty()) runCatching { tabFocus.getValue(tab).requestFocus() }; delay(100); tabsReady = true }
     MusicSession.init(ctx)
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -200,7 +202,7 @@ fun MusicBrowseScreen(startTab: String?, startPage: String?, onBack: () -> Unit)
                     var f by remember { mutableStateOf(false) }
                     val sel = t == tab
                     Row(Modifier.padding(end = 10.dp).focusRequester(tabFocus.getValue(t))
-                        .onFocusChanged { f = it.isFocused; if (it.isFocused && t != MTab.Search) tab = t }
+                        .onFocusChanged { f = it.isFocused; if (it.isFocused && t != MTab.Search && tabsReady) tab = t }
                         .clip(RoundedCornerShape(50)).background(if (f) Palette.highlight else if (sel) Color(0x33FFFFFF) else Color.Transparent)
                         .clickable(interactionSource = null, indication = null) { tab = t }
                         .padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
