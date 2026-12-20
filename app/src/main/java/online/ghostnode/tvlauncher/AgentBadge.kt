@@ -66,6 +66,11 @@ object AgentBadge {
             //   --ez focusprobe true|false      log focus moves inside apps (tag GhostFocus)
             //   --es tap x,y                    tap the screen there (accessibility gesture)
             //   --es bgopen <pkg> --es bounds l,t,r,b [--ez behind true]   open an app as a window
+            // (adb test hook: install the newest YouTube plugin now, as Settings' "Install update" does.)
+            if (i.getBooleanExtra("ytplugin_update", false)) {
+                val app = c.applicationContext
+                kotlin.concurrent.thread { Log.i("GhostAgent", "ytplugin: ${YouTubePlugin.check(app, install = true)}") }
+            }
             if (i.hasExtra("focusprobe")) { HomeKeyService.focusProbe = i.getBooleanExtra("focusprobe", false); Log.i("GhostAgent", "focusprobe ${HomeKeyService.focusProbe}") }
             i.getStringExtra("tap")?.let { v ->
                 val (x, y) = v.split(',').map { it.trim().toFloat() }
