@@ -36,6 +36,10 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
         hw.ifEmpty { all }
     }
     companion object {
+        /** This TV's Realtek video decoders: 4096x2176 (media_codecs_realtek_video_c2_4k_9.xml). */
+        const val MAX_W = 4096
+        const val MAX_H = 2176
+
         /**
          * Try upright 4K on the hardware decoder. Off: measured build 183 on this TV (RTD6748,
          * c2.realtek.video.av1.decoder): configured for 2160x3840 the driver fails every frame
@@ -61,6 +65,28 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
         out[i] = object : MediaCodecVideoRenderer(context, adapters, hardwareFirst, allowedVideoJoiningTimeMs,
             enableDecoderFallback, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY) {
             override fun codecNeedsSetOutputSurfaceWorkaround(name: String): Boolean = true
+
+            /**
+             * The decoder's memory is reserved for the largest size the stream could switch to
+             * (max-width/max-height), counted over every version of the video, even ones never
+             * picked. For an upright 4K Short that's 2160x3840, and this TV's Realtek driver
+             * rejects any reservation taller than 2176 ("C2_VDEC: configure reference mode
+             * fail", measured build 184), after which every frame fails, even the 608x1080 start.
+             * So the reservation is never taller than 2176: the same area turned on its side
+             * (up to 4096 wide), which is how the chip lays out its own 4K.
+             */
+            override fun getMediaFormat(format: androidx.media3.common.Format, codecMimeType: String, codecMaxValues: MediaCodecVideoRenderer.CodecMaxValues,
+                codecOperatingRate: Float, deviceNeedsNoPostProcessWorkaround: Boolean, tunnelingAudioSessionId: Int): android.media.MediaFormat {
+                val mf = super.getMediaFormat(format, codecMimeType, codecMaxValues, codecOperatingRate, deviceNeedsNoPostProcessWorkaround, tunnelingAudioSessionId)
+                val w = if (mf.containsKey(android.media.MediaFormat.KEY_MAX_WIDTH)) mf.getInteger(android.media.MediaFormat.KEY_MAX_WIDTH) else 0
+                val h = if (mf.containsKey(android.media.MediaFormat.KEY_MAX_HEIGHT)) mf.getInteger(android.media.MediaFormat.KEY_MAX_HEIGHT) else 0
+                if (h > MAX_H) {
+                    val nw = minOf(MAX_W, maxOf(w, h)); val nh = MAX_H
+                    mf.setInteger(android.media.MediaFormat.KEY_MAX_WIDTH, nw); mf.setInteger(android.media.MediaFormat.KEY_MAX_HEIGHT, nh)
+                    android.util.Log.i("GhostPlayer", "decoder reservation ${w}x$h -> ${nw}x$nh (driver takes at most $MAX_H tall)")
+                }
+                return mf
+            }
 
             /**
              * Upright 4K (2160x3840, YouTube Shorts) on the chip: its decoders declare 4096x2176
