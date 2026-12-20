@@ -366,8 +366,7 @@ class PlayerActivity : ComponentActivity() {
             }, 1500)
         }
 
-        FreshCodecRenderers.load(this)
-        FreshCodecRenderers.onTooBig = { w, h -> runOnUiThread { if (!isFinishing) fitOnServer(w, h) } }
+        FreshCodecRenderers.load(this, plugin = !jfMode)
         player = ExoPlayer.Builder(this, FreshCodecRenderers(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true))
@@ -1155,20 +1154,6 @@ class PlayerActivity : ComponentActivity() {
     private fun startUrl(id: String): String = testUrl ?:
         if (quality == 0) { method = "DirectPlay"; triedHls = false; jf.directStreamUrl(id) }
         else { method = "Transcode"; triedHls = true; jf.hlsUrl(id, session, quality) }
-
-    /**
-     * A file from the server too big for the TV's chip either way (e.g. 2400x3200: more than
-     * 2176 on both sides) would play on the software decoder and stutter (measured build 196).
-     * The server converts it instead, scaled to fit the chip (4096x2160 box), for this video only.
-     */
-    private fun fitOnServer(w: Int, h: Int) {
-        if (!jfMode || method != "DirectPlay") return
-        Log.w(TAG, "${w}x$h is too big for the chip either way: the server converts it to fit")
-        method = "Transcode"; triedHls = true
-        val pos = player.currentPosition
-        player.setMediaItem(mediaItem(jf.hlsUrl(itemId, session, maxW = 4096, maxH = 2160)), pos)
-        holdUntilFrame(armNow = true); player.prepare()
-    }
 
     private fun changeQuality(bps: Int) {
         if (!jfMode) return   // Jellyfin's transcoding only (YouTube: its own formats)

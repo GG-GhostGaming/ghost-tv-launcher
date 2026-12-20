@@ -31,7 +31,8 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
         val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
         if (!androidx.media3.common.MimeTypes.isVideo(mime)) return@MediaCodecSelector all
         val hw = all.filter { isChip(it) }
-        hw + (all - hw.toSet())
+        // Jellyfin: the chip only (a file it can't take fails, and the player has the server convert it).
+        if (!pluginMode) hw.ifEmpty { all } else hw + (all - hw.toSet())
     }
     companion object {
         /** This TV's Realtek video decoders: 4096x2176 (media_codecs_realtek_video_c2_4k_9.xml). */
@@ -49,8 +50,12 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
          * Off for comparison with the adb hook rotated_hw_mode 0.
          */
         @Volatile var rotatedHw = true
-        /** Told when a video goes to the software decoder (too big for the chip either way). */
-        @Volatile var onTooBig: ((Int, Int) -> Unit)? = null
+        /**
+         * Plugin videos (YouTube, YouTube Music, the test clips): upright sizes told on their side,
+         * and the software decoder as the last resort. Off for Jellyfin, which has its own: a
+         * file the chip can't play is converted by the server (PlayerActivity.onPlayerError).
+         */
+        @Volatile var pluginMode = true
         @Volatile var enabled = true          // the adb hook's setting; [refused] lasts one player
         /**
          * Frame compression off for these streams (adb hook upright_compress_off). Off by default:
@@ -58,7 +63,7 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
          * and with it off 2160x4096 failed.
          */
         @Volatile var compressOff = false
-        fun load(ctx: Context) { logVendor(); rotatedHw = enabled
+        fun load(ctx: Context, plugin: Boolean) { logVendor(); pluginMode = plugin; rotatedHw = enabled && plugin
             ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("rotated_hw_try").apply() }
         fun refused(ctx: Context) { rotatedHw = false }
 
@@ -162,7 +167,6 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
                 if (!androidx.media3.common.MimeTypes.isVideo(format.sampleMimeType)) return all
                 val hw = all.filter { isChip(it) }; val sw = all - hw.toSet()
                 val fit = chipFit(all, format)
-                if (fit == 0 && sw.isNotEmpty() && hw.isNotEmpty() && format.width > 0) onTooBig?.invoke(format.width, format.height)
                 if (format.width > 0) android.util.Log.i("GhostPlayer", "decoder for ${format.width}x${format.height}: " +
                     when (fit) { 1 -> "chip"; 2 -> "chip, told on its side"; else -> if (sw.isEmpty()) "chip (nothing else)" else "software (the chip can't take this size either way)" })
                 return if (fit > 0 || sw.isEmpty()) hw + sw else sw + hw
