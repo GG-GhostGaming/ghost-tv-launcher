@@ -39,7 +39,7 @@ import java.util.Set;
  */
 public final class Entry {
     /** Bumped when a method or field Ghost TV relies on changes. */
-    public static final int API = 1;
+    public static final int API = 2;
     private static volatile boolean ready;
 
     private Entry() {}
@@ -78,6 +78,15 @@ public final class Entry {
     public static String play(String videoId) {
         try {
             MediaItemFormatInfo f = items().getFormatInfo(videoId);
+            // Ghost TV's player reads DASH and HLS, not SABR (YouTube's newest stream format):
+            // answers with only SABR move to the library's next YouTube client (the one that
+            // works is remembered for next time), as SmartTube's own error fixer does.
+            JSONArray tried = new JSONArray();
+            for (int i = 0; i < 12 && f != null && !f.isUnplayable() && !usable(f); i++) {
+                tried.put(f.getClientInfo() == null ? "?" : f.getClientInfo().getClientName());
+                yt().switchNextClientNow();
+                f = items().getFormatInfo(videoId);
+            }
             if (f == null) return new JSONObject().put("error", "no answer from YouTube").toString();
             JSONObject o = ok()
                 .put("videoId", f.getVideoId()).put("title", f.getTitle()).put("author", f.getAuthor())
@@ -101,8 +110,22 @@ public final class Entry {
                 .put("url", s.getBaseUrl()).put("lang", s.getLanguageCode()).put("name", s.getName())
                 .put("mime", s.getMimeType()).put("kind", s.getType()).put("translatable", s.isTranslatable()));
             o.put("subtitles", subs);
+            o.put("skippedClients", tried);
             return o.toString();
         } catch (Throwable t) { return err(t); }
+    }
+
+    private static boolean usable(MediaItemFormatInfo f) {
+        return f.containsDashFormats() || f.containsHlsUrl() || f.containsDashUrl();
+    }
+
+    /**
+     * The streams stopped working (403 and the like): the next play() asks as another YouTube
+     * client, as SmartTube does on playback errors.
+     */
+    public static String failed(String videoId) {
+        try { yt().switchNextClientNow(); return ok().toString(); }
+        catch (Throwable t) { return err(t); }
     }
 
     /** The video's page: counts, chapters, the next video and the "more videos" rows. */

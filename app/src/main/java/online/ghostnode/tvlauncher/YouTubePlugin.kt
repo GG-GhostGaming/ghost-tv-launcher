@@ -93,6 +93,9 @@ object YouTubePlugin {
     fun details(ctx: Context, videoId: String) = call(ctx, "details", videoId)
     fun sponsor(ctx: Context, videoId: String, categories: String = "") = call(ctx, "sponsor", videoId, categories)
     fun history(ctx: Context, videoId: String, positionMs: Long) = call(ctx, "history", videoId, positionMs)
+    fun failed(ctx: Context, videoId: String) = call(ctx, "failed", videoId)
+    /** The loaded plugin has [method] (older plugins lack newer calls). */
+    fun has(ctx: Context, method: String) = load(ctx)?.methods?.any { it.name == method } == true
     fun signInStart(ctx: Context) = call(ctx, "signInStart")
     fun signInState(ctx: Context) = call(ctx, "signInState")
     fun signOut(ctx: Context) = call(ctx, "signOut")

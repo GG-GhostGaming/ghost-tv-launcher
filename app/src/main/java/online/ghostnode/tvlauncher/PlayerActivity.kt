@@ -397,7 +397,14 @@ class PlayerActivity : ComponentActivity() {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Log.w(TAG, "playback error ${error.errorCodeName}", error)
-                if (ytId != null) { ytFailed("YouTube video failed: ${error.errorCodeName}"); return }
+                if (ytId != null) {
+                    // Once: ask as another YouTube client (403s and the like), from where it was.
+                    if (!ytRetried && YouTubePlugin.has(applicationContext, "failed")) {
+                        ytRetried = true; val id = ytId!!; val at = player.currentPosition; val c = applicationContext
+                        thread { YouTubePlugin.failed(c, id); runOnUiThread { if (!isFinishing) loadYouTube(at) } }
+                    } else ytFailed("YouTube video failed: ${error.errorCodeName}")
+                    return
+                }
                 if (!triedHls) {
                     triedHls = true; method = "Transcode"
                     val pos = player.currentPosition
@@ -851,6 +858,7 @@ class PlayerActivity : ComponentActivity() {
     private var testUrl: String? = null
     /** A YouTube video (through the YouTube plugin) instead of a Jellyfin item. */
     private var ytId: String? = null
+    private var ytRetried = false
     /** What the plugin gave for it (Entry.play): title, author, streams... */
     private var yt by mutableStateOf<org.json.JSONObject?>(null)
     /** Jellyfin's own item (not the test clip, not YouTube): reports, episodes, Google Home. */
@@ -880,9 +888,10 @@ class PlayerActivity : ComponentActivity() {
                     ?: return@runOnUiThread ytFailed(if (r.optBoolean("sabrOnly")) "This video only comes in YouTube's newest stream format, which Ghost TV's player can't play yet"
                         else "Nothing playable for this video")
                 yt = r
-                Log.i(TAG, "youtube $id: ${r.optString("title")} (${if (r.optBoolean("live")) "live" else "video"}, ${r.optString("client")})")
+                Log.i(TAG, "youtube $id: ${r.optString("title")} (${if (r.optBoolean("live")) "live" else "video"}, ${r.optString("client")}, " +
+                    "${if (r.has("mpd")) "dash" else if (r.has("hls")) "hls" else "dash url"}, skipped ${r.optJSONArray("skippedClients")})")
                 player.setMediaSource(src, startMs.coerceAtLeast(0))
-                prepareOnce()
+                if (prepared) player.prepare() else prepareOnce()   // (a retry: prepare again)
             }
         }
     }
