@@ -53,7 +53,13 @@ jobs:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
         run: |
           export PATH="$PWD/gradle-8.9/bin:$PATH"
-          gradle :app:assembleRelease --no-daemon --stacktrace
+          # On failure: the error lines as annotations (readable without signing in), then one retry.
+          build() { gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log; return ${PIPESTATUS[0]}; }
+          if ! build; then
+            grep -E "^e: |error:|What went wrong|Exception|> " build.log | grep -v "^> Task" | head -25 | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+            echo "Retrying once"
+            build
+          fi
 
       - name: Collect APK
         run: |
