@@ -375,16 +375,15 @@ class PlayerActivity : ComponentActivity() {
                 androidx.media3.datasource.DefaultDataSource.Factory(this, androidx.media3.datasource.DefaultHttpDataSource.Factory()
                     .setDefaultRequestProperties(mapOf("Authorization" to jf.authHeader())))))
             .build()
-        // Experiment (adb hook rotated_hw_reset only): upright 4K through the chip's tunneled path,
-        // where the decoder feeds its video plane directly, in case only the normal path refuses it.
-        if (FreshCodecRenderers.rotatedHw) (player.trackSelector as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector)?.let { ts ->
-            ts.setParameters(ts.buildUponParameters().setTunnelingEnabled(true)); Log.i(TAG, "upright 4K try: tunneled playback on")
-        }
+        // (Tunneled playback was tried for upright 4K on build 185: the driver won't start it.)
         // This TV's chip shows video at most 4096x2176: a taller stream (upright 4K) decodes but its
         // picture can't be presented (measured build 185: "C2_VDEC: failed to update crop" every frame;
         // tunneled: decoder init failed). Upright 4K therefore plays at its next size, 1080x1920.
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+        // (Experiment, adb hook rotated_hw_reset: no cap, and the picture drawn by the GPU from a
+        // TextureView, so a screenshot shows what the chip really decoded.)
+        if (!FreshCodecRenderers.rotatedHw) player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setMaxVideoSize(FreshCodecRenderers.MAX_W, FreshCodecRenderers.MAX_H).build()
+        else Log.i(TAG, "upright 4K try: no size cap, TextureView output")
         Log.i(TAG, "start item=$itemId at ${startMs}ms")
         // Diagnostics: what the decoder is doing, and any stall long enough to look like a freeze.
         var bufferingSince = 0L
@@ -995,7 +994,8 @@ class PlayerActivity : ComponentActivity() {
     private fun applyYtQuality(h: Int) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             // Never taller than the chip can show (2176): upright 4K plays at 1080x1920 instead (see FreshCodecRenderers).
-            .setMaxVideoSize(FreshCodecRenderers.MAX_W, if (h > 0) minOf(h, FreshCodecRenderers.MAX_H) else FreshCodecRenderers.MAX_H).build()
+            .setMaxVideoSize(FreshCodecRenderers.MAX_W, if (FreshCodecRenderers.rotatedHw) (if (h > 0) h else Int.MAX_VALUE)
+                else if (h > 0) minOf(h, FreshCodecRenderers.MAX_H) else FreshCodecRenderers.MAX_H).build()
     }
     /** Jellyfin's own item (not the test clip, not YouTube): reports, episodes, Google Home. */
     private val jfMode get() = testUrl == null && ytId == null
@@ -1467,7 +1467,7 @@ class PlayerActivity : ComponentActivity() {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(factory = { c ->
                 // In a pane: a TextureView (the hardware video plane is the HDMI pane's).
-                (if (pane != null) android.view.LayoutInflater.from(c).inflate(R.layout.pane_player, null) as PlayerView else PlayerView(c)).apply {
+                (if (pane != null || FreshCodecRenderers.rotatedHw) android.view.LayoutInflater.from(c).inflate(R.layout.pane_player, null) as PlayerView else PlayerView(c)).apply {
                 useController = false
                 player = this@PlayerActivity.player
             }.also { pv = it; videoView = it } }, update = { v ->
