@@ -520,7 +520,8 @@ fun MusicPlayerScreen(onBack: () -> Unit) {
             Box(Modifier.weight(0.54f).fillMaxHeight()) {
                 val hasLyrics = showLyrics && (MusicSession.lyrics != null || MusicSession.lyricsState == "loading")
                 val hasQueue = MusicSession.queue.size > 1
-                val tab = when { showQueue && hasQueue -> "queue"; hasLyrics -> "lyrics"; hasQueue && !showLyrics -> ""; hasQueue -> "queue"; else -> "" }
+                // Lyrics off (or none): the queue when there is one, else plain black.
+                val tab = when { showQueue && hasQueue -> "queue"; hasLyrics -> "lyrics"; hasQueue -> "queue"; else -> "" }
                 if (hasLyrics || hasQueue) Column(Modifier.fillMaxSize()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (showLyrics) SideTab("Lyrics", tab == "lyrics", dim = !hasLyrics) { showQueue = false }
