@@ -80,13 +80,54 @@ object QuickShare {
             }
         }
         advertise(ss.localPort)
+        startBeacon()
         Log.i(TAG, "receiving as \"${name(app)}\" on port ${ss.localPort}")
     }
 
     @Synchronized fun stop() {
+        stopBeacon()
         runCatching { reg?.let { nsd?.unregisterService(it) } }; reg = null
         runCatching { server?.close() }; server = null
         Log.i(TAG, "stopped")
+    }
+
+    // ---- BLE beacon -----------------------------------------------------------------------
+    // Android phones start a Quick Share scan when they see this advertisement. Best-effort:
+    // some TV Bluetooth chipsets can't advertise (no peripheral mode); mDNS still works then,
+    // the phone just finds the TV a little slower once its own scan comes round.
+    private var advertiser: android.bluetooth.le.BluetoothLeAdvertiser? = null
+    private var advCb: android.bluetooth.le.AdvertiseCallback? = null
+
+    private fun startBeacon() {
+        val bt = runCatching { app.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter }.getOrNull()
+        if (bt == null || !bt.isEnabled) { Log.i(TAG, "beacon: Bluetooth off"); return }
+        if (!bt.isMultipleAdvertisementSupported) { Log.i(TAG, "beacon: this TV can't advertise BLE"); return }
+        // Grant BLUETOOTH_ADVERTISE through Shizuku (it's a runtime permission, no UI here).
+        if (app.checkSelfPermission(android.Manifest.permission.BLUETOOTH_ADVERTISE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (ShizukuShell.hasPermission()) ShizukuShell.exec("pm grant ${app.packageName} android.permission.BLUETOOTH_ADVERTISE")
+            if (app.checkSelfPermission(android.Manifest.permission.BLUETOOTH_ADVERTISE) != android.content.pm.PackageManager.PERMISSION_GRANTED) { Log.i(TAG, "beacon: no advertise permission"); return }
+        }
+        val adv = bt.bluetoothLeAdvertiser ?: return
+        advertiser = adv
+        // Quick Share's BLE service data (fc 12 8e 01 42, then zeros) + 10 random bytes, under 0xFE2C.
+        val data = byteArrayOf(0xFC.toByte(), 0x12, 0x8E.toByte(), 0x01, 0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0) + rand(10)
+        val settings = android.bluetooth.le.AdvertiseSettings.Builder()
+            .setAdvertiseMode(android.bluetooth.le.AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setTxPowerLevel(android.bluetooth.le.AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+            .setConnectable(false).build()
+        val advData = android.bluetooth.le.AdvertiseData.Builder()
+            .addServiceData(android.os.ParcelUuid(java.util.UUID.fromString("0000FE2C-0000-1000-8000-00805F9B34FB")), data).build()
+        val cb = object : android.bluetooth.le.AdvertiseCallback() {
+            override fun onStartSuccess(s: android.bluetooth.le.AdvertiseSettings) { Log.i(TAG, "beacon on") }
+            override fun onStartFailure(e: Int) { Log.w(TAG, "beacon failed ($e)"); advertiser = null }
+        }
+        advCb = cb
+        runCatching { adv.startAdvertising(settings, advData, cb) }.onFailure { Log.w(TAG, "beacon", it); advertiser = null }
+    }
+
+    private fun stopBeacon() {
+        runCatching { advCb?.let { advertiser?.stopAdvertising(it) } }
+        advertiser = null; advCb = null
     }
 
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
