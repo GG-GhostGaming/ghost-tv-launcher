@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 
-private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, MultiviewApps, Buttons, QuickPanel, HomeScreen, Picture, Diagnostics, Pip }
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, MultiviewApps, Buttons, QuickPanel, HomeScreen, Picture, Diagnostics, Pip, YouTube }
 
 @Composable
 fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAccent: (Long) -> Unit, onClose: () -> Unit) {
@@ -53,6 +53,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Screensaver -> "Screensaver and sleep times are set here (Never = stays on). Put videos in /sdcard/Movies/GhostSaver or a GhostSaver folder on a USB drive, or use random Jellyfin videos."
                     Page.Privacy -> "Each switch turns a TV service on or off for your user. Nothing is uninstalled; you can switch it back any time."
                     Page.Appearance -> "Size, colours, focus zoom, profile picture, player colour and clock. Changes show right away."
+                    Page.YouTube -> "YouTube plays in Ghost TV's own player. The YouTube part comes from SmartTube (open source, by yuliskov) as a plugin Ghost TV downloads and keeps up to date, signed with Ghost TV's own key. Signing in uses a code you enter on your phone; Ghost TV never sees your password."
                     Page.Diagnostics -> "Ghost TV keeps a log of what the TV is doing in /sdcard/GhostTV/logs, up to about 470 MB, oldest deleted first. It survives restarts, so freezes and surprise reboots can be traced. Nothing leaves the TV."
                     Page.Picture -> "Pick any picture on the TV or a USB drive. It's copied into Ghost TV, so you can remove the original."
                     Page.HomeScreen -> "Turn Home rows and top-bar buttons on or off and move them up or down. The welcome text shows when nothing is selected."
@@ -80,6 +81,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Picture -> PicturePage(prefs) { page = Page.Appearance }
                     Page.Diagnostics -> DiagnosticsPage(prefs)
                     Page.Pip -> PipPage(prefs)
+                    Page.YouTube -> YouTubePage()
                 }
             }
         }
@@ -224,6 +226,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.Shield, "Privacy", "Turn TV tracking services on or off") { go(Page.Privacy) } }
         item { SettingRow(Icons.Rounded.VisibilityOff, "Hidden apps", "${prefs.hidden.size} hidden") { go(Page.HiddenApps) } }
         item { SettingRow(Icons.Rounded.SpaceDashboard, "Multiview", "Apps for panes: ${prefs.mvApps.size} allowed · ${online.ghostnode.tvlauncher.Apps.mvOnly(prefs).size} kept off Home") { go(Page.MultiviewApps) } }
+        item { SettingRow(Icons.Rounded.SmartDisplay, "YouTube", "Plugin ${online.ghostnode.tvlauncher.YouTubePlugin.installedName(ctx) ?: "not installed"} · sign in, links, updates") { go(Page.YouTube) } }
         item { SettingRow(Icons.Rounded.BugReport, "Diagnostics", "Problem log, restart history, report a problem") { go(Page.Diagnostics) } }
         item {
             var auto by remember { mutableStateOf(online.ghostnode.tvlauncher.Updater.autoOn(ctx)) }
@@ -965,5 +968,75 @@ private fun AppChannelsSection(prefs: Prefs) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun YouTubePage() {
+    val ctx = LocalContext.current
+    val yt = online.ghostnode.tvlauncher.YouTubePlugin
+    val scope = rememberCoroutineScope()
+    var refresh by remember { mutableIntStateOf(0) }
+    var msg by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var account by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    val installed = remember(refresh) { yt.installedName(ctx) }
+    val pending = remember(refresh) { yt.pending(ctx) }
+    fun work(start: String, f: () -> String) { if (busy) return; busy = true; msg = start
+        scope.launch { msg = withContext(Dispatchers.IO) { runCatching(f).getOrElse { "Failed: ${it.message}" } }; busy = false; refresh++ } }
+    // Sign-in state (and the code while signing in), every 3 s.
+    LaunchedEffect(refresh, installed) { if (installed == null) return@LaunchedEffect
+        while (true) { account = withContext(Dispatchers.IO) { runCatching { yt.signInState(ctx) }.getOrNull() }; delay(3000) } }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item {
+            SettingRow(Icons.Rounded.Extension, if (installed == null) "Install the YouTube plugin" else "YouTube plugin",
+                if (installed == null) "About 27 MB from Ghost TV's GitHub releases" else "Installed: $installed") {
+                work("Checking…") { yt.check(ctx, install = true) }
+            }
+        }
+        if (pending != null) item {
+            SettingRow(Icons.Rounded.SystemUpdate, "Install update: ${pending.second}", "Takes effect the next time Ghost TV starts") {
+                work("Installing…") { yt.check(ctx, install = true) }
+            }
+        }
+        item {
+            var auto by remember { mutableStateOf(yt.autoUpdate(ctx)) }
+            SettingRow(Icons.Rounded.Update, "Update the plugin automatically",
+                if (auto) "On: new plugin builds install quietly" else "Off: Ghost TV tells you when there's one, and you install it here",
+                trailing = { Switch(auto, null) }) { auto = !auto; yt.setAutoUpdate(ctx, auto) }
+        }
+        if (installed != null) {
+            val a = account
+            val signed = a?.optBoolean("signedIn") == true
+            item {
+                SettingRow(Icons.Rounded.AccountCircle, if (signed) "Signed in${a?.optString("account")?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""}" else "Sign in to YouTube",
+                    when {
+                        signed -> "Your subscriptions, history and recommendations. OK to sign out"
+                        a?.has("code") == true -> "On your phone go to youtube.com/activate and enter  ${a.optString("code")}"
+                        a?.has("error") == true -> "Couldn't get a code: ${a.optString("error")}"
+                        else -> "Shows a code to enter at youtube.com/activate on your phone"
+                    }) {
+                    if (signed) work("Signing out…") { yt.signOut(ctx); "Signed out" }
+                    else work("Getting a code…") { yt.signInStart(ctx); "Enter the code above on your phone" }
+                }
+            }
+        }
+        item {
+            var on by remember { mutableStateOf(online.ghostnode.tvlauncher.YouTubeLinks.on(ctx)) }
+            SettingRow(Icons.Rounded.Link, "Open YouTube links in Ghost TV",
+                if (on) "On: links and shares play here, not in the YouTube app" else "Off: links open in the YouTube app",
+                trailing = { Switch(on, null) }) {
+                val want = !on
+                work(if (want) "Taking over YouTube links…" else "Giving links back…") {
+                    online.ghostnode.tvlauncher.YouTubeLinks.set(ctx, want).also { on = online.ghostnode.tvlauncher.YouTubeLinks.on(ctx) }
+                }
+            }
+        }
+        if (installed != null) item {
+            SettingRow(Icons.Rounded.PlayCircle, "Play a test video", "Big Buck Bunny (Blender's open film), to check playback") {
+                online.ghostnode.tvlauncher.PlayerActivity.startYouTube(ctx, "aqz-KE-bpKQ")
+            }
+        }
+        if (msg.isNotBlank()) item { Text(msg, style = Type.body.copy(color = LocalAccent.current)) }
     }
 }

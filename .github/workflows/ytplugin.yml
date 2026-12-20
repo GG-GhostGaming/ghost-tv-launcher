@@ -1,0 +1,106 @@
+name: ytplugin
+
+# Ghost TV's YouTube plugin: SmartTube's YouTube library at its latest stable release, plus
+# Ghost TV's adapter (ytplugin/), signed with Ghost TV's key. Looks for a new SmartTube release
+# every day; builds only when that or the adapter changed. Never marked "latest": Ghost TV's
+# own updater reads releases/latest, and a plugin isn't an app update.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  push:
+    branches: [ main ]
+    paths: [ 'ytplugin/**', '.github/workflows/ytplugin.yml' ]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Build even if nothing changed'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ytplugin
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch SmartTube's library (latest stable)
+        id: up
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(sh ytplugin/fetch.sh | tail -1)
+          SRC=$(cd ytplugin && find . -path ./upstream -prune -o -type f -print | sort | xargs sha256sum | sha256sum | cut -c1-12)
+          KEY="smarttube-$TAG adapter-$SRC"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          echo "Built from: $KEY"
+
+      - name: Already built?
+        id: seen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.up.outputs.key }}
+        run: |
+          LAST=$(gh release list --limit 50 --json tagName --jq '[.[] | select(.tagName | startswith("ytplugin-"))][0].tagName' || true)
+          BODY=""
+          [ -n "$LAST" ] && BODY=$(gh release view "$LAST" --json body --jq .body || true)
+          if [ "${{ inputs.force }}" != "true" ] && echo "$BODY" | grep -qF "$KEY"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"; echo "Nothing new since $LAST"
+          fi
+
+      - uses: actions/setup-java@v5
+        if: steps.seen.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: SDK and Gradle 7.5 (SmartTube's toolchain)
+        if: steps.seen.outputs.skip != 'true'
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-34" "build-tools;30.0.3" "build-tools;34.0.0" > /dev/null
+          curl -sL https://services.gradle.org/distributions/gradle-7.5-bin.zip -o gradle.zip
+          unzip -q gradle.zip
+
+      - name: Decode keystore
+        if: steps.seen.outputs.skip != 'true'
+        env:
+          KS_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          # Ghost TV only loads a plugin signed with its own key.
+          if [ -z "$KS_B64" ]; then echo "::error::SIGNING_KEYSTORE_B64 secret is missing"; exit 1; fi
+          echo "$KS_B64" | base64 -d > release.jks
+
+      - name: Build plugin
+        if: steps.seen.outputs.skip != 'true'
+        env:
+          PLUGIN_CODE: ${{ github.run_number }}
+          PLUGIN_NAME: ${{ steps.up.outputs.tag }}-${{ github.run_number }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+        run: |
+          cd ytplugin
+          ../gradle-7.5/bin/gradle :plugin:assembleStstableRelease --no-daemon --stacktrace
+          mkdir -p ../out
+          cp plugin/build/outputs/apk/ststable/release/*.apk "../out/ytplugin-${{ github.run_number }}.apk"
+          # A plugin that isn't signed would be refused by Ghost TV anyway: fail here instead.
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "../out/ytplugin-${{ github.run_number }}.apk"
+
+      - name: Publish (not as latest)
+        if: steps.seen.outputs.skip != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ytplugin-${{ github.run_number }}
+          name: YouTube plugin ${{ steps.up.outputs.tag }} (${{ github.run_number }})
+          make_latest: false
+          body: |
+            SmartTube's YouTube library ${{ steps.up.outputs.tag }} for Ghost TV.
+            ${{ steps.up.outputs.key }}
+          files: out/*.apk

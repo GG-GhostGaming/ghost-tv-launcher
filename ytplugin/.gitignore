@@ -1,0 +1,5 @@
+upstream/
+build/
+.gradle/
+plugin/build/
+local.properties

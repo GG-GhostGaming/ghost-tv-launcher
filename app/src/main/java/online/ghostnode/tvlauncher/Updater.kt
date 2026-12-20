@@ -55,6 +55,20 @@ object Updater {
         thread(isDaemon = true, name = "updater") {
             try { check(app) } catch (t: Throwable) { Log.w(TAG, "update check failed", t); result(app, "Check failed: ${t.javaClass.simpleName}") }
             finally { running = false }
+            // The YouTube plugin, once installed: installs quietly if you turned that on,
+            // otherwise says once per new build that there's one (Settings › YouTube installs it).
+            if (YouTubePlugin.installedCode(app) > 0) runCatching {
+                val r = YouTubePlugin.check(app)
+                Log.i(TAG, "youtube plugin: $r")
+                val p = YouTubePlugin.pending(app)
+                val sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                if (p != null && sp.getInt("yt_told", 0) != p.first) {
+                    sp.edit().putInt("yt_told", p.first).apply()
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        android.widget.Toast.makeText(app, "YouTube plugin has an update (${p.second}). Settings › YouTube to install it", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.onFailure { Log.w(TAG, "youtube plugin check", it) }
         }
     }
 
@@ -62,7 +76,10 @@ object Updater {
         Log.i(TAG, "shizuku running=${ShizukuShell.isRunning()} permission=${ShizukuShell.hasPermission()}")
         val json = httpGet(API) ?: run { result(ctx, "Couldn't reach GitHub"); return }
         val obj = JSONObject(json)
-        val remote = obj.optString("tag_name").substringAfterLast('-').toIntOrNull() ?: run { result(ctx, "No build number on the latest release"); return }
+        // Ghost TV's own builds only ("build-N"); YouTube plugin releases ("ytplugin-N") aren't apps.
+        val tag = obj.optString("tag_name")
+        if (!tag.startsWith("build-")) { result(ctx, "Latest release ($tag) isn't a Ghost TV build"); return }
+        val remote = tag.removePrefix("build-").toIntOrNull() ?: run { result(ctx, "No build number on the latest release"); return }
         val current = currentVersionCode(ctx)
         Log.i(TAG, "current=$current remote=$remote")
         if (remote <= current) { result(ctx, "Up to date (build $current)"); return }
@@ -71,7 +88,8 @@ object Updater {
         var url: String? = null
         for (i in 0 until assets.length()) {
             val a = assets.getJSONObject(i)
-            if (a.optString("name").endsWith(".apk")) { url = a.optString("browser_download_url"); break }
+            val n = a.optString("name")
+            if (n.startsWith("ghost-tv-launcher") && n.endsWith(".apk")) { url = a.optString("browser_download_url"); break }
         }
         val apk = download(ctx, url ?: run { result(ctx, "Build $remote has no APK yet"); return }) ?: run { result(ctx, "Download of build $remote failed"); return }
 
@@ -124,6 +142,9 @@ object Updater {
         val md = MessageDigest.getInstance("SHA-256")
         return sigs.map { s -> md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
     }
+
+    /** [apk] carries Ghost TV's own signature (the YouTube plugin is checked the same way). */
+    fun signedLikeUs(ctx: Context, apk: File) = runCatching { sameSigner(ctx, apk) }.getOrDefault(false)
 
     private fun sameSigner(ctx: Context, apk: File): Boolean {
         val pm = ctx.packageManager

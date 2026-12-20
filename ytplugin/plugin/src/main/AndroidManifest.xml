@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="online.ghostnode.ytplugin">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Never installed or launched: Ghost TV loads it. No activities, no icon. -->
+    <application android:label="Ghost TV YouTube plugin" android:hasCode="true" />
+</manifest>

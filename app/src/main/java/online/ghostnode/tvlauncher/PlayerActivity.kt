@@ -96,6 +96,14 @@ class PlayerActivity : ComponentActivity() {
                 .putExtra("id", itemId).putExtra("start", startTicks)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK), opts)
         }
+        /** A YouTube video, through the YouTube plugin, in this same player (full screen). */
+        fun startYouTube(ctx: Context, videoId: String, startMs: Long = 0) {
+            stopAll()
+            val opts = android.app.ActivityOptions.makeBasic().toBundle().apply { putInt("android.activity.windowingMode", 1) }
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
+                .putExtra("yt", videoId).putExtra("yt_start", startMs)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK), opts)
+        }
         /**
          * The same player inside a Multiview pane: [pane] = left, top, right, bottom as
          * fractions of the screen. The whole player screen is laid out as on a full screen
@@ -326,7 +334,13 @@ class PlayerActivity : ComponentActivity() {
         jf = Jellyfin(prefs)
         // Test clip (from the adb-only AGENT broadcast): a local file, nothing reported to Jellyfin.
         testUrl = intent.getStringExtra("test_url")
-        itemId = if (testUrl != null) "test" else intent.getStringExtra("id") ?: return finish()
+        // A YouTube video (YouTube plugin): nothing reported to Jellyfin either.
+        ytId = intent.getStringExtra("yt")
+        itemId = when {
+            testUrl != null -> "test"
+            ytId != null -> "yt:$ytId"
+            else -> intent.getStringExtra("id") ?: return finish()
+        }
         val startMs = intent.getLongExtra("start", 0) / 10_000
         // (adb test hook: straight into picture in picture.)
         intent.getStringExtra("pip")?.let { want ->
@@ -383,6 +397,7 @@ class PlayerActivity : ComponentActivity() {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Log.w(TAG, "playback error ${error.errorCodeName}", error)
+                if (ytId != null) { ytFailed("YouTube video failed: ${error.errorCodeName}"); return }
                 if (!triedHls) {
                     triedHls = true; method = "Transcode"
                     val pos = player.currentPosition
@@ -403,17 +418,18 @@ class PlayerActivity : ComponentActivity() {
         aspect = prefs.playerAspect; quality = prefs.playerQuality; repeat = prefs.playerRepeat; showInfo = prefs.playerInfo
         if (repeat == 1 || testUrl != null) player.repeatMode = Player.REPEAT_MODE_ONE
         player.setPlaybackSpeed(prefs.playerSpeed)
-        player.setMediaItem(mediaItem((startUrl(itemId))), startMs)
+        if (ytId == null) player.setMediaItem(mediaItem((startUrl(itemId))), startMs)
         holdUntilFrame(armNow = false)
         // If a Home preview just let go of the video chip, give it 2 s before
         // starting the real decoder (see PreviewGate / watchdog,V1DSP).
         val wait = (2000 - (android.os.SystemClock.elapsedRealtime() - online.ghostnode.tvlauncher.ui.PreviewGate.releasedAt)).coerceIn(0, 2000)
         Log.i(TAG, "decoder start delay ${wait}ms")
         prepareAfter = android.os.SystemClock.elapsedRealtime() + wait
-        if (prefs.googleHomeNowPlaying && testUrl == null && pane == null) startDecoy()
+        if (prefs.googleHomeNowPlaying && jfMode && pane == null) startDecoy()
         // With the Cast session starting, the decoder starts once our player is back on top.
+        else if (ytId != null) loadYouTube(intent.getLongExtra("yt_start", 0))
         else window.decorView.postDelayed({ prepareOnce() }, wait)
-        if (testUrl == null) thread { jf.reportStart(itemId, startMs * 10_000, method, session) }
+        if (jfMode) thread { jf.reportStart(itemId, startMs * 10_000, method, session) }
 
         // Media session: remote "next/previous" mean the next/previous episode.
         val sessionPlayer = object : ForwardingPlayer(player) {
@@ -778,7 +794,8 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         restoreTvVol()
         val pos = player.currentPosition * 10_000
-        if (testUrl == null) thread { jf.reportStopped(itemId, pos, session) }
+        if (jfMode) thread { jf.reportStopped(itemId, pos, session) }
+        else ytId?.let { id -> if (yt != null) { val ms = player.currentPosition; val c = applicationContext; thread { YouTubePlugin.history(c, id, ms) } } }
         Log.i(TAG, "release at ${player.currentPosition}ms")
         if (current === this) current = null
         live.remove(this)
@@ -832,6 +849,70 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private var testUrl: String? = null
+    /** A YouTube video (through the YouTube plugin) instead of a Jellyfin item. */
+    private var ytId: String? = null
+    /** What the plugin gave for it (Entry.play): title, author, streams... */
+    private var yt by mutableStateOf<org.json.JSONObject?>(null)
+    /** Jellyfin's own item (not the test clip, not YouTube): reports, episodes, Google Home. */
+    private val jfMode get() = testUrl == null && ytId == null
+
+    private fun ytFailed(why: String) {
+        Log.w(TAG, "youtube ${ytId}: $why")
+        android.widget.Toast.makeText(this, why, android.widget.Toast.LENGTH_LONG).show()
+        finish()
+    }
+
+    /** Asks the YouTube plugin for the streams, then plays them (installs the plugin the first time). */
+    private fun loadYouTube(startMs: Long) {
+        val id = ytId ?: return
+        val c = applicationContext
+        thread(name = "youtube") {
+            if (!YouTubePlugin.ready(c)) Log.i(TAG, "youtube plugin: ${YouTubePlugin.check(c, install = true)}")
+            val r = YouTubePlugin.play(c, id)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val err = r.optString("error").takeIf { it.isNotBlank() }
+                    ?: if (r.optBoolean("unplayable")) r.optString("reason").ifBlank { "YouTube won't play this video" } else null
+                if (err != null) return@runOnUiThread ytFailed(err)
+                meta = MediaMetadata.Builder().setTitle(r.optString("title")).setDisplayTitle(r.optString("title"))
+                    .setArtist(r.optString("author")).setArtworkUri(Uri.parse("https://i.ytimg.com/vi/$id/hqdefault.jpg")).build()
+                val src = runCatching { ytSource(r) }.onFailure { Log.w(TAG, "youtube source", it) }.getOrNull()
+                    ?: return@runOnUiThread ytFailed(if (r.optBoolean("sabrOnly")) "This video only comes in YouTube's newest stream format, which Ghost TV's player can't play yet"
+                        else "Nothing playable for this video")
+                yt = r
+                Log.i(TAG, "youtube $id: ${r.optString("title")} (${if (r.optBoolean("live")) "live" else "video"}, ${r.optString("client")})")
+                player.setMediaSource(src, startMs.coerceAtLeast(0))
+                prepareOnce()
+            }
+        }
+    }
+
+    /** DASH (the manifest the plugin builds), HLS (live) or a DASH link, fetched as SmartTube's player does. */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun ytSource(r: org.json.JSONObject): androidx.media3.exoplayer.source.MediaSource? {
+        val ua = r.optString("httpUserAgent").ifBlank { r.optString("userAgent") }.ifBlank { null }
+        val http = androidx.media3.datasource.DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+            .apply { if (ua != null) setUserAgent(ua) }
+        val ds = androidx.media3.datasource.DefaultDataSource.Factory(this, http)
+        val item = MediaItem.Builder().setMediaId(itemId).setMediaMetadata(meta)
+        val mpd = r.optString("mpd").ifBlank { null }
+        val hls = r.optString("hls").ifBlank { null }
+        val dashUrl = r.optString("dashUrl").ifBlank { null }
+        val live = r.optBoolean("live")
+        fun fromMpd(text: String): androidx.media3.exoplayer.source.MediaSource {
+            val uri = Uri.parse("https://www.youtube.com/watch?v=$ytId")
+            val m = androidx.media3.exoplayer.dash.manifest.DashManifestParser().parse(uri, text.byteInputStream())
+            return androidx.media3.exoplayer.dash.DashMediaSource.Factory(ds)
+                .createMediaSource(m, item.setUri(uri).setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD).build())
+        }
+        return when {
+            mpd != null && !live -> fromMpd(mpd)
+            hls != null -> androidx.media3.exoplayer.hls.HlsMediaSource.Factory(ds).createMediaSource(item.setUri(hls).build())
+            dashUrl != null -> androidx.media3.exoplayer.dash.DashMediaSource.Factory(ds).createMediaSource(item.setUri(dashUrl).build())
+            mpd != null -> fromMpd(mpd)
+            else -> null
+        }
+    }
     /** The video is moving aside / growing back for an overlay: hold UI updates meanwhile. */
     @Volatile private var gliding = false
 
@@ -850,6 +931,7 @@ class PlayerActivity : ComponentActivity() {
         else { method = "Transcode"; triedHls = true; jf.hlsUrl(id, session, quality) }
 
     private fun changeQuality(bps: Int) {
+        if (!jfMode) return   // Jellyfin's transcoding only (YouTube: its own formats)
         quality = bps; settings.playerQuality = bps
         val pos = player.currentPosition
         if (bps == 0) { method = "DirectPlay"; triedHls = false; player.setMediaItem(mediaItem((jf.directStreamUrl(itemId))), pos) }
@@ -914,7 +996,7 @@ class PlayerActivity : ComponentActivity() {
         var status by remember(input) { mutableStateOf("Opening HDMI…") }
         var title by remember { mutableStateOf("") }
         LaunchedEffect(itemId) {
-            title = if (testUrl != null) "Test clip"
+            title = if (testUrl != null) "Test clip" else if (ytId != null) yt?.optString("title").orEmpty()
                 else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { jf.item(itemId)?.let { titleLine(it) } }.getOrNull() } ?: ""
         }
         var pos by remember { mutableLongStateOf(0L) }
@@ -1062,7 +1144,7 @@ class PlayerActivity : ComponentActivity() {
         LaunchedEffect(itemId) {
             val id = itemId
             adj = null to null; segments = emptyList(); details = null
-            if (testUrl != null) return@LaunchedEffect
+            if (!jfMode) return@LaunchedEffect
             val io = kotlinx.coroutines.Dispatchers.IO
             val i = kotlinx.coroutines.withContext(io) { jf.item(id) }
             item = i; fav = i?.favorite == true
@@ -1090,7 +1172,7 @@ class PlayerActivity : ComponentActivity() {
                     pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); buf = player.bufferedPosition
                     playing = player.isPlaying
                 }
-                if (++n % 20 == 0) { val p = player.currentPosition * 10_000; val paused = !player.isPlaying; if (testUrl == null) thread { jf.reportProgress(itemId, p, paused, session) } }
+                if (++n % 20 == 0) { val p = player.currentPosition * 10_000; val paused = !player.isPlaying; if (jfMode) thread { jf.reportProgress(itemId, p, paused, session) } }
                 val sa = sleepAtMs
                 if ((sa > 0 && System.currentTimeMillis() >= sa) || (sa == -1L && player.duration > 0 && player.duration - player.currentPosition < 1500)) { player.pause(); finish() }
                 delay(500)
@@ -1215,6 +1297,12 @@ class PlayerActivity : ComponentActivity() {
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(8.dp))
                                 online.ghostnode.tvlauncher.ui.MetaLine(details, it1, size = 0.85f)
+                            } else yt?.let { y ->
+                                Text(y.optString("title"), style = osdText.copy(fontSize = 34.sp), maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(8.dp))
+                                Text(listOfNotNull(y.optString("author").ifBlank { null }, if (y.optBoolean("live")) "Live" else null).joinToString(" · "),
+                                    style = osdText.copy(fontSize = 24.sp, color = Color(0xCCFFFFFF)), maxLines = 1)
                             }
                         }
                         val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(now))

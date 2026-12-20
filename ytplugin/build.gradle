@@ -1,0 +1,25 @@
+// Same toolchain as SmartTube (AGP 7.4.2, Gradle 7.5): the library's build files expect it.
+apply from: gradle.ext.sharedModulesConstants
+buildscript {
+    apply from: gradle.ext.sharedModulesConstants
+    repositories { google(); mavenCentral() }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:7.4.2'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:' + kotlinVersion
+    }
+}
+allprojects {
+    repositories { google(); mavenCentral(); maven { url 'https://jitpack.io' } }
+    configurations.all {
+        resolutionStrategy.force 'com.squareup.okhttp3:okhttp:' + okhttpVersion
+        resolutionStrategy.force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:' + kotlinVersion
+        resolutionStrategy.force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:' + kotlinVersion
+        resolutionStrategy.force 'org.jetbrains.kotlin:kotlin-stdlib:' + kotlinVersion
+        resolutionStrategy.force 'org.jetbrains.kotlinx:kotlinx-coroutines-android:' + kotlinxVersion
+        resolutionStrategy.force 'androidx.core:core-ktx:' + kotlinCoreXVersion
+        resolutionStrategy.force 'androidx.core:core:' + coreXVersion
+        resolutionStrategy.force 'androidx.annotation:annotation:' + annotationXVersion
+        resolutionStrategy.force 'org.chromium.net:cronet-api:' + cronetApiVersion
+        resolutionStrategy.force 'androidx.multidex:multidex:' + multiDexVersion
+    }
+}

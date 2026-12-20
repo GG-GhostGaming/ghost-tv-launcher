@@ -1,0 +1,11 @@
+// Ghost TV's YouTube plugin: SmartTube's YouTube library (MediaServiceCore + SharedModules,
+// MIT, by yuliskov) at the versions SmartTube's latest stable release uses, plus Ghost TV's
+// adapter. ./fetch.sh puts them in upstream/ (CI does it each build). Never launched itself:
+// Ghost TV loads its code and plays the streams in its own player.
+def up = new File(settingsDir, 'upstream')
+gradle.ext.sharedModulesRoot = new File(up, 'SharedModules')
+gradle.ext.sharedModulesConstants = new File(gradle.ext.sharedModulesRoot, 'constants.gradle')
+apply from: new File(gradle.ext.sharedModulesRoot, 'core_settings.gradle')
+gradle.ext.mediaServiceCoreRoot = new File(up, 'MediaServiceCore')
+apply from: new File(gradle.ext.mediaServiceCoreRoot, 'core_settings.gradle')
+include ':plugin'
