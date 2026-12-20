@@ -330,3 +330,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 210: YouTube Music player: the cover art and the song's name are centred over the controls.
 - Build 211: YouTube Music player: with lyrics off, the right side shows Up next (it showed a lone tab over nothing).
 - Build 212: YouTube Music: a song opened from a link now has its name in the media session, so the quick panel's now playing card (with its Close button) and Google Home show it.
+- Build 213: YouTube Music video: the same on-screen controls and remote as Ghost TV's player (header with song and clock, seek bar with time left, round accent buttons, Ends at; hidden: Left/Right seek 10 s/30 s, OK plays/pauses and shows them, Up/Down show them).

@@ -40,6 +40,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.layout.onSizeChanged
@@ -452,24 +453,46 @@ fun MusicPlayerScreen(onBack: () -> Unit) {
         now = System.currentTimeMillis(); delay(200) } }
     LaunchedEffect(Unit) { delay(150); runCatching { playFocus.requestFocus() } }
     val video = MusicSession.video
-    // Over a video the controls fade after 5 s of no keys (never while paused or the queue is open).
-    // They stay in place, just invisible, so focus stays on them and the next key still works.
-    val controlsVisible = !video || !MusicSession.playing || now - controlsAt < 5000 || showQueue
+    // Over a video the controls fade after 4 s of no keys (never while paused or the queue is open),
+    // as in Ghost TV's player. They stay in place, just invisible, so focus stays on them.
+    var osdHidden by remember { mutableStateOf(false) }
+    LaunchedEffect(now) { if (video && MusicSession.playing && !showQueue && now - controlsAt >= 4000) osdHidden = true }
+    LaunchedEffect(video, MusicSession.playing, showQueue) { if (!video || !MusicSession.playing || showQueue) osdHidden = false }
+    val controlsVisible = !video || !osdHidden
+    var seekFlash by remember { mutableStateOf<String?>(null) }
+    var seekFlashAt by remember { mutableLongStateOf(0L) }
+    fun flashSeek(ms: Long) { MusicSession.seekBy(ms); seekFlash = (if (ms > 0) "+" else "−") + "${kotlin.math.abs(ms) / 1000}s"; seekFlashAt = System.currentTimeMillis() }
+    var swallowUp by remember { mutableStateOf<Key?>(null) }
     LaunchedEffect(controlsVisible) { if (controlsVisible) { delay(60); runCatching { playFocus.requestFocus() } } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)
         .onPreviewKeyEvent { e ->
+            // The key that acted while the controls were hidden: its release goes nowhere.
+            if (e.type == KeyEventType.KeyUp) return@onPreviewKeyEvent if (swallowUp == e.key) { swallowUp = null; true } else false
             if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            val wasHidden = !controlsVisible
             controlsAt = System.currentTimeMillis()
+            val first = e.nativeKeyEvent.repeatCount == 0
             when (e.key) {
-                Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { MusicSession.toggle(); true }
-                Key.MediaNext -> { MusicSession.skip(1); true }
-                Key.MediaPrevious -> { MusicSession.skip(-1); true }
-                Key.MediaFastForward -> { MusicSession.seekBy(10_000); true }
-                Key.MediaRewind -> { MusicSession.seekBy(-10_000); true }
-                else -> wasHidden && e.key != Key.Back   // the first key over a video only shows the controls
+                Key.MediaPlayPause -> { if (first) { MusicSession.toggle(); osdHidden = false }; return@onPreviewKeyEvent true }
+                Key.MediaPlay -> { if (!MusicSession.playing) MusicSession.toggle(); return@onPreviewKeyEvent true }
+                Key.MediaPause -> { if (MusicSession.playing) MusicSession.toggle(); osdHidden = false; return@onPreviewKeyEvent true }
+                Key.MediaNext -> { if (first) MusicSession.skip(1); return@onPreviewKeyEvent true }
+                Key.MediaPrevious -> { if (first) MusicSession.skip(-1); return@onPreviewKeyEvent true }
+                Key.MediaFastForward -> { flashSeek(30_000); return@onPreviewKeyEvent true }
+                Key.MediaRewind -> { flashSeek(-10_000); return@onPreviewKeyEvent true }
             }
+            // Controls hidden over the video: the same keys as Ghost TV's player. Left / Right seek
+            // (10 s back, 30 s on) and leave them hidden; OK plays / pauses and shows them; Up / Down show them.
+            if (video && osdHidden) {
+                swallowUp = e.key
+                when (e.key) {
+                    Key.DirectionLeft -> { flashSeek(-10_000); true }
+                    Key.DirectionRight -> { flashSeek(30_000); true }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (first) { MusicSession.toggle(); osdHidden = false }; true }
+                    Key.DirectionUp, Key.DirectionDown -> { osdHidden = false; true }
+                    else -> { swallowUp = null; false }
+                }
+            } else false
         }) {
         // The video: with Up next open it moves aside and shrinks into the room the flyout
         // leaves (the view's scale and position, animated; the surface keeps its size), like Ghost TV's player.
@@ -539,15 +562,14 @@ fun MusicPlayerScreen(onBack: () -> Unit) {
         }
         // Over a video: the controls along the bottom, for a few seconds after a key.
         val controlsAlpha by androidx.compose.animation.core.animateFloatAsState(if (controlsVisible) 1f else 0f, label = "controls")
-        if (video && cur != null) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().graphicsLayer { alpha = controlsAlpha }) {
-            Box(Modifier.fillMaxWidth().padding(end = if (showQueue) queueW else 0.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000)))).padding(start = 90.dp, end = 90.dp, top = 80.dp, bottom = 40.dp)) {
-                Column {
-                    SongInfo(cur, pos, dur)
-                    Spacer(Modifier.height(16.dp))
-                    Controls(playFocus, showLyrics, showQueue, onLyrics = { MusicSession.showVideo(false); showLyrics = true; prefs.ytmLyrics = true },
-                        onQueue = { showQueue = !showQueue })
-                }
-            }
+        if (video && cur != null) VideoOsd(cur, pos, dur, now, playFocus, showQueue, queueW, controlsAlpha,
+            onLyrics = { MusicSession.showVideo(false); showLyrics = true; prefs.ytmLyrics = true }, onQueue = { showQueue = !showQueue },
+            onSeek = { flashSeek(it) })
+        // "+30s" / "−10s" in the middle, as in Ghost TV's player.
+        seekFlash?.let { s ->
+            LaunchedEffect(s, seekFlashAt) { delay(900); seekFlash = null }
+            Text(s, style = TextStyle(color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Medium),
+                modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(Color(0x99000000)).padding(horizontal = 32.dp, vertical = 16.dp))
         }
         AnimatedVisibility(video && showQueue, enter = slideInHorizontally { it } + fadeIn(), exit = slideOutHorizontally { it } + fadeOut(),
             modifier = Modifier.align(Alignment.CenterEnd)) {
@@ -560,6 +582,100 @@ fun MusicPlayerScreen(onBack: () -> Unit) {
             PillButton(Icons.Rounded.FastForward, "Skip non-music part", Modifier.align(Alignment.TopEnd).padding(30.dp)) { MusicSession.skipOfftopic() }
     }
     androidx.activity.compose.BackHandler { if (showQueue) showQueue = false else onBack() }
+}
+
+// ---- Over a video: the same on-screen controls as Ghost TV's player ----------------------------
+
+private val osdText = TextStyle(color = Color.White, fontSize = 22.sp)
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun BoxScope.VideoOsd(cur: Item, pos: Long, dur: Long, now: Long, playFocus: FocusRequester, queueOpen: Boolean, queueW: androidx.compose.ui.unit.Dp,
+                              alpha: Float, onLyrics: () -> Unit, onQueue: () -> Unit, onSeek: (Long) -> Unit) {
+    val accent = LocalAccent.current
+    val endPad = if (queueOpen) queueW else 0.dp
+    // Header: song and artist on the left, the clock on the right; dark-to-clear scrim.
+    Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(end = endPad).graphicsLayer { this.alpha = alpha }
+        .background(Brush.verticalGradient(0f to Color(0xE6000000), 0.55f to Color(0x99000000), 1f to Color.Transparent))
+        .padding(start = 40.dp, end = 40.dp, top = 28.dp, bottom = 90.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(cur.title, style = osdText.copy(fontSize = 34.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val by = listOf(cur.artist, cur.album).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { cur.subtitle }
+            if (by.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(by, style = osdText.copy(fontSize = 24.sp, color = Color(0xCCFFFFFF)), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        Text(java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(now)), style = osdText.copy(color = Color(0xCCFFFFFF)))
+    }
+    // Bottom: time, seek bar, time left; then the buttons, play / pause in the middle of the transport.
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(end = endPad).graphicsLayer { this.alpha = alpha }
+        .background(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color(0xA6000000), 1f to Color(0xE6000000)))
+        .padding(start = 40.dp, end = 40.dp, top = 140.dp, bottom = 28.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(msTime(pos), style = osdText, modifier = Modifier.widthIn(min = 110.dp))
+            Spacer(Modifier.width(14.dp))
+            OsdSeekBar(pos, dur, Modifier.weight(1f), onSeek)
+            Spacer(Modifier.width(14.dp))
+            Text("-" + msTime((dur - pos).coerceAtLeast(0)), style = osdText, modifier = Modifier.widthIn(min = 110.dp), textAlign = TextAlign.End)
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OsdButton(Icons.Rounded.SkipPrevious, "Previous song") { MusicSession.skip(-1) }
+            OsdButton(Icons.Rounded.FastRewind, "Rewind") { onSeek(-10_000) }
+            Box(Modifier.focusRequester(playFocus)) {
+                OsdButton(if (MusicSession.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/pause", big = true) { MusicSession.toggle() }
+            }
+            OsdButton(Icons.Rounded.FastForward, "Fast forward") { onSeek(30_000) }
+            OsdButton(Icons.Rounded.SkipNext, "Next song") { MusicSession.skip(1) }
+            Spacer(Modifier.width(18.dp))
+            val sp = MusicSession.speed.coerceAtLeast(0.25f)
+            if (dur > 0) Text("Ends at " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(now + ((dur - pos) / sp).toLong())),
+                style = osdText.copy(color = Color(0xB3FFFFFF)))
+            Spacer(Modifier.weight(1f))
+            OsdButton(if (MusicSession.liked == 1) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt, "Like", tint = if (MusicSession.liked == 1) accent else Color.White) { MusicSession.like("like") }
+            OsdButton(Icons.Rounded.Shuffle, "Shuffle", tint = if (MusicSession.shuffle) accent else Color.White) { MusicSession.toggleShuffle() }
+            OsdButton(if (MusicSession.repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repeat",
+                tint = if (MusicSession.repeat != Player.REPEAT_MODE_OFF) accent else Color.White) { MusicSession.cycleRepeat() }
+            OsdButton(Icons.Rounded.Lyrics, "Lyrics (song only)") { onLyrics() }
+            @Suppress("DEPRECATION")
+            OsdButton(Icons.Rounded.QueueMusic, "Up next", tint = if (queueOpen) accent else Color.White) { onQueue() }
+            OsdButton(Icons.Rounded.Speed, "Speed", badge = if (MusicSession.speed == 1f) null else "${MusicSession.speed}×") { MusicSession.cycleSpeed() }
+            OsdButton(Icons.Rounded.MusicNote, "Song only (no video)") { MusicSession.showVideo(false) }
+        }
+    }
+}
+
+@Composable
+private fun OsdButton(icon: ImageVector, desc: String, big: Boolean = false, tint: Color = Color.White, badge: String? = null, onClick: () -> Unit) {
+    val accent = LocalAccent.current
+    var focused by remember { mutableStateOf(false) }
+    val size = if (big) 84.dp else 68.dp
+    Box(Modifier.padding(horizontal = 4.dp).size(size).clip(CircleShape).background(if (focused) accent else Color.Transparent)
+        .onFocusChanged { focused = it.isFocused }.clickable(interactionSource = null, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, desc, tint = if (focused) Color.White else tint, modifier = Modifier.size(if (big) 56.dp else 38.dp)
+            .then(if (badge != null) Modifier.offset(y = (-6).dp) else Modifier))
+        if (badge != null) Text(badge, style = TextStyle(color = if (focused) Color.White else accent, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp))
+    }
+}
+
+@Composable
+private fun OsdSeekBar(pos: Long, dur: Long, modifier: Modifier, onSeek: (Long) -> Unit) {
+    val accent = LocalAccent.current
+    var focused by remember { mutableStateOf(false) }
+    val frac = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+    BoxWithConstraints(modifier.height(36.dp).onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown) false
+        else when (e.key) { Key.DirectionLeft -> { onSeek(-10_000); true }; Key.DirectionRight -> { onSeek(30_000); true }; else -> false }
+    }.focusable(), contentAlignment = Alignment.CenterStart) {
+        val h = if (focused) 10.dp else 6.dp
+        Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(5.dp)).background(Color(0x66FFFFFF)))
+        Box(Modifier.fillMaxWidth(frac).height(h).clip(RoundedCornerShape(5.dp)).background(accent))
+        if (dur > 0) MusicSession.offtopic.forEach { (a, b) ->
+            Box(Modifier.offset(x = maxWidth * (a.toFloat() / dur).coerceIn(0f, 1f)).width(maxWidth * ((b - a).toFloat() / dur).coerceIn(0f, 1f)).height(h).background(Color(0x99FFD600)))
+        }
+        Box(Modifier.offset(x = maxWidth * frac - (if (focused) 13.dp else 9.dp)).size(if (focused) 26.dp else 18.dp).clip(CircleShape)
+            .background(if (focused) Color.White else accent))
+    }
 }
 
 /** Scales and moves [v] so its whole frame fits the screen left of a flyout [right] (fraction of the width) wide. */
