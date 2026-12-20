@@ -380,6 +380,11 @@ class PlayerActivity : ComponentActivity() {
         if (FreshCodecRenderers.rotatedHw) (player.trackSelector as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector)?.let { ts ->
             ts.setParameters(ts.buildUponParameters().setTunnelingEnabled(true)); Log.i(TAG, "upright 4K try: tunneled playback on")
         }
+        // This TV's chip shows video at most 4096x2176: a taller stream (upright 4K) decodes but its
+        // picture can't be presented (measured build 185: "C2_VDEC: failed to update crop" every frame;
+        // tunneled: decoder init failed). Upright 4K therefore plays at its next size, 1080x1920.
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(FreshCodecRenderers.MAX_W, FreshCodecRenderers.MAX_H).build()
         Log.i(TAG, "start item=$itemId at ${startMs}ms")
         // Diagnostics: what the decoder is doing, and any stall long enough to look like a freeze.
         var bufferingSince = 0L
@@ -989,7 +994,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun applyYtQuality(h: Int) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .apply { if (h > 0) setMaxVideoSize(Int.MAX_VALUE, h) else clearVideoSizeConstraints() }.build()
+            // Never taller than the chip can show (2176): upright 4K plays at 1080x1920 instead (see FreshCodecRenderers).
+            .setMaxVideoSize(FreshCodecRenderers.MAX_W, if (h > 0) minOf(h, FreshCodecRenderers.MAX_H) else FreshCodecRenderers.MAX_H).build()
     }
     /** Jellyfin's own item (not the test clip, not YouTube): reports, episodes, Google Home. */
     private val jfMode get() = testUrl == null && ytId == null
