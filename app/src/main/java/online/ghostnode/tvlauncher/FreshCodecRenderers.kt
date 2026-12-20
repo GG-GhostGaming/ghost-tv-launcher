@@ -35,6 +35,12 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
         val hw = all.filter { it.hardwareAccelerated && !it.softwareOnly && !isSoftwareName(it.name) }
         hw.ifEmpty { all }
     }
+    companion object {
+        /** Try upright 4K on the hardware decoder (off for good once the chip has refused it). */
+        @Volatile var rotatedHw = true
+        fun load(ctx: Context) { rotatedHw = !ctx.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("rotated_hw_failed", false) }
+        fun refused(ctx: Context) { rotatedHw = false; ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("rotated_hw_failed", true).apply() }
+    }
     private fun isSoftwareName(n: String) = n.startsWith("c2.android.") || n.startsWith("OMX.google.") || n.startsWith("c2.google.")
 
     override fun buildVideoRenderers(
@@ -48,6 +54,25 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
         out[i] = object : MediaCodecVideoRenderer(context, adapters, hardwareFirst, allowedVideoJoiningTimeMs,
             enableDecoderFallback, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY) {
             override fun codecNeedsSetOutputSurfaceWorkaround(name: String): Boolean = true
+
+            /**
+             * Upright 4K (2160x3840, YouTube Shorts) on the chip: its decoders declare 4096x2176
+             * with no "can-swap-width-height", so Android calls upright 4K too tall, though it's
+             * the same number of pixels as the 3840x2160 the chip plays at 60 fps. Tried on the
+             * hardware decoder anyway; if the chip refuses it, [rotatedHw] goes off (remembered)
+             * and the player drops to 1080x1920 (PlayerActivity.onPlayerError).
+             */
+            override fun supportsFormat(selector: MediaCodecSelector, format: androidx.media3.common.Format): Int {
+                val r = super.supportsFormat(selector, format)
+                if (!rotatedHw || androidx.media3.exoplayer.RendererCapabilities.getFormatSupport(r) == androidx.media3.common.C.FORMAT_HANDLED) return r
+                if (format.height <= format.width || format.width <= 0) return r
+                val hw = runCatching { selector.getDecoderInfos(format.sampleMimeType ?: return r, false, false) }.getOrNull()?.firstOrNull() ?: return r
+                if (!hw.hardwareAccelerated) return r
+                val fps = if (format.frameRate > 0) format.frameRate.toDouble() else 30.0
+                // Fits once turned on its side (2160x3840 -> 3840x2160)?
+                if (!hw.isVideoSizeAndRateSupportedV21(format.height, format.width, fps)) return r
+                return (r and androidx.media3.exoplayer.RendererCapabilities.FORMAT_SUPPORT_MASK.inv()) or androidx.media3.common.C.FORMAT_HANDLED
+            }
         }
     }
 }

@@ -366,6 +366,7 @@ class PlayerActivity : ComponentActivity() {
             }, 1500)
         }
 
+        FreshCodecRenderers.load(this)
         player = ExoPlayer.Builder(this, FreshCodecRenderers(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true))
@@ -418,6 +419,16 @@ class PlayerActivity : ComponentActivity() {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Log.w(TAG, "playback error ${error.errorCodeName}", error)
+                // The chip refused upright 4K (tried on hardware, see FreshCodecRenderers): never
+                // again, and this video goes on from here at the next size down.
+                val vf = player.videoFormat
+                if (FreshCodecRenderers.rotatedHw && vf != null && vf.height > vf.width && vf.height > 2176 &&
+                    error.errorCode in PlaybackException.ERROR_CODE_DECODER_INIT_FAILED..PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) {
+                    Log.w(TAG, "upright ${vf.width}x${vf.height} refused by the hardware decoder: dropping a size")
+                    FreshCodecRenderers.refused(applicationContext)
+                    val at = player.currentPosition
+                    player.seekTo(at); holdUntilFrame(armNow = true); player.prepare(); return
+                }
                 if (ytId != null) {
                     // Once: ask as another YouTube client (403s and the like), from where it was.
                     if (!ytRetried && YouTubePlugin.has(applicationContext, "failed")) {
