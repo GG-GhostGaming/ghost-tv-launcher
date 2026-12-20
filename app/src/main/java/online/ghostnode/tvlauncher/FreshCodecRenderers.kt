@@ -49,6 +49,8 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
          * (rotated_hw_reset), e.g. to try again after a firmware update.
          */
         @Volatile var rotatedHw = false
+        /** Experiment (adb hook): 1 = video plane, 2 = TextureView; both with compression off. */
+        @Volatile var experimentMode = 0
         // Not saved: the experiment lasts until Ghost TV restarts (build 187 saved it, and an upright
         // 4K video then froze on its first 4K frame: "C2_VDEC: failed to lock anb graphic buffer for
         // compress header", "fetch buffer at init fail").
@@ -100,6 +102,12 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
                 val mf = super.getMediaFormat(format, codecMimeType, codecMaxValues, codecOperatingRate, deviceNeedsNoPostProcessWorkaround, tunnelingAudioSessionId)
                 val w = if (mf.containsKey(android.media.MediaFormat.KEY_MAX_WIDTH)) mf.getInteger(android.media.MediaFormat.KEY_MAX_WIDTH) else 0
                 val h = if (mf.containsKey(android.media.MediaFormat.KEY_MAX_HEIGHT)) mf.getInteger(android.media.MediaFormat.KEY_MAX_HEIGHT) else 0
+                if (rotatedHw && h > MAX_H) {
+                    // The chip stores frames compressed; locking a buffer "for compress header" is what
+                    // failed for 2160x3840 (build 187). Its own switch to store them plain:
+                    mf.setInteger("vendor.realtek.disable-compress", 1)
+                    android.util.Log.i("GhostPlayer", "upright 4K try (mode $experimentMode): vendor.realtek.disable-compress=1")
+                }
                 if (h > MAX_H) {
                     val nw = minOf(MAX_W, maxOf(w, h)); val nh = MAX_H
                     mf.setInteger(android.media.MediaFormat.KEY_MAX_WIDTH, nw); mf.setInteger(android.media.MediaFormat.KEY_MAX_HEIGHT, nh)

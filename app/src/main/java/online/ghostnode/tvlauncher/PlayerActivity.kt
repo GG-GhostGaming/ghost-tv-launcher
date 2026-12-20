@@ -1467,7 +1467,7 @@ class PlayerActivity : ComponentActivity() {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(factory = { c ->
                 // In a pane: a TextureView (the hardware video plane is the HDMI pane's).
-                (if (pane != null || FreshCodecRenderers.rotatedHw) android.view.LayoutInflater.from(c).inflate(R.layout.pane_player, null) as PlayerView else PlayerView(c)).apply {
+                (if (pane != null || (FreshCodecRenderers.rotatedHw && FreshCodecRenderers.experimentMode != 1)) android.view.LayoutInflater.from(c).inflate(R.layout.pane_player, null) as PlayerView else PlayerView(c)).apply {
                 useController = false
                 player = this@PlayerActivity.player
             }.also { pv = it; videoView = it } }, update = { v ->
