@@ -49,8 +49,28 @@ class FreshCodecRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
          * (rotated_hw_reset), e.g. to try again after a firmware update.
          */
         @Volatile var rotatedHw = false
-        fun load(ctx: Context) { rotatedHw = ctx.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("rotated_hw_try", false) }
-        fun refused(ctx: Context) { rotatedHw = false; ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("rotated_hw_try", false).apply() }
+        // Not saved: the experiment lasts until Ghost TV restarts (build 187 saved it, and an upright
+        // 4K video then froze on its first 4K frame: "C2_VDEC: failed to lock anb graphic buffer for
+        // compress header", "fetch buffer at init fail").
+        fun load(ctx: Context) { logVendor(); ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("rotated_hw_try").apply() }
+        fun refused(ctx: Context) { rotatedHw = false }
+
+        /** The decoder's vendor settings (Android 12+), logged once, for the upright-4K work. */
+        @Volatile private var vendorLogged = false
+        fun logVendor() {
+            if (vendorLogged || android.os.Build.VERSION.SDK_INT < 31) return
+            vendorLogged = true
+            kotlin.concurrent.thread(name = "codec-params") { runCatching {
+                val codec = android.media.MediaCodec.createByCodecName("c2.realtek.video.av1.decoder")
+                try {
+                val names = codec.supportedVendorParameters
+                android.util.Log.i("GhostPlayer", "decoder ${codec.name} vendor parameters (${names.size}): ${names.joinToString()}")
+                names.chunked(20).forEach { part -> runCatching {
+                    android.util.Log.i("GhostPlayer", "vendor: " + part.joinToString { n -> "$n=" + (codec.getParameterDescriptor(n)?.type ?: "?") })
+                } }
+                } finally { codec.release() }
+            }.onFailure { android.util.Log.w("GhostPlayer", "vendor parameters", it) } }
+        }
     }
     private fun isSoftwareName(n: String) = n.startsWith("c2.android.") || n.startsWith("OMX.google.") || n.startsWith("c2.google.")
 
