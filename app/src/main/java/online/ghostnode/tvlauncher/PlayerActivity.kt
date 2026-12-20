@@ -888,6 +888,12 @@ class PlayerActivity : ComponentActivity() {
                     ?: return@runOnUiThread ytFailed(if (r.optBoolean("sabrOnly")) "This video only comes in YouTube's newest stream format, which Ghost TV's player can't play yet"
                         else "Nothing playable for this video")
                 yt = r
+                // Default to the original audio language (the plugin found it); otherwise
+                // ExoPlayer may pick a dubbed track from the manifest, which isn't ordered.
+                r.optString("audioLanguage").ifBlank { null }?.let { lang ->
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(lang).build()
+                    Log.i(TAG, "youtube preferred audio: $lang")
+                }
                 Log.i(TAG, "youtube $id: ${r.optString("title")} (${if (r.optBoolean("live")) "live" else "video"}, ${r.optString("client")}, " +
                     "${if (r.has("mpd")) "dash" else if (r.has("hls")) "hls" else "dash url"}, skipped ${r.optJSONArray("skippedClients")})")
                 player.setMediaSource(src, startMs.coerceAtLeast(0))
@@ -1657,14 +1663,35 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                 }
-                groups.forEachIndexed { gi, g ->
+                if (type == C.TRACK_TYPE_AUDIO) {
+                    // One row per language. YouTube returns the same language twice (MP4 and WEBM)
+                    // and several bitrates per group; show it once and let ExoPlayer pick the bitrate.
+                    val seen = HashSet<String>()
+                    var firstRow = true
+                    groups.forEach { g ->
+                        val f = g.getTrackFormat(0)
+                        val name = (f.label ?: f.language?.let { runCatching { Locale(it).displayLanguage }.getOrNull()?.replaceFirstChar { c -> c.uppercase() } })
+                            ?.takeIf { it.isNotBlank() } ?: "Audio"
+                        if (!seen.add(name)) return@forEach
+                        val focusThis = firstRow; firstRow = false
+                        item {
+                            Box(if (focusThis) Modifier.focusRequester(first) else Modifier) {
+                                TrackRow(name, g.isSelected) {
+                                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                        .setTrackTypeDisabled(type, false)
+                                        .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, (0 until g.length).toList())).build()
+                                    onDone()
+                                }
+                            }
+                        }
+                    }
+                } else groups.forEachIndexed { gi, g ->
                     for (t in 0 until g.length) {
                         val f = g.getTrackFormat(t)
                         val name = listOfNotNull(f.label, f.language?.let { Locale(it).displayLanguage }, f.codecs, f.channelCount.takeIf { it > 0 }?.let { "${it}ch" })
                             .distinct().joinToString(" · ").ifBlank { "Track ${gi + 1}" }
                         item {
-                            val mod = if (type == C.TRACK_TYPE_AUDIO && gi == 0 && t == 0) Modifier.focusRequester(first) else Modifier
-                            Box(mod) {
+                            Box {
                                 TrackRow(name, g.isTrackSelected(t)) {
                                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                         .setTrackTypeDisabled(type, false)

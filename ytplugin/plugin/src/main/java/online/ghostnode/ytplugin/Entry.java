@@ -111,6 +111,24 @@ public final class Entry {
                 .put("mime", s.getMimeType()).put("kind", s.getType()).put("translatable", s.isTranslatable()));
             o.put("subtitles", subs);
             o.put("skippedClients", tried);
+            // The audio to default to: the original track's language (YouTube tags the original
+            // audio with track id ".4"); dubs are separate languages that ExoPlayer would otherwise
+            // pick from the manifest at random (its audio adaptation sets aren't ordered).
+            java.util.LinkedHashSet<String> langs = new java.util.LinkedHashSet<>();
+            String originalLang = null;
+            java.util.List<com.liskovsoft.mediaserviceinterfaces.data.MediaFormat> fmts = f.getAdaptiveFormats();
+            if (fmts != null) for (com.liskovsoft.mediaserviceinterfaces.data.MediaFormat m : fmts) {
+                if (m.getMimeType() == null || !m.getMimeType().contains("audio")) continue;
+                String lang = m.getLanguage();
+                if (lang != null) langs.add(lang);
+                String tid = m.getAudioTrackId();
+                if (tid != null && lang != null) {
+                    String[] parts = tid.split("\\.");
+                    if (parts.length == 2 && "4".equals(parts[1])) originalLang = lang;
+                }
+            }
+            if (originalLang != null) o.put("audioLanguage", originalLang);
+            if (langs.size() > 1) o.put("audioLanguages", new JSONArray(langs));
             return o.toString();
         } catch (Throwable t) { return err(t); }
     }
