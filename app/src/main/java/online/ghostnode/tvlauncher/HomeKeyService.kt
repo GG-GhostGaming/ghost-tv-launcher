@@ -59,6 +59,8 @@ class HomeKeyService : AccessibilityService() {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
         Log.i(TAG, "service connected")
+        // Quick Share receiver (phones on the same network see the TV).
+        QuickShare.start(this)
         // After an update/restart Google TV may already be in front: take Home back.
         if (rootInActiveWindow?.packageName == SystemActions.GTV &&
             SystemClock.uptimeMillis() > allowGoogleHomeUntil) openHome()
@@ -72,7 +74,7 @@ class HomeKeyService : AccessibilityService() {
         return dispatchGesture(g, null, null)
     }
 
-    override fun onDestroy() { me = null; AgentBadge.unregister(this); running = false; HeadsUp.service = null; super.onDestroy() }
+    override fun onDestroy() { QuickShare.stop(); me = null; AgentBadge.unregister(this); running = false; HeadsUp.service = null; super.onDestroy() }
 
     override fun onInterrupt() {}
 
@@ -110,6 +112,9 @@ class HomeKeyService : AccessibilityService() {
         if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0)
         { Log.i(TAG, "key ${KeyEvent.keyCodeToString(code)} ($code) scan=${e.scanCode} dev=${e.deviceId}")
             recent.addFirst("${Remaps.keyName(code)} ($code)"); while (recent.size > 12) recent.pollLast() }
+
+        // Quick Share asking "accept?": OK / → / Back answer it, whatever app is in front.
+        if (QuickShare.promptKey(code, e.action == KeyEvent.ACTION_DOWN)) return true
 
         captureListener?.let { l ->
             if (e.action == KeyEvent.ACTION_UP) { captureListener = null; l(code) }

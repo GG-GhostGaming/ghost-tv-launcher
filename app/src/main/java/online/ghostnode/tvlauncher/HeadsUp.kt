@@ -106,6 +106,49 @@ object HeadsUp {
         } catch (t: Throwable) { Log.w(TAG, "show failed", t) }
     }
 
+    private var promptView: View? = null
+
+    /** A card that stays up until [dismissPrompt] (Quick Share asking; keys go to it through HomeKeyService). */
+    fun prompt(title: String, text: String, hint: String) = ui.post {
+        val svc = service ?: return@post
+        try {
+            val wm = svc.getSystemService(WindowManager::class.java)
+            promptView?.let { runCatching { wm.removeView(it) } }
+            val px = svc.resources.displayMetrics.widthPixels / 1920f
+            fun d(v: Int) = (v * px).toInt()
+            fun tv(s: String, sizePx: Int, color: String, bold: Boolean, lines: Int) = TextView(svc).apply {
+                this.text = s; setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sizePx * px); setTextColor(Color.parseColor(color))
+                if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                maxLines = lines; ellipsize = TextUtils.TruncateAt.END
+            }
+            val card = LinearLayout(svc).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(d(34), d(28), d(34), d(28))
+                background = GradientDrawable().apply { cornerRadius = d(24).toFloat(); setColor(Color.parseColor("#F2202124")) }
+                elevation = d(12).toFloat()
+                addView(tv(title, 30, "#FFFFFFFF", true, 1))
+                addView(tv(text, 24, "#D9FFFFFF", false, 3).apply { setPadding(0, d(8), 0, d(14)) })
+                addView(tv(hint, 20, "#B3FFFFFF", false, 2))
+            }
+            val lp = WindowManager.LayoutParams(d(760), WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.END; x = d(48); y = d(40) }
+            card.alpha = 0f
+            wm.addView(card, lp)
+            card.animate().alpha(1f).setDuration(220).start()
+            promptView = card
+        } catch (t: Throwable) { Log.w(TAG, "prompt failed", t) }
+    }
+
+    fun dismissPrompt() = ui.post {
+        val v = promptView ?: return@post
+        promptView = null
+        val wm = service?.getSystemService(WindowManager::class.java) ?: return@post
+        runCatching { wm.removeView(v) }
+    }
+
     private fun hide() {
         val v = current ?: return
         val wm = service?.getSystemService(WindowManager::class.java) ?: return

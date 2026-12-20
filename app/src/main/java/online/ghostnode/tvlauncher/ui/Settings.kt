@@ -226,6 +226,19 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.Shield, "Privacy", "Turn TV tracking services on or off") { go(Page.Privacy) } }
         item { SettingRow(Icons.Rounded.VisibilityOff, "Hidden apps", "${prefs.hidden.size} hidden") { go(Page.HiddenApps) } }
         item { SettingRow(Icons.Rounded.SpaceDashboard, "Multiview", "Apps for panes: ${prefs.mvApps.size} allowed · ${online.ghostnode.tvlauncher.Apps.mvOnly(prefs).size} kept off Home") { go(Page.MultiviewApps) } }
+        item {
+            val qs = online.ghostnode.tvlauncher.QuickShare
+            var on by remember { mutableStateOf(qs.on(ctx)) }
+            var trusted by remember { mutableStateOf(qs.trusted(ctx)) }
+            SettingRow(Icons.Rounded.Share, "Quick Share",
+                if (on) "On: phones on this network see \"${qs.name(ctx)}\" in Quick Share. Links play here, files go to Downloads" +
+                    ". Each share asks first: OK accept, Right always from that phone, Back decline"
+                else "Off: the TV doesn't show up in Quick Share",
+                trailing = { Switch(on, null) }) { on = !on; qs.setOn(ctx, on) }
+            if (trusted.isNotEmpty()) SettingRow(Icons.Rounded.PhonelinkErase, "Ask again for every share", "Accepted without asking: ${trusted.joinToString()}") {
+                qs.forgetTrusted(ctx); trusted = emptySet()
+            }
+        }
         item { SettingRow(Icons.Rounded.SmartDisplay, "YouTube", "Plugin ${online.ghostnode.tvlauncher.YouTubePlugin.installedName(ctx) ?: "not installed"} · sign in, links, updates") { go(Page.YouTube) } }
         item { SettingRow(Icons.Rounded.BugReport, "Diagnostics", "Problem log, restart history, report a problem") { go(Page.Diagnostics) } }
         item {
