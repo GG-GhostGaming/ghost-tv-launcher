@@ -172,7 +172,7 @@ object RemoteServer {
     fun setClip(text: String, from: String) = ui.post {
         if (text.isEmpty()) return@post
         app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("From $from", text))
-        android.widget.Toast.makeText(app, "Copied from $from", android.widget.Toast.LENGTH_SHORT).show()
+        online.ghostnode.tvlauncher.core.Notify.toast("Copied from $from")
         Log.i(TAG, "clipboard from $from (${text.length} chars)")
     }
 

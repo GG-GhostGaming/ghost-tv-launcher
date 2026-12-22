@@ -136,6 +136,8 @@ object PowerKey {
         val ok = runCatching { work.submit(java.util.concurrent.Callable { releaseNow(ctx, "input keyevent KEYCODE_SLEEP") }).get() }.getOrDefault(false)
         // Still on after all that (something kept it awake): the button is ours again.
         main.removeCallbacks(reapply); main.postDelayed(reapply, 5500)
+        // The TV stays on: don't leave the animation's black up.
+        if (!ok) PowerAnim.hide()
         return ok
     }
 
@@ -167,7 +169,6 @@ object PowerKey {
             if (!sleepNow(ctx)) {
                 sleepingUntil = 0
                 Log.w(TAG, "couldn't turn the TV off: no Shizuku")
-                PowerAnim.hide()
                 online.ghostnode.tvlauncher.core.Notify.toast("Couldn't turn the TV off: Shizuku isn't running. Use the button on the TV.", long = true)
                 ShizukuKeeper.watch(ctx)
             }

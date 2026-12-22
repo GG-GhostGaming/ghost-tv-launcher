@@ -142,9 +142,7 @@ object QuickTiles {
 
     // ---- Actions -----------------------------------------------------------
 
-    private fun start(ctx: Context, i: Intent): Boolean = try {
-        ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
-    } catch (t: Throwable) { Log.w(TAG, "start failed: $i", t); false }
+    private fun start(ctx: Context, i: Intent): Boolean = online.ghostnode.tvlauncher.core.Open.start(i, ctx)
 
     private fun tvs(ctx: Context, action: String, cls: String? = null): Boolean {
         val i = Intent(action)
@@ -195,7 +193,7 @@ object QuickTiles {
             "restart" -> shell("svc power reboot")
             "settings" -> SystemActions.openSettings(ctx)
             "sleep" -> { cycleSleep(ctx, prefs); return false }
-            "mark" -> { GhostLog.mark("Report a problem tile"); android.widget.Toast.makeText(ctx, "Marked in the diagnostics log", android.widget.Toast.LENGTH_SHORT).show(); return false }
+            "mark" -> { GhostLog.mark("Report a problem tile"); online.ghostnode.tvlauncher.core.Notify.toast("Marked in the diagnostics log"); return false }
             else -> return false
         }
         return true

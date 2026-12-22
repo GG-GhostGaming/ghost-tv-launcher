@@ -49,6 +49,9 @@ object PowerAnim {
     private var watch: online.ghostnode.tvlauncher.core.Events.Watch? = null
     private var svc: HomeKeyService? = null
     @Volatile var playing = false; private set
+    /** Black is up and the wake animation hasn't been started for it yet. Main thread. */
+    private var covered = false
+    private val wakeRun = Runnable { play(WAKE_BAND, WAKE_WHITE, endBlack = false) { hide() } }
 
     fun enabled(ctx: Context) = Prefs(ctx).powerAnim
 
@@ -58,7 +61,7 @@ object PowerAnim {
         online.ghostnode.tvlauncher.core.Events.start(s)
         watch = online.ghostnode.tvlauncher.core.Events.screenOn.watch("PowerAnim") { on ->
             if (!enabled(s)) hide()
-            else if (on) { Log.i(TAG, "screen on: wake animation"); wake() }
+            else if (on) { Log.i(TAG, "screen on"); wake() }
             else { Log.i(TAG, "screen off: black cover up for the wake animation"); cover() }
         }
     }
@@ -79,6 +82,7 @@ object PowerAnim {
     /** Black, held: put up as the screen goes off so waking starts from black. */
     private fun cover(): Boolean = main.post {
         val v = ensureView() ?: return@post
+        main.removeCallbacks(wakeRun); covered = true
         v.anim?.cancel(); v.band = 0f; v.white = 0f; v.invalidate()
         // Safety: if the screen comes back on without our hearing of it, don't stay black.
         main.removeCallbacks(watchdog); main.postDelayed(watchdog, 3000)
@@ -88,7 +92,7 @@ object PowerAnim {
         override fun run() {
             val v = view ?: return
             val pm = svc?.getSystemService(PowerManager::class.java)
-            if (pm?.isInteractive == true && !playing) { Log.w(TAG, "screen on without the broadcast: wake animation"); wake() }
+            if (pm?.isInteractive == true && covered) { Log.w(TAG, "screen on, broadcast not here yet"); wake() }
             else if (v.isAttachedToWindow) main.postDelayed(this, 3000)
         }
     }
@@ -99,13 +103,22 @@ object PowerAnim {
         else { cover(); main.postDelayed({ wake() }, 600) }
     }
 
-    private fun wake(): Boolean = main.postDelayed({ play(WAKE_BAND, WAKE_WHITE, endBlack = false) { hide() } }, WAKE_HOLD_MS)
+    /**
+     * Once per sleep: the screen-on broadcast and the watchdog both notice the TV waking (TCL's
+     * broadcast can also come seconds late), and a second start would cut the first one off.
+     */
+    private fun wake(): Boolean = main.post {
+        if (!covered) return@post
+        covered = false
+        main.removeCallbacks(watchdog); main.removeCallbacks(wakeRun); main.postDelayed(wakeRun, WAKE_HOLD_MS)
+    }
 
     private fun play(band: FloatArray, white: FloatArray, endBlack: Boolean, done: () -> Unit) {
         val v = ensureView() ?: run { done(); return }
         v.anim?.cancel()
         playing = true
         val steps = band.size - 1
+        Log.i(TAG, if (endBlack) "sleep animation starts" else "wake animation starts")
         v.anim = ValueAnimator.ofFloat(0f, steps.toFloat()).apply {
             duration = steps * STEP_MS
             interpolator = LinearInterpolator()
@@ -132,7 +145,7 @@ object PowerAnim {
     }
 
     fun hide(): Boolean = main.post {
-        main.removeCallbacks(watchdog)
+        main.removeCallbacks(watchdog); main.removeCallbacks(wakeRun); covered = false
         view?.let { v -> v.anim?.cancel(); runCatching { (v.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) } }
         view = null; playing = false
     }

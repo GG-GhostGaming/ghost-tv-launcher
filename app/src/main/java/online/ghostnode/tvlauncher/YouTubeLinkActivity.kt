@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
-import android.widget.Toast
 
 /**
  * A YouTube link (watch, youtu.be, shorts, live; or text shared with one in it) opened on the
@@ -30,7 +29,7 @@ class YouTubeLinkActivity : Activity() {
         }
         val id = YouTubePlugin.videoId(link)
         Log.i("GhostYouTube", "link from ${referrer?.host ?: "?"}: ${if (id != null) "video $id" else "no video in it"}")
-        if (id == null) Toast.makeText(this, "That isn't a YouTube video link", Toast.LENGTH_LONG).show()
+        if (id == null) online.ghostnode.tvlauncher.core.Notify.toast("That isn't a YouTube video link", long = true)
         else PlayerActivity.startYouTube(this, id, YouTubePlugin.startMs(link))
         finish()
     }

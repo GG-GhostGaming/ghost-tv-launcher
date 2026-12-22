@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
                 val target = runCatching { packageManager.resolveActivity(it, 0)?.activityInfo?.packageName }.getOrNull()
                 val installer = target != null && target != packageName &&
                     (it.action == "android.content.pm.action.CONFIRM_INSTALL" || target.contains("packageinstaller"))
-                if (installer) try { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+                if (installer) online.ghostnode.tvlauncher.core.Open.start(it, this)
                 else android.util.Log.w("GhostHome", "ignored an install hand-off to $target")
             }
         }

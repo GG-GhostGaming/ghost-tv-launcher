@@ -187,7 +187,7 @@ private fun PipPage(prefs: Prefs) {
             val (_, label) = others[i]
             SettingRow(Icons.Rounded.Apps, label, "Coming later: only Ghost TV's player for now",
                 trailing = { Switch(false, null, enabled = false) }) {
-                android.widget.Toast.makeText(ctx, "Only Ghost TV's player can do picture on picture for now", android.widget.Toast.LENGTH_SHORT).show()
+                online.ghostnode.tvlauncher.core.Notify.toast("Only Ghost TV's player can do picture on picture for now")
             }
         }
     }
@@ -554,9 +554,7 @@ private fun ShizukuStatusRow() {
         Box(Modifier.size(20.dp).clip(CircleShape).background(color))
     }) {
         if (running && !granted) ShizukuShell.requestPermissionIfNeeded()
-        else listOf("af.shizuku.plus.api", "moe.shizuku.privileged.api").firstNotNullOfOrNull {
-            ctx.packageManager.getLeanbackLaunchIntentForPackage(it) ?: ctx.packageManager.getLaunchIntentForPackage(it)
-        }?.let { ctx.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        else listOf("af.shizuku.plus.api", "moe.shizuku.privileged.api").firstOrNull { online.ghostnode.tvlauncher.core.Open.app(it, ctx) }
     }
     Spacer(Modifier.height(12.dp))
     SettingRow(Icons.Rounded.Key, if (hasKey) "Shizuku+ start key saved" else "Paste Shizuku+ start key",

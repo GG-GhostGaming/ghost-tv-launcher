@@ -219,9 +219,5 @@ class HomeKeyService : AccessibilityService() {
         if (homeDown && !homeLongFired) { homeLongFired = true; SystemActions.openQuickPanel(this) }
     }
 
-    private fun openHome() {
-        startActivity(Intent(this, MainActivity::class.java)
-            .addCategory(Intent.CATEGORY_HOME)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-    }
+    private fun openHome() { online.ghostnode.tvlauncher.core.Open.home(this) }
 }

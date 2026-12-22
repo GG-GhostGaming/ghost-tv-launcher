@@ -13,14 +13,14 @@ next to its relatives, and have it call the existing implementation.
 
 | Module | What it does | Main calls |
 |---|---|---|
-| `Ghost` | the app context for every module | `Ghost.app` |
+| `Ghost` | the app context for every module (set by `GhostApp` as the process starts) | `Ghost.app` |
 | `Events` | the hub: watches the TV once and tells every subscriber (`Events.start` runs in `HomeKeyService` and `MainActivity`) | `screenOn`, `shellReady`, `frontApp`, `phones`, `inputAdded`; `watch`, `await`, `value` |
 | `Shell` | shell commands as the shell user, over Shizuku+ | `run`, `ok`, `async`, `available` |
 | `Power` | TV on/off, wake, sleep with the animation, restart | `isOn`, `wake`, `wakeAndWait`, `sleep`, `restart` |
 | `Keys` | remote buttons (virtual remote) and typing into the focused field | `press`, `hold`, `type`, `live`, `liveDone` |
 | `Media` | what plays (any app) and control over it | `now`, `play`, `pause`, `toggle`, `next`, `previous`, `seekTo`, `seekBy`, `stop` |
 | `Clipboard` | the TV's clipboard | `set`, `get` |
-| `Open` | YouTube, YouTube Music, links, apps, Home, quick panel, Settings | `youtube`, `music`, `link`, `app`, `home`, `quickPanel`, `settings` |
+| `Open` | YouTube, YouTube Music, links, apps, Home and its tabs, quick panel, Settings, any intent | `youtube`, `music`, `link`, `app`, `launchIntent`, `home`, `homeTab`, `quickPanel`, `settings`, `start` |
 | `Notify` | toasts and the heads-up prompt | `toast`, `prompt`, `dismiss` |
 
 Example: a new feature that should wake the TV and play a video.
@@ -52,6 +52,10 @@ once with the current value. Background loops wait on a signal instead of waking
 
 Subscribed today: PowerAnim (screen), PowerKey (awake, input devices, shell), the
 accessibility service (shell: logger and power settings), the phone remote (phones).
+
+All toasts go through `Notify.toast`, and screens are opened through `Open`. What still calls
+`startActivity` itself, on purpose: each screen's own `open`/`start` function (its extras and
+flags belong to it), `AppWindows` (window options for Multiview), `PanePlay` and the adb test hooks.
 
 ## Where the rest lives (by area)
 

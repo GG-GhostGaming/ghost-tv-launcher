@@ -432,8 +432,7 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
                 tiles.firstOrNull()?.let { focusTarget = it to System.nanoTime() }
             }
             if (!editing) Chip(Icons.Rounded.Tune, "Panel options") {
-                ctx.startActivity(Intent(ctx, MainActivity::class.java).putExtra("tab", "Settings").putExtra("settings_page", "QuickPanel")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                online.ghostnode.tvlauncher.core.Open.homeTab("Settings", "QuickPanel", ctx)
                 onLaunched()
             }
         }
@@ -838,7 +837,7 @@ private fun NowPlaying(entered: kotlinx.coroutines.Deferred<Unit>, onLaunched: (
                 val pi = m.c.sessionActivity
                 if (pi != null && sendPending(ctx, pi)) onLaunched()
                 else ctx.packageManager.getLeanbackLaunchIntentForPackage(m.c.packageName)?.let {
-                    runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); onLaunched() }
+                    if (online.ghostnode.tvlauncher.core.Open.start(it, ctx)) onLaunched()
                 }
             }.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(width = 112.dp, height = 63.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1B1F25))) {
