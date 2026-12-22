@@ -93,6 +93,8 @@ object AgentBadge {
             }
             // (adb test hook: play the sleep or wake animation without sleeping.)
             i.getStringExtra("powertest")?.let { PowerAnim.test(it) }
+            //   --es remote phones|forget   paired phone remotes
+            i.getStringExtra("remote")?.let { k -> if (k == "forget") RemoteServer.forgetPhones(c); Log.i("GhostAgent", "remote phones: " + RemoteServer.phones(c).values) }
             //   --es powerkey apply|release|status   the remote's power button through Ghost TV
             i.getStringExtra("powerkey")?.let { k ->
                 when (k) { "apply" -> PowerKey.apply(c); "release" -> PowerKey.release(c) }

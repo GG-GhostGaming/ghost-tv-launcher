@@ -55,6 +55,8 @@ class HomeKeyService : AccessibilityService() {
         PowerAnim.register(this)
         // The remote's power button through Ghost TV (sleep animation first; see PowerKey).
         PowerKey.register(this)
+        // The phone companion app (Ghost Remote) connects here.
+        RemoteServer.start(this)
         // The a11y service starts at boot even before Home is shown: start the logger as soon as Shizuku is up.
         rikka.shizuku.Shizuku.addBinderReceivedListenerSticky { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this); kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) }; PowerKey.apply(this) }, 3000) }
         serviceInfo = serviceInfo.apply {
@@ -83,6 +85,10 @@ class HomeKeyService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // A text field got focus: a connected phone remote can bring up its keyboard.
+        if (event?.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) event.source?.takeIf { it.isEditable }?.let { n ->
+            RemoteServer.inputFocused(if (n.isShowingHintText) "" else n.text?.toString() ?: "")
+        }
         if (event != null && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (focusProbe) {
                 val r = android.graphics.Rect(); event.source?.getBoundsInScreen(r)

@@ -54,7 +54,7 @@ jobs:
         run: |
           export PATH="$PWD/gradle-8.9/bin:$PATH"
           # On failure: the error lines as annotations (readable without signing in), then one retry.
-          build() { gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log; return ${PIPESTATUS[0]}; }
+          build() { gradle :app:assembleRelease :remote:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log; return ${PIPESTATUS[0]}; }
           if ! build; then
             grep -E "^e: |error:|What went wrong|Exception|> " build.log | grep -v "^> Task" | head -25 | while IFS= read -r l; do echo "::error::${l:0:900}"; done
             echo "Retrying once"
@@ -65,6 +65,8 @@ jobs:
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk "out/ghost-tv-launcher-${{ github.run_number }}.apk"
+          # The phone companion app (Ghost Remote), same build number.
+          cp remote/build/outputs/apk/release/*.apk "out/ghost-remote-${{ github.run_number }}.apk"
 
       - name: Publish release
         uses: softprops/action-gh-release@v2

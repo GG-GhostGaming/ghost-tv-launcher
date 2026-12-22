@@ -1,0 +1,344 @@
+package online.ghostnode.tvlauncher
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.graphics.asAndroidBitmap
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.Writer
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.SecureRandom
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+
+/**
+ * The phone companion app ("Ghost Remote", the :remote module) talks to this.
+ *
+ * Newline-delimited JSON over TCP on the home network, advertised as _ghostremote._tcp.
+ * A new phone pairs once with a 4-digit code shown on the TV and then gets a token.
+ * Phone → TV: key (remote buttons, via a virtual remote that the shell makes with
+ * `uinput`), text / live (typing into the focused field via the accessibility service),
+ * clip (the TV's clipboard), media (play, pause, seek... on what plays), open (quick panel...).
+ * TV → phone: media (what plays, for the phone's media notification) and input (a text
+ * field got focus, so the phone can bring up its keyboard).
+ */
+object RemoteServer {
+    private const val TAG = "GhostRemote"
+    const val PORT = 7385
+    private const val PREFS = "remote_phones"
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val rnd = SecureRandom()
+    private lateinit var app: Context
+    private var server: ServerSocket? = null
+    private var nsd: NsdManager.RegistrationListener? = null
+    private val clients = CopyOnWriteArrayList<Client>()
+
+    fun phones(ctx: Context): Map<String, String> {
+        val o = JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("tokens", "{}")!!)
+        return o.keys().asSequence().associateWith { o.getString(it) }
+    }
+    fun forgetPhones(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("tokens", "{}").apply()
+        for (c in clients) c.close()
+        Log.i(TAG, "forgot all phone remotes")
+    }
+    @Synchronized private fun addPhone(token: String, name: String) {
+        val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val o = JSONObject(p.getString("tokens", "{}")!!); o.put(token, name)
+        p.edit().putString("tokens", o.toString()).apply()
+    }
+
+    @Synchronized fun start(ctx: Context) {
+        app = ctx.applicationContext
+        if (server != null) return
+        val ss = runCatching { ServerSocket(PORT) }.recoverCatching { ServerSocket(0) }.getOrElse { Log.w(TAG, "listen", it); return }
+        server = ss
+        thread(name = "remote-accept", isDaemon = true) {
+            while (!ss.isClosed) {
+                val s = runCatching { ss.accept() }.getOrNull() ?: break
+                thread(name = "remote-conn", isDaemon = true) { Client(s).run() }
+            }
+        }
+        val info = NsdServiceInfo().apply { serviceName = QuickShare.name(app); serviceType = "_ghostremote._tcp"; port = ss.localPort }
+        nsd = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(i: NsdServiceInfo) { Log.i(TAG, "advertised as ${i.serviceName}") }
+            override fun onRegistrationFailed(i: NsdServiceInfo, e: Int) { Log.w(TAG, "advert failed $e") }
+            override fun onServiceUnregistered(i: NsdServiceInfo) {}
+            override fun onUnregistrationFailed(i: NsdServiceInfo, e: Int) {}
+        }
+        runCatching { app.getSystemService(NsdManager::class.java).registerService(info, NsdManager.PROTOCOL_DNS_SD, nsd) }
+        Log.i(TAG, "phone remote server on port ${ss.localPort}")
+        thread(name = "remote-media", isDaemon = true) { mediaLoop() }
+    }
+
+    // ---- One phone ----------------------------------------------------------------------
+
+    private class Client(val s: Socket) {
+        val out: Writer = s.getOutputStream().bufferedWriter()
+        var authed = false
+        var name = "Phone"
+        var code: String? = null
+        @Volatile var lastMedia = ""
+
+        fun send(o: JSONObject) = runCatching { synchronized(out) { out.write(o.toString()); out.write("\n"); out.flush() } }.isSuccess
+        fun close() { runCatching { s.close() } }
+
+        fun run() {
+            clients += this
+            try {
+                s.tcpNoDelay = true
+                val r = BufferedReader(InputStreamReader(s.getInputStream()))
+                while (true) {
+                    val line = r.readLine() ?: break
+                    val m = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                    runCatching { handle(m) }.onFailure { Log.w(TAG, "message ${m.optString("t")}", it) }
+                }
+            } catch (_: Exception) {
+            } finally {
+                clients -= this; close()
+                if (code != null) HeadsUp.dismissPrompt()
+                Typing.endLive(false)
+                Log.i(TAG, "$name disconnected")
+            }
+        }
+
+        fun handle(m: JSONObject) {
+            val t = m.optString("t")
+            if (!authed) {
+                when (t) {
+                    "hello" -> {
+                        name = m.optString("name", "Phone").take(40)
+                        val tok = m.optString("token", "")
+                        if (tok.isNotEmpty() && phones(app).containsKey(tok)) welcome(null)
+                        else {
+                            code = String.format("%04d", rnd.nextInt(10000))
+                            HeadsUp.prompt("Phone remote: $name", "Enter this code on your phone to pair it", "Code  $code")
+                            send(JSONObject().put("t", "pair"))
+                            Log.i(TAG, "$name pairing")
+                        }
+                    }
+                    "code" -> {
+                        if (code != null && m.optString("code") == code) {
+                            val tok = ByteArray(24).also { rnd.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+                            addPhone(tok, name); HeadsUp.dismissPrompt(); code = null; welcome(tok)
+                        } else send(JSONObject().put("t", "badcode"))
+                    }
+                }
+                return
+            }
+            when (t) {
+                "key" -> VirtualKeys.press(m.optString("k"), m.optBoolean("long", false))
+                "text" -> Typing.append(m.optString("text"), m.optBoolean("enter", false))
+                "live" -> Typing.live(m.optString("text"))
+                "livedone" -> Typing.endLive(m.optBoolean("enter", false))
+                "clip" -> setClip(m.optString("text"), name)
+                "media" -> media(m.optString("a"), m.optLong("pos", -1))
+                "open" -> ui.post {
+                    when (m.optString("what")) {
+                        "quickpanel" -> QuickPanelActivity.open(app)
+                        "switcher" -> runCatching { SystemActions.openQuickPanel(app) }
+                        "settings" -> SystemActions.openSettings(app)
+                    }
+                }
+                "ping" -> send(JSONObject().put("t", "pong"))
+            }
+        }
+
+        fun welcome(token: String?) {
+            authed = true
+            send(JSONObject().put("t", "ok").put("tv", QuickShare.name(app)).apply { if (token != null) put("token", token) })
+            lastMedia = ""
+            Log.i(TAG, "$name connected")
+        }
+    }
+
+    // ---- Clipboard ------------------------------------------------------------------------
+
+    fun setClip(text: String, from: String) = ui.post {
+        if (text.isEmpty()) return@post
+        app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("From $from", text))
+        android.widget.Toast.makeText(app, "Copied from $from", android.widget.Toast.LENGTH_SHORT).show()
+        Log.i(TAG, "clipboard from $from (${text.length} chars)")
+    }
+
+    // ---- Media ------------------------------------------------------------------------------
+
+    private fun media(a: String, pos: Long) {
+        val p = runCatching { currentMedia(app) }.getOrNull() ?: return
+        val tc = p.c.transportControls
+        when (a) {
+            "play" -> tc.play(); "pause" -> tc.pause()
+            "toggle" -> if (p.playing) tc.pause() else tc.play()
+            "next" -> tc.skipToNext(); "prev" -> tc.skipToPrevious()
+            "ff" -> tc.seekTo(p.pos + 30_000); "rew" -> tc.seekTo((p.pos - 10_000).coerceAtLeast(0))
+            "seek" -> if (pos >= 0) tc.seekTo(pos)
+            "stop" -> tc.stop()
+        }
+    }
+
+    private fun mediaLoop() {
+        var lastArtTitle = ""
+        var art: String? = null
+        var tick = 0
+        while (true) {
+            Thread.sleep(1000); tick++
+            val authed = clients.filter { it.authed }
+            if (authed.isEmpty()) continue
+            val p = runCatching { currentMedia(app) }.getOrNull()
+            val msg = JSONObject().put("t", "media")
+            val key: String
+            if (p == null) { key = "none"; msg.put("none", true) }
+            else {
+                if (p.title != lastArtTitle) {
+                    lastArtTitle = p.title
+                    art = runCatching { p.art?.asAndroidBitmap()?.let { thumb(it) } }.getOrNull()
+                }
+                key = "${p.title}|${p.sub}|${p.playing}|${p.dur}|${p.pos / 15000}"
+                msg.put("title", p.title).put("sub", p.sub ?: "").put("playing", p.playing)
+                    .put("pos", p.pos).put("dur", p.dur).put("app", p.c.packageName)
+                if (art != null) msg.put("art", art)
+            }
+            for (c in authed) if (c.lastMedia != key || tick % 10 == 0) { c.lastMedia = key; c.send(msg) }
+        }
+    }
+
+    private fun thumb(b: Bitmap): String {
+        val s = 320f / maxOf(b.width, b.height)
+        val sb = if (s < 1f) Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true) else b
+        val o = java.io.ByteArrayOutputStream(); sb.compress(Bitmap.CompressFormat.JPEG, 80, o)
+        return Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP)
+    }
+
+    // ---- A TV text field got focus: the phone can open its keyboard -------------------------
+
+    fun inputFocused(text: String) {
+        val msg = JSONObject().put("t", "input").put("text", text)
+        for (c in clients) if (c.authed) c.send(msg)
+    }
+}
+
+/**
+ * Remote buttons from the phone, pressed on a virtual remote: the shell's `uinput` tool
+ * (over Shizuku) makes a USB remote with arrows, OK, Back, Home... and keeps reading key
+ * presses from us. To Android (and to Ghost TV's own key handling) they are a real remote's
+ * presses, fast enough to hold an arrow. No letter keys, so the TV doesn't think a keyboard
+ * is plugged in and hide its on-screen keyboard. Falls back to `input keyevent`.
+ */
+object VirtualKeys {
+    private const val TAG = "GhostRemote"
+    // name -> (Linux key code for uinput, Android key code for the fallback)
+    private val keys = mapOf(
+        "up" to (103 to 19), "down" to (108 to 20), "left" to (105 to 21), "right" to (106 to 22),
+        "ok" to (353 to 23), "back" to (158 to 4), "home" to (172 to 3), "menu" to (139 to 82),
+        "volup" to (115 to 24), "voldown" to (114 to 25), "mute" to (113 to 164), "power" to (116 to 26),
+        "playpause" to (164 to 85), "next" to (163 to 87), "prev" to (165 to 88), "ff" to (208 to 90), "rew" to (168 to 89),
+        "del" to (14 to 67), "enter" to (28 to 66),
+    )
+    private var proc: Process? = null
+    private var w: Writer? = null
+
+    @Synchronized private fun ensure(): Writer? {
+        val p = proc
+        if (p != null && w != null && runCatching { p.exitValue(); false }.getOrDefault(true)) return w
+        proc = null; w = null
+        if (!ShizukuShell.isRunning() || !ShizukuShell.hasPermission()) return null
+        return runCatching {
+            val m = rikka.shizuku.Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
+            m.isAccessible = true
+            val np = m.invoke(null, arrayOf("uinput", "-"), null, null) as Process
+            thread(isDaemon = true) { runCatching { np.inputStream.copyTo(java.io.OutputStream.nullOutputStream()) } }
+            thread(isDaemon = true) { runCatching { np.errorStream.bufferedReader().forEachLine { Log.w(TAG, "uinput: $it") } } }
+            val wr = np.outputStream.bufferedWriter()
+            val codes = keys.values.joinToString(",") { it.first.toString() }
+            wr.write("""{"id":1,"command":"register","name":"Ghost Remote (phone)","vid":18263,"pid":20530,"bus":"usb","configuration":[{"type":100,"data":[1]},{"type":101,"data":[$codes]}]}""" + "\n")
+            wr.flush()
+            Thread.sleep(400)   // the device being added
+            proc = np; w = wr
+            Log.i(TAG, "virtual remote up")
+            wr
+        }.onFailure { Log.w(TAG, "virtual remote", it) }.getOrNull()
+    }
+
+    fun press(name: String, long: Boolean = false) {
+        val k = keys[name] ?: return
+        thread(isDaemon = true) {
+            synchronized(this) {
+                val wr = ensure()
+                val ok = wr != null && runCatching {
+                    val hold = if (long) 900 else 40
+                    wr.write("""{"id":1,"command":"inject","events":[1,${k.first},1,0,0,0]}""" + "\n")
+                    wr.write("""{"id":1,"command":"delay","duration":$hold}""" + "\n")
+                    wr.write("""{"id":1,"command":"inject","events":[1,${k.first},0,0,0,0]}""" + "\n")
+                    wr.flush()
+                }.isSuccess
+                if (!ok) { proc = null; w = null; runCatching { ShizukuShell.exec("input keyevent ${if (long) "--longpress " else ""}${k.second}") } }
+            }
+        }
+    }
+}
+
+/** Typing from the phone into the TV's focused text field (accessibility), or `input text`. */
+object Typing {
+    private var liveBase: String? = null
+    private var liveShell: String? = null   // live typing without a field we can set: what we typed so far
+
+    private fun field(): AccessibilityNodeInfo? =
+        HomeKeyService.me?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+
+    private fun current(n: AccessibilityNodeInfo) = if (n.isShowingHintText) "" else n.text?.toString() ?: ""
+
+    private fun set(n: AccessibilityNodeInfo, s: String): Boolean {
+        val ok = n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
+            Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, s) })
+        if (ok) n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, s.length)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, s.length)
+        })
+        return ok
+    }
+
+    private fun shellText(t: String) {
+        if (t.isEmpty()) return
+        val arg = t.replace("%", "\\%").replace(" ", "%s").replace("'", "'\\''")
+        runCatching { ShizukuShell.exec("input text '$arg'") }
+    }
+
+    @Synchronized fun append(text: String, enter: Boolean) {
+        val n = field()
+        if (n == null || !set(n, current(n) + text)) shellText(text)
+        if (enter) { Thread.sleep(80); VirtualKeys.press("enter") }
+    }
+
+    @Synchronized fun live(text: String) {
+        val n = field()
+        if (n != null && liveShell == null) {
+            val base = liveBase ?: current(n).also { liveBase = it }
+            if (set(n, base + text)) return
+        }
+        // No field to set: send the difference as keys.
+        val was = liveShell ?: ""
+        var same = 0
+        while (same < was.length && same < text.length && was[same] == text[same]) same++
+        repeat(was.length - same) { VirtualKeys.press("del") }
+        shellText(text.substring(same))
+        liveShell = text
+    }
+
+    @Synchronized fun endLive(enter: Boolean) {
+        liveBase = null; liveShell = null
+        if (enter) VirtualKeys.press("enter")
+    }
+}

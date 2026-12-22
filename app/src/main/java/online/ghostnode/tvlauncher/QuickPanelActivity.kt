@@ -773,11 +773,11 @@ private fun ago(t: Long): String {
 
 // ---- Now playing (Google TV's media card): any app's active media session ----------
 
-private data class Playing(val c: android.media.session.MediaController, val title: String, val sub: String?,
+internal data class Playing(val c: android.media.session.MediaController, val title: String, val sub: String?,
                       val art: ImageBitmap?, val artUri: String?, val playing: Boolean,
                       val pos: Long, val dur: Long, val actions: Long)
 
-private fun currentMedia(ctx: Context): Playing? {
+internal fun currentMedia(ctx: Context): Playing? {
     val msm = ctx.getSystemService(android.media.session.MediaSessionManager::class.java) ?: return null
     val sessions = try { msm.getActiveSessions(ComponentName(ctx, GhostNotifications::class.java)) }
         catch (_: SecurityException) { return null }

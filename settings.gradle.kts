@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "ghost-tv-launcher"
 include(":app")
+include(":remote")

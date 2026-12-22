@@ -228,8 +228,9 @@ object QuickShare {
                 yt != null -> PlayerActivity.startYouTube(app, yt, YouTubePlugin.startMs(link ?: t))
                 link != null -> runCatching {
                     app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }.onFailure { toast("From $from: $link (no app here opens it)") }
-                else -> toast("From $from: ${t.take(300)}")
+                }.onFailure { RemoteServer.setClip(t, from) }
+                // Plain text (e.g. "Share" on the phone's copy pop-up): onto the TV's clipboard.
+                else -> RemoteServer.setClip(t, from)
             }
         }
     }

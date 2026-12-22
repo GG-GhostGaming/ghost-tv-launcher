@@ -242,6 +242,14 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
                     ". A new phone is asked once; OK allows it from then on"
                 else "Off: the TV doesn't show up in Quick Share",
                 trailing = { Switch(on, null) }) { on = !on; qs.setOn(ctx, on) }
+            var remotes by remember { mutableStateOf(online.ghostnode.tvlauncher.RemoteServer.phones(ctx).values.toList()) }
+            var forget by remember { mutableStateOf(false) }
+            SettingRow(Icons.Rounded.PhonelinkLock, "Phone remotes (Ghost Remote app)",
+                if (remotes.isEmpty()) "None paired: open Ghost Remote on your phone and enter the code the TV shows"
+                else if (forget) "Select again to unpair ${remotes.size} phone(s)" else remotes.joinToString() + " · select to unpair") {
+                if (remotes.isEmpty()) return@SettingRow
+                if (forget) { online.ghostnode.tvlauncher.RemoteServer.forgetPhones(ctx); remotes = emptyList(); forget = false } else forget = true
+            }
             SettingRow(Icons.Rounded.PhonelinkLock, "Allowed phones", if (n == 0) "None yet: a phone's first share asks you" else "$n allowed · see, and revoke") { go(Page.QuickShare) }
         }
         item { SettingRow(Icons.Rounded.SmartDisplay, "YouTube", "Plugin ${online.ghostnode.tvlauncher.YouTubePlugin.installedName(ctx) ?: "not installed"} · sign in, links, updates") { go(Page.YouTube) } }
