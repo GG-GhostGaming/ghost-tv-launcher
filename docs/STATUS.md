@@ -335,3 +335,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 215: the remote's power button through Ghost TV: a key layout of ours turns it into a key Ghost TV gets (while the TV is on), so a press plays the sleep animation and turns the TV off, a hold opens the quick panel; it wakes the TV as before. Settings → Appearance switch to turn it off.
 - Build 216: Quick Share while the TV is off wakes it first, then shows the prompt / plays or opens what was shared as usual.
 - Build 217: Ghost Remote, the phone companion app (ghost-remote-217.apk in the release): remote buttons, typing (Enter to send, or live), phone clipboard to the TV, and what the TV plays in the phone's media controls. TV side: paired phone remotes (Settings › Quick Share), and plain text shared over Quick Share goes onto the TV's clipboard.
+- Build 218: phone remote: the virtual remote is made as soon as a phone connects, so its first button press isn't lost.

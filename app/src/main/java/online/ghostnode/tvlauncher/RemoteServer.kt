@@ -161,6 +161,7 @@ object RemoteServer {
             authed = true
             send(JSONObject().put("t", "ok").put("tv", QuickShare.name(app)).apply { if (token != null) put("token", token) })
             lastMedia = ""
+            VirtualKeys.warm()   // the virtual remote ready before the first press
             Log.i(TAG, "$name connected")
         }
     }
@@ -265,12 +266,14 @@ object VirtualKeys {
             val codes = keys.values.joinToString(",") { it.first.toString() }
             wr.write("""{"id":1,"command":"register","name":"Ghost Remote (phone)","vid":18263,"pid":20530,"bus":"usb","configuration":[{"type":100,"data":[1]},{"type":101,"data":[$codes]}]}""" + "\n")
             wr.flush()
-            Thread.sleep(400)   // the device being added
+            Thread.sleep(1200)   // Android adding the device: presses before that are dropped
             proc = np; w = wr
             Log.i(TAG, "virtual remote up")
             wr
         }.onFailure { Log.w(TAG, "virtual remote", it) }.getOrNull()
     }
+
+    fun warm() { thread(isDaemon = true) { synchronized(this) { ensure() } } }
 
     fun press(name: String, long: Boolean = false) {
         val k = keys[name] ?: return
