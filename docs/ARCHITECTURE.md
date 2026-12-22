@@ -13,7 +13,8 @@ next to its relatives, and have it call the existing implementation.
 
 | Module | What it does | Main calls |
 |---|---|---|
-| `Ghost` | the app context for every module (`Ghost.init` runs in `HomeKeyService` and `MainActivity`) | `Ghost.app` |
+| `Ghost` | the app context for every module | `Ghost.app` |
+| `Events` | the hub: watches the TV once and tells every subscriber (`Events.start` runs in `HomeKeyService` and `MainActivity`) | `screenOn`, `shellReady`, `frontApp`, `phones`, `inputAdded`; `watch`, `await`, `value` |
 | `Shell` | shell commands as the shell user, over Shizuku+ | `run`, `ok`, `async`, `available` |
 | `Power` | TV on/off, wake, sleep with the animation, restart | `isOn`, `wake`, `wakeAndWait`, `sleep`, `restart` |
 | `Keys` | remote buttons (virtual remote) and typing into the focused field | `press`, `hold`, `type`, `live`, `liveDone` |
@@ -29,6 +30,28 @@ import online.ghostnode.tvlauncher.core.*
 
 thread { Power.wakeAndWait(); Open.youtube("1f1snWoOKO4") }
 ```
+
+## Requests and notifications
+
+Two pathways, and nothing else:
+
+- **Requests** go *down* through the modules above: something wants the TV to do a thing
+  (`Power.sleep()`, `Open.youtube(id)`, `Keys.press("ok")`). One implementation per thing.
+- **Notifications** come *up* through `Events`: the TV changed (screen off, Shizuku up, a phone
+  connected, another app in front). Each part that cares subscribes once, by name:
+
+```kotlin
+Events.screenOn.watch("PowerKey") { on -> if (on) reapply() else release() }
+```
+
+A part never registers its own system listener for something `Events` already watches, and never
+polls for it. Watchers run on the main thread, only on changes; `watch(..., now = true)` also runs
+once with the current value. Background loops wait on a signal instead of waking on a timer
+(`Events.phones.await { it > 0 }`). `adb shell am broadcast -a online.ghostnode.tvlauncher.AGENT
+-p online.ghostnode.tvlauncher --es events dump` logs every signal and who watches it (tag GhostAgent).
+
+Subscribed today: PowerAnim and PowerKey (screen), PowerKey (input devices, shell), the
+accessibility service (shell: logger and power settings), the phone remote (phones).
 
 ## Where the rest lives (by area)
 
@@ -57,7 +80,7 @@ and the ones to read when changing how something works.
 ## Rules for new code
 
 1. New features call `core` modules; they don't start activities, run shell commands or touch
-   media sessions directly.
+   media sessions directly. They learn about TV changes from `Events`, not their own listeners.
 2. A core module only forwards to the implementation. Behaviour changes go in the implementation,
    so every caller gets them.
 3. Core functions are safe from any thread unless the comment says otherwise. Anything that

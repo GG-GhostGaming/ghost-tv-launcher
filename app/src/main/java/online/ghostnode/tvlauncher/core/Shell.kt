@@ -9,7 +9,8 @@ object Shell {
     val available: Boolean get() = ShizukuShell.isRunning() && ShizukuShell.hasPermission()
 
     /** Runs [cmd] (sh -c) and waits: exit code and output, or null when the shell isn't available. */
-    fun run(cmd: String): ShizukuShell.Result? = if (!available) null else runCatching { ShizukuShell.exec(cmd) }.getOrNull()
+    fun run(cmd: String): ShizukuShell.Result? = if (!available) null
+        else runCatching { ShizukuShell.exec(cmd) }.onFailure { android.util.Log.w("GhostShell", cmd, it) }.getOrNull()
 
     /** True when [cmd] ran and exited 0. */
     fun ok(cmd: String): Boolean = run(cmd)?.code == 0

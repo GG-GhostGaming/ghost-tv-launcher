@@ -1,10 +1,8 @@
 package online.ghostnode.tvlauncher
 
 import android.animation.ValueAnimator
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -48,7 +46,7 @@ object PowerAnim {
 
     private val main = Handler(Looper.getMainLooper())
     private var view: Anim? = null
-    private var receiver: BroadcastReceiver? = null
+    private var watch: online.ghostnode.tvlauncher.core.Events.Watch? = null
     private var svc: HomeKeyService? = null
     @Volatile var playing = false; private set
 
@@ -56,21 +54,17 @@ object PowerAnim {
 
     fun register(s: HomeKeyService) {
         svc = s
-        if (receiver != null) return
-        receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) {
-                if (!enabled(c)) { hide(); return }
-                when (i.action) {
-                    Intent.ACTION_SCREEN_OFF -> { Log.i(TAG, "screen off: black cover up for the wake animation"); cover() }
-                    Intent.ACTION_SCREEN_ON -> { Log.i(TAG, "screen on: wake animation"); wake() }
-                }
-            }
+        if (watch != null) return
+        online.ghostnode.tvlauncher.core.Events.start(s)
+        watch = online.ghostnode.tvlauncher.core.Events.screenOn.watch("PowerAnim") { on ->
+            if (!enabled(s)) hide()
+            else if (on) { Log.i(TAG, "screen on: wake animation"); wake() }
+            else { Log.i(TAG, "screen off: black cover up for the wake animation"); cover() }
         }
-        s.registerReceiver(receiver, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) })
     }
 
     fun unregister(s: HomeKeyService) {
-        receiver?.let { runCatching { s.unregisterReceiver(it) } }; receiver = null
+        watch?.stop(); watch = null
         hide(); svc = null
     }
 

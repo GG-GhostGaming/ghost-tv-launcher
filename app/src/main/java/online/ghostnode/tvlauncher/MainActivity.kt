@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        online.ghostnode.tvlauncher.core.Ghost.init(this)
+        online.ghostnode.tvlauncher.core.Events.start(this)
         prefs = Prefs(this)
         accent = prefs.accent
         // Google TV enabled while our key service holds Home = the Google Home integration mode

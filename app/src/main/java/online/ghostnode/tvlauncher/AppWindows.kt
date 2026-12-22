@@ -39,11 +39,6 @@ object AppWindows {
         ShizukuShell.exec("settings get global enable_freeform_support").out.trim() == "1"
     }.getOrDefault(false)
 
-    fun component(ctx: Context, pkg: String): ComponentName? {
-        val pm = ctx.packageManager
-        return (pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg))?.component
-    }
-
     /** One of the package's tasks, from `am stack list`. */
     private data class T(val id: Int, val top: ComponentName?, val bounds: IntArray, val freeform: Boolean)
 

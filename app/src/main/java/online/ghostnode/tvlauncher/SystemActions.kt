@@ -18,13 +18,7 @@ object SystemActions {
     const val SELF = "online.ghostnode.tvlauncher"
     private const val A11Y = "$SELF/$SELF.HomeKeyService"
 
-    private fun shell(cmd: String, done: ((ShizukuShell.Result?) -> Unit)? = null) {
-        thread(isDaemon = true) {
-            val r = try { if (ShizukuShell.hasPermission()) ShizukuShell.exec(cmd) else null }
-                    catch (t: Throwable) { Log.w(TAG, cmd, t); null }
-            done?.invoke(r)
-        }
-    }
+    private fun shell(cmd: String, done: ((ShizukuShell.Result?) -> Unit)? = null) = online.ghostnode.tvlauncher.core.Shell.async(cmd, done)
 
     private fun start(ctx: Context, i: Intent): Boolean = try {
         ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
@@ -50,11 +44,6 @@ object SystemActions {
     }
 
     fun openSettings(ctx: Context) = start(ctx, Intent(Settings.ACTION_SETTINGS))
-
-    fun openProfiles(ctx: Context) {
-        val i = Intent().setComponent(ComponentName(GTV, "$GTV.profile.chooser.ProfileChooserActivity"))
-        if (!resolves(ctx, i) || !start(ctx, i)) start(ctx, Intent(Settings.ACTION_SETTINGS))
-    }
 
     /** Gemini / Assistant. The launcherx GEMINI_CHAT intent shows nothing when
      *  called from outside, so use the system assist path the remote button uses. */

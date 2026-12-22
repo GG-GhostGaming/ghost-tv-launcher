@@ -49,9 +49,6 @@ object YtMusic {
         val album: String = "",
     ) {
         val playable get() = videoId != null
-        fun toJson(): JSONObject = JSONObject().put("kind", kind).put("title", title).put("subtitle", subtitle).put("thumb", thumb)
-            .put("videoId", videoId).put("playlistId", playlistId).put("browseId", browseId).put("params", params)
-            .put("durationMs", durationMs).put("artist", artist).put("album", album)
         companion object {
             fun of(o: JSONObject) = Item(o.optString("kind"), o.optString("title"), o.optString("subtitle"), o.optString("thumb").n(),
                 o.optString("videoId").n(), o.optString("playlistId").n(), o.optString("browseId").n(), o.optString("params").n(),
@@ -130,7 +127,6 @@ object YtMusic {
     fun quickPicks(ctx: Context): List<Item> = home(ctx).flatMap { it.items }.distinctBy { it.videoId ?: it.browseId }.take(30)
 
     fun explore(): List<Shelf> = webShelves(web("browse", JSONObject().put("browseId", "FEmusic_explore"))).filter { it.items.isNotEmpty() }
-    fun charts(): List<Shelf> = webShelves(web("browse", JSONObject().put("browseId", "FEmusic_charts"))).filter { it.items.isNotEmpty() }
     fun moods(): List<Shelf> = webShelves(web("browse", JSONObject().put("browseId", "FEmusic_moods_and_genres"))).filter { it.items.isNotEmpty() }
 
     /** Your library: playlists (Liked Music first), then what you played lately. */

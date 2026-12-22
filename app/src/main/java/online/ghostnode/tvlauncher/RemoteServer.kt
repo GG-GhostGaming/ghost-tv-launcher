@@ -108,7 +108,7 @@ object RemoteServer {
                 }
             } catch (_: Exception) {
             } finally {
-                clients -= this; close()
+                clients -= this; close(); countPhones()
                 if (code != null) HeadsUp.dismissPrompt()
                 Typing.endLive(false)
                 Log.i(TAG, "$name disconnected")
@@ -159,6 +159,7 @@ object RemoteServer {
 
         fun welcome(token: String?) {
             authed = true
+            countPhones()
             send(JSONObject().put("t", "ok").put("tv", QuickShare.name(app)).apply { if (token != null) put("token", token) })
             lastMedia = ""
             VirtualKeys.warm()   // the virtual remote ready before the first press
@@ -187,11 +188,15 @@ object RemoteServer {
         }
     }
 
+    private fun countPhones() = online.ghostnode.tvlauncher.core.Events.phones.set(clients.count { it.authed })
+
     private fun mediaLoop() {
         var lastArtTitle = ""
         var art: String? = null
         var tick = 0
         while (true) {
+            // Asleep until a phone is connected (no polling while nobody listens).
+            online.ghostnode.tvlauncher.core.Events.phones.await { it > 0 }
             Thread.sleep(1000); tick++
             val authed = clients.filter { it.authed }
             if (authed.isEmpty()) continue

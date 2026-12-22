@@ -468,7 +468,6 @@ private fun HaPage(prefs: Prefs, done: () -> Unit) {
 
 @Composable
 private fun SaverPage(prefs: Prefs) {
-    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var msg by remember { mutableStateOf("") }
     var folder by remember { mutableStateOf(prefs.saverFolder) }
@@ -1182,7 +1181,7 @@ private fun YouTubeMusicPage() {
         item {
             var a by remember { mutableIntStateOf(prefs.ytmOfftopic) }
             SettingRow(Icons.Rounded.FastForward, "Non-music parts (SponsorBlock)", online.ghostnode.tvlauncher.sbActionName(a) + " — intros, talking and skits in music videos") {
-                a = online.ghostnode.tvlauncher.sbNext(a); prefs.ytmOfftopic = a }
+                a = online.ghostnode.tvlauncher.sbNext(a); prefs.ytmOfftopic = a; online.ghostnode.tvlauncher.MusicSession.sbWake() }
         }
         item {
             var on by remember { mutableStateOf(prefs.ytmHistory) }
