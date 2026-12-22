@@ -81,7 +81,7 @@ object MusicSession {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         p.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying) sbWake() }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_ENDED) onEnded()
@@ -106,15 +106,7 @@ object MusicSession {
         }.onFailure { Log.w(TAG, "media session", it) }.getOrNull()
         applyTracks()
         // SponsorBlock: skip "non-music" parts by themselves (when set to).
-        val tick = object : Runnable { override fun run() {
-            val pp = player ?: return
-            if (pp.isPlaying && prefs.ytmOfftopic == SB_AUTO) {
-                val pos = pp.currentPosition
-                offtopic.firstOrNull { pos >= it.first && pos < it.second - 500 }?.let { pp.seekTo(it.second) }
-            }
-            main.postDelayed(this, 500)
-        } }
-        main.post(tick)
+        sbWake()
         return p
     }
 
@@ -248,7 +240,7 @@ object MusicSession {
                 val segs = ArrayList<Pair<Long, Long>>()
                 if (a != null) for (k in 0 until a.length()) a.optJSONObject(k)?.let { s ->
                     if (s.optLong("endMs") > s.optLong("startMs")) segs += s.optLong("startMs") to s.optLong("endMs") }
-                main.post { if (token == playToken) offtopic = segs }
+                main.post { if (token == playToken) { offtopic = segs; sbWake() } }
             }
             if (prefs.ytmHistory) runCatching { signer().call(app, "history", id, 0L) }
             runCatching { signer().call(app, "details", id) }.getOrNull()?.let { d -> main.post { if (token == playToken) liked = d.optInt("likeStatus") } }
@@ -321,7 +313,6 @@ object MusicSession {
 
     fun toggle() { val p = player ?: return; if (p.isPlaying) p.pause() else { if (p.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play() } }
     fun seekBy(ms: Long) { val p = player ?: return; p.seekTo((p.currentPosition + ms).coerceIn(0, p.duration.coerceAtLeast(0))) }
-    fun seekTo(ms: Long) { player?.seekTo(ms) }
 
     fun toggleShuffle() { shuffle = !shuffle; prefs.ytmShuffle = shuffle; played.clear(); played += index }
     fun cycleRepeat() {
@@ -335,6 +326,17 @@ object MusicSession {
     }
     /** Song / Video, as YouTube Music's switch: the video track is fetched only while it shows. */
     fun showVideo(on: Boolean) { video = on; applyTracks() }
+    // SponsorBlock: skip "non-music" parts by themselves (when set to). Checks twice a second,
+    // but only while a song with such parts plays; playing again or new parts start it again.
+    private val sbTick = object : Runnable { override fun run() {
+        val pp = player ?: return
+        if (!pp.isPlaying || offtopic.isEmpty() || prefs.ytmOfftopic != SB_AUTO) return
+        val pos = pp.currentPosition
+        offtopic.firstOrNull { pos >= it.first && pos < it.second - 500 }?.let { pp.seekTo(it.second) }
+        main.postDelayed(this, 500)
+    } }
+    fun sbWake() { main.removeCallbacks(sbTick); main.post(sbTick) }
+
     fun skipOfftopic() { val p = player ?: return; offtopic.firstOrNull { p.currentPosition in it.first until it.second }?.let { p.seekTo(it.second) } }
     fun like(what: String) {
         val id = current?.videoId ?: return

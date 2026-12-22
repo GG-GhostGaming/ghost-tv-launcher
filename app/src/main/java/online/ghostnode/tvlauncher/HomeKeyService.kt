@@ -44,7 +44,7 @@ class HomeKeyService : AccessibilityService() {
         super.onServiceConnected()
         running = true
         me = this
-        online.ghostnode.tvlauncher.core.Ghost.init(this)
+        online.ghostnode.tvlauncher.core.Events.start(this)
         HeadsUp.service = this
         remaps = Remaps(this)
         ShizukuKeeper.watch(this)
@@ -59,7 +59,7 @@ class HomeKeyService : AccessibilityService() {
         // The phone companion app (Ghost Remote) connects here.
         RemoteServer.start(this)
         // The a11y service starts at boot even before Home is shown: start the logger as soon as Shizuku is up.
-        rikka.shizuku.Shizuku.addBinderReceivedListenerSticky { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this); kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) }; PowerKey.apply(this) }, 3000) }
+        online.ghostnode.tvlauncher.core.Events.shellReady.watch("HomeKeyService", now = true) { ready -> if (ready) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this); kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) } }, 3000) }
         serviceInfo = serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
             eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_SCROLLED
@@ -103,6 +103,7 @@ class HomeKeyService : AccessibilityService() {
             return
         }
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        event.packageName?.toString()?.let { online.ghostnode.tvlauncher.core.Events.frontApp.set(it) }
         // An app in a Multiview pane opened a new window (a player): put it in its pane quickly.
         if (MultiViewActivity.running && event.packageName != packageName) AppWindows.poke()
         // The Cast screen pushed itself in front of Ghost TV's player (see PlayerActivity.castCameUp).

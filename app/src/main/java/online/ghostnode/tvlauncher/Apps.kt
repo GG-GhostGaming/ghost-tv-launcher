@@ -47,7 +47,6 @@ object Apps {
         return out.sortedBy { it.label.lowercase() }
     }
 
-    fun invalidate() = cache.clear()
 
     /**
      * TV app or phone/tablet app. Google Play only gives an app to TVs if it has a TV launcher

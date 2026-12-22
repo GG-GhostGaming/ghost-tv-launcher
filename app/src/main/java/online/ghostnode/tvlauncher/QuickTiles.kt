@@ -152,9 +152,7 @@ object QuickTiles {
         return start(ctx, i) || (cls != null && start(ctx, Intent(action))) || start(ctx, Intent(Settings.ACTION_SETTINGS))
     }
 
-    private fun shell(cmd: String) = Thread {
-        try { if (ShizukuShell.hasPermission()) ShizukuShell.exec(cmd) } catch (t: Throwable) { Log.w(TAG, cmd, t) }
-    }.apply { isDaemon = true }.start()
+    private fun shell(cmd: String) = online.ghostnode.tvlauncher.core.Shell.async(cmd)
 
     /**
      * Runs a tile. Returns true when the panel should close (something opened

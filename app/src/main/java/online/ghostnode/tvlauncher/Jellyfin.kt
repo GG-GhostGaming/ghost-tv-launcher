@@ -102,9 +102,6 @@ class Jellyfin(private val prefs: Prefs) {
         return found.values.toList()
     }
 
-    fun ping(base: String): String? =
-        call("GET", "/System/Info/Public", base = base.trimEnd('/'))?.let { JSONObject(it).optString("ServerName", "Jellyfin") }
-
     private fun saveAuth(base: String, json: String?): Boolean {
         val o = JSONObject(json ?: return false)
         val token = o.optString("AccessToken"); val user = o.optJSONObject("User") ?: return false
@@ -255,8 +252,6 @@ class Jellyfin(private val prefs: Prefs) {
 
     fun randomVideos(limit: Int = 30) = items(call("GET",
         "/Users/${prefs.jfUserId}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&SortBy=Random&Limit=$limit&Fields=$fields"))
-    fun search(q: String) = items(call("GET",
-        "/Users/${prefs.jfUserId}/Items?Recursive=true&IncludeItemTypes=Movie,Series,Episode&Limit=40&Fields=$fields&SearchTerm=${URLEncoder.encode(q, "UTF-8")}"))
 
     // ---- Images --------------------------------------------------------------
 

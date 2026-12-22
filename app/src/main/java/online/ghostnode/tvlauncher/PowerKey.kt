@@ -1,9 +1,7 @@
 package online.ghostnode.tvlauncher
 
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
@@ -38,8 +36,7 @@ object PowerKey {
 
     private val main = Handler(Looper.getMainLooper())
     private var svc: HomeKeyService? = null
-    private var receiver: BroadcastReceiver? = null
-    private var devListener: InputManager.InputDeviceListener? = null
+    private var watches: List<online.ghostnode.tvlauncher.core.Events.Watch> = emptyList()
     private var down = false
     private var held = false
     /** Remapped right now (as far as we know). */
@@ -49,29 +46,23 @@ object PowerKey {
 
     fun register(s: HomeKeyService) {
         svc = s
-        if (receiver != null) return
-        receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) {
-                if (!enabled(c)) return
-                when (i.action) {
-                    Intent.ACTION_SCREEN_OFF -> release(c)
-                    Intent.ACTION_SCREEN_ON -> { main.removeCallbacks(reapply); main.postDelayed(reapply, 400) }
-                }
-            }
-        }
-        s.registerReceiver(receiver, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) })
-        // The remote reconnecting (or the phone remote appearing) is a new input device.
-        devListener = object : InputManager.InputDeviceListener {
-            override fun onInputDeviceAdded(id: Int) { main.removeCallbacks(reapply); main.postDelayed(reapply, 1500) }
-            override fun onInputDeviceRemoved(id: Int) {}
-            override fun onInputDeviceChanged(id: Int) {}
-        }
-        s.getSystemService(InputManager::class.java)?.registerInputDeviceListener(devListener, main)
+        if (watches.isNotEmpty()) return
+        val ev = online.ghostnode.tvlauncher.core.Events
+        ev.start(s)
+        watches = listOf(
+            ev.screenOn.watch("PowerKey") { on ->
+                if (!enabled(s)) return@watch
+                if (on) { main.removeCallbacks(reapply); main.postDelayed(reapply, 400) } else release(s)
+            },
+            // The remote reconnecting (or the phone remote appearing) is a new input device.
+            ev.inputAdded.watch("PowerKey") { main.removeCallbacks(reapply); main.postDelayed(reapply, 1500) },
+            // Shizuku coming up (after boot, or after it restarted): remap again.
+            ev.shellReady.watch("PowerKey", now = true) { ready -> if (ready) { main.removeCallbacks(reapply); main.postDelayed(reapply, 3000) } },
+        )
     }
 
     fun unregister(s: HomeKeyService) {
-        receiver?.let { runCatching { s.unregisterReceiver(it) } }; receiver = null
-        devListener?.let { l -> runCatching { s.getSystemService(InputManager::class.java)?.unregisterInputDeviceListener(l) } }; devListener = null
+        watches.forEach { it.stop() }; watches = emptyList()
         // Without the service nobody would turn the TV off: give the button back.
         release(s)
         svc = null

@@ -94,6 +94,8 @@ object AgentBadge {
             // (adb test hook: play the sleep or wake animation without sleeping.)
             i.getStringExtra("powertest")?.let { PowerAnim.test(it) }
             //   --es remote phones|forget   paired phone remotes
+            //   --es events dump                      every hub signal, its value and who watches it
+            i.getStringExtra("events")?.let { Log.i("GhostAgent", "events:\n" + online.ghostnode.tvlauncher.core.Events.dump()) }
             i.getStringExtra("remote")?.let { k -> if (k == "forget") RemoteServer.forgetPhones(c); Log.i("GhostAgent", "remote phones: " + RemoteServer.phones(c).values) }
             //   --es powerkey apply|release|status   the remote's power button through Ghost TV
             i.getStringExtra("powerkey")?.let { k ->

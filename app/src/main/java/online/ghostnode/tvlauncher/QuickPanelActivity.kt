@@ -191,7 +191,6 @@ private fun QuickPanel(prefs: Prefs, closing: Boolean, onClose: () -> Unit, onCl
 @Composable
 private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit>, onClose: () -> Unit, onLaunched: () -> Unit) {
     val ctx = LocalContext.current
-    val accent = LocalAccent.current
     val cols = if (prefs.qsWide) 3 else 2
 
     // Home Assistant tiles show only while that device is allowed in the panel (Settings › Smart home);
