@@ -347,3 +347,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 227: the focus ring fades smoothly at its faint end (its steps are now a share of its brightness, not all the same size).
 - Build 228: coming back to a video no longer freezes the picture while the sound plays (the seek that restarts the decoder was skipped by ExoPlayer). Phone remote: drag buttons anywhere, take them off or put them back; colours like Settings › Appearance or the same as the TV; the TV's apps to open, and hold one to make it a button.
 - Build 229: Multiview keeps the screen on, so the screensaver (Settings › Screensaver & sleep) never covers a console, a PC or a video in a pane.
+- Build 230: "Preview now" and the quick panel's Screensaver button start the screensaver again (the system's own shortcut does nothing on this TV).

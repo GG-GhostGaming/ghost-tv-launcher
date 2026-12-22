@@ -227,5 +227,6 @@ object SystemActions {
         prefs.powerOriginal = ""
     }
 
-    fun startScreensaverNow() = shell("am start -n com.android.systemui/.Somnambulator || cmd dreams start-dreaming 2>/dev/null")
+    /** IDreamManager.dream(): the system's own shortcut (Somnambulator) opens and closes without starting it on this TV. */
+    fun startScreensaverNow() = shell("service call dreams 1")
 }
