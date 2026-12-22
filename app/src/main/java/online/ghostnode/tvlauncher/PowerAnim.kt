@@ -70,7 +70,7 @@ object PowerAnim {
 
     /** Ghost TV putting the TV to sleep: the animation first (when on and possible), then [sleep]. */
     fun sleepThen(ctx: Context, sleep: () -> Unit) {
-        if (!enabled(ctx) || svc == null) { sleep(); return }
+        if (!enabled(ctx) || svc == null) { kotlin.concurrent.thread { sleep() }; return }
         main.post {
             play(SLEEP_BAND, SLEEP_WHITE, endBlack = true) { Log.i(TAG, "sleep animation done"); kotlin.concurrent.thread { sleep() } }
         }

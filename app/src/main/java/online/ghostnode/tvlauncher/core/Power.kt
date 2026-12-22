@@ -2,7 +2,7 @@ package online.ghostnode.tvlauncher.core
 
 import android.os.PowerManager
 import android.os.SystemClock
-import online.ghostnode.tvlauncher.PowerAnim
+import online.ghostnode.tvlauncher.PowerKey
 
 /** The TV's power: on or off, wake, sleep (with Ghost TV's sleep animation), restart. */
 object Power {
@@ -21,7 +21,7 @@ object Power {
     }
 
     /** Sleep animation (when on in Settings), then off. */
-    fun sleep() = PowerAnim.sleepThen(Ghost.app) { Shell.run("input keyevent KEYCODE_SLEEP") }
+    fun sleep() = PowerKey.sleep(Ghost.app)
 
     fun restart() = Shell.async("svc power reboot")
 

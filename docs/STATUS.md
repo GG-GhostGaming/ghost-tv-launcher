@@ -340,3 +340,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 220: Quick Share while the TV is off: only a remembered phone wakes it; anyone else is declined and the TV stays off.
 - Build 221: under the hood: one hub (core.Events) watches the screen, Shizuku, input devices, the app in front and connected phones, and tells the parts that subscribed; the phone-remote updater and YouTube Music's sponsor-skip check sleep when idle; unused code removed. Nothing on screen changes.
 - Build 222: "Reachable while the TV is off" (Settings › Quick Share, on): Ghost TV is exempt from the TV's low power standby, so allowed phones can share to it and the phone remote can reach it while the TV sleeps.
+- Build 223: the physical remote's power button plays the sleep animation too: TCL's remote sends power over IR only, so the remap now covers the TV's IR receiver (off again before every sleep; the button on the TV itself is never touched).

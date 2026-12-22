@@ -213,7 +213,7 @@ class SleepReceiver : BroadcastReceiver() {
                 repeat(20) { if (ShizukuShell.hasPermission()) return@repeat; Thread.sleep(250) }
                 if (ShizukuShell.hasPermission()) {
                     val gate = java.util.concurrent.CountDownLatch(1)
-                    PowerAnim.sleepThen(ctx) { ShizukuShell.exec("input keyevent KEYCODE_SLEEP"); gate.countDown() }
+                    PowerAnim.sleepThen(ctx) { PowerKey.sleepNow(ctx); gate.countDown() }
                     gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
                 } else Log.w("GhostPanel", "sleep timer: Shizuku not available")
             } catch (t: Throwable) { Log.w("GhostPanel", "sleep timer", t) }

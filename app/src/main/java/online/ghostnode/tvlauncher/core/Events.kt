@@ -29,6 +29,9 @@ object Events {
 
     /** The screen is on (the TV is awake). */
     val screenOn = Signal("screenOn", true)
+    /** The TV is really awake, straight from the power manager: TCL can send the screen-on
+     *  broadcast (so [screenOn]) seconds late; the display changing tells at once. */
+    val awake = Signal("awake", true)
     /** Shizuku is up and Ghost TV may use it, so [Shell] works. */
     val shellReady = Signal("shellReady", false)
     /** The app in front (its package), from the accessibility service. */
@@ -95,11 +98,17 @@ object Events {
         screenOn.set(app.getSystemService(PowerManager::class.java)?.isInteractive != false)
         app.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) = when (i.action) {
-                Intent.ACTION_SCREEN_ON -> screenOn.set(true)
-                Intent.ACTION_SCREEN_OFF -> screenOn.set(false)
+                Intent.ACTION_SCREEN_ON -> { screenOn.set(true); checkAwake(app) }
+                Intent.ACTION_SCREEN_OFF -> { screenOn.set(false); checkAwake(app) }
                 else -> {}
             }
         }, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) })
+        checkAwake(app)
+        app.getSystemService(android.hardware.display.DisplayManager::class.java)?.registerDisplayListener(object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(id: Int) {}
+            override fun onDisplayRemoved(id: Int) {}
+            override fun onDisplayChanged(id: Int) = checkAwake(app)
+        }, main)
         app.getSystemService(InputManager::class.java)?.registerInputDeviceListener(object : InputManager.InputDeviceListener {
             override fun onInputDeviceAdded(id: Int) = inputAdded.set(inputAdded.value + 1)
             override fun onInputDeviceRemoved(id: Int) {}
@@ -112,6 +121,8 @@ object Events {
         Log.i(TAG, "watching the TV")
     }
 
+    private fun checkAwake(app: Context) { awake.set(app.getSystemService(PowerManager::class.java)?.isInteractive != false) }
+
     /** Every signal, its value and who watches it (for the log and adb checks). */
-    fun dump() = listOf(screenOn, shellReady, frontApp, phones, inputAdded).joinToString("\n")
+    fun dump() = listOf(screenOn, awake, shellReady, frontApp, phones, inputAdded).joinToString("\n")
 }

@@ -50,7 +50,7 @@ once with the current value. Background loops wait on a signal instead of waking
 (`Events.phones.await { it > 0 }`). `adb shell am broadcast -a online.ghostnode.tvlauncher.AGENT
 -p online.ghostnode.tvlauncher --es events dump` logs every signal and who watches it (tag GhostAgent).
 
-Subscribed today: PowerAnim and PowerKey (screen), PowerKey (input devices, shell), the
+Subscribed today: PowerAnim (screen), PowerKey (awake, input devices, shell), the
 accessibility service (shell: logger and power settings), the phone remote (phones).
 
 ## Where the rest lives (by area)
