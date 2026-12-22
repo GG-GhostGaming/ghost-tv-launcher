@@ -116,7 +116,7 @@ object Voice {
                 while (talking) {
                     val n = rec.read(b, 0, b.size)
                     if (n <= 0) { Log.w(TAG, "microphone: $n"); break }
-                    sound.offer(b.copyOf(n))
+                    sound.offer(b.copyOf(n and 1.inv()))   // whole samples only
                     var sum = 0.0
                     for (i in 0 until n - 1 step 2) { val v = ((b[i + 1].toInt() shl 8) or (b[i].toInt() and 255)).toDouble(); sum += v * v }
                     val loud = sqrt(sum / (n / 2)); floor = minOf(floor, loud)
@@ -163,24 +163,26 @@ object Voice {
                     synchronized(Voice) { if (now === this) state.value = State.Listening }
                     sender = thread(name = "voice-send", isDaemon = true) { runCatching { stream(l, id) }.onFailure { Log.w(TAG, "sending", it) }; talking = false }
                 } }
-                if (m.sub(32) != null) { Log.i(TAG, "the TV has heard enough"); talking = false }
+                if (m.has(31)) { Log.i(TAG, "the TV has heard enough"); talking = false }
             }
         }
 
-        /** In pieces of half a second: the TV refuses smaller ones. */
+        /**
+         * The sound itself, bare: the TV hands every byte of field 31 to the assistant. (Descriptions
+         * of this protocol wrap it with the session's number; those 5 extra bytes shift the 16-bit
+         * samples by one byte, and all of it turns into noise.)
+         */
         private fun stream(l: Link, id: Long) {
-            val piece = ByteArrayOutputStream(); var total = 0
-            fun out(b: ByteArray) { total += b.size; l.send(Proto().sub(31, Proto().num(1, id).bytes(2, b))) }
+            var total = 0; var loudest = 0
             while (true) {
                 val b = sound.take()
                 if (b.isEmpty()) break
-                piece.write(b)
-                val all = piece.toByteArray()
-                if (all.size >= 8192) { out(all.copyOf(8192)); piece.reset(); piece.write(all, 8192, all.size - 8192) }
+                l.send(Proto().bytes(31, b)); total += b.size
+                for (i in 0 until b.size - 1 step 2) loudest = maxOf(loudest, kotlin.math.abs((b[i + 1].toInt() shl 8) or (b[i].toInt() and 255)))
             }
-            if (piece.size() > 0) out(piece.toByteArray().copyOf(8192))
             l.send(Proto().sub(32, Proto().num(1, id)))
-            Log.i(TAG, "sent ${total / (RATE * 2 / 1000)} ms of sound")
+            Log.i(TAG, "sent ${total / (RATE * 2 / 1000)} ms of sound, loudest $loudest")
+            if (total > 0 && loudest == 0) said.tryEmit("The phone's microphone gave no sound. Is another app using it, or is it turned off in the quick settings?")
         }
     }
 
@@ -326,6 +328,7 @@ object Voice {
                 }
             }
             fun num(f: Int) = nums[f]
+            fun has(f: Int) = f in parts
             fun sub(f: Int) = parts[f]?.let { In(it) }
         }
     }
