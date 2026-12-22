@@ -192,6 +192,27 @@ object QuickShare {
     // ---- What a share does ----------------------------------------------------------------
 
     private val ui = Handler(Looper.getMainLooper())
+    /**
+     * A share arriving while the TV is off: wake it (as the remote's power button would) and
+     * wait for the screen, so the prompt can be seen and the video / link opens on a screen
+     * that's on. Android doesn't start activities for a sleeping TV. Runs on the share's thread.
+     */
+    private fun wakeForShare() {
+        val pm = app.getSystemService(android.os.PowerManager::class.java) ?: return
+        if (pm.isInteractive) return
+        Log.i(TAG, "share while the TV is off: waking it")
+        val viaShell = runCatching { ShizukuShell.isRunning() && ShizukuShell.hasPermission() && ShizukuShell.exec("input keyevent KEYCODE_WAKEUP").code == 0 }.getOrDefault(false)
+        if (!viaShell) runCatching {
+            @Suppress("DEPRECATION")
+            pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "ghost:share").acquire(5000)
+        }
+        val until = android.os.SystemClock.uptimeMillis() + 10_000
+        while (!pm.isInteractive && android.os.SystemClock.uptimeMillis() < until) Thread.sleep(100)
+        // Home comes back up first; opening on top of it right away can be lost in the wake-up.
+        Thread.sleep(1500)
+        Log.i(TAG, "awake for the share: ${pm.isInteractive}")
+    }
+
     private fun toast(s: String) = ui.post { android.widget.Toast.makeText(app, s, android.widget.Toast.LENGTH_LONG).show() }
 
     private fun handleText(text: String, from: String) {
@@ -395,6 +416,7 @@ object QuickShare {
                 fileMetas.isNotEmpty() -> "${fileMetas.size} files"
                 else -> { reject(4); return }
             }
+            wakeForShare()
             val answer = ask(from, what, pin)
             if (answer == 0) { Log.i(TAG, "declined $what from $from"); reject(2); return }
             if (texts.isNotEmpty()) textPayload = texts[0].long(4)
