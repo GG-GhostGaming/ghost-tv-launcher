@@ -10,6 +10,7 @@ import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -34,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,12 +55,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        TvLink.init(this)
+        enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(0), androidx.activity.SystemBarStyle.dark(0))
+        TvLink.init(this); Look.init(this); RemoteLayout.init(this)
         if (Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
-            val dark = darkColorScheme(primary = Color(0xFF8AB4FF), background = Color.Black, surface = Color(0xFF121212))
-            val scheme = if (Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(this).copy(background = Color.Black) else dark
-            MaterialTheme(colorScheme = scheme) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { RemoteScreen() } }
+            GhostRemoteTheme { RemoteScreen() }
         }
     }
 
@@ -83,6 +84,32 @@ private fun RemoteScreen() {
         r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { TvLink.ask(it) }
     }
     LaunchedEffect(Unit) { TvLink.input.collect { showKeyboard = true } }
+    // "" the remote, "look" its colours, "edit" its buttons being moved.
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    when (page) { "look" -> { LookPage { page = "" }; return }; "edit" -> { EditPage { page = "" }; return } }
+
+    fun press(id: String) {
+        when (id) {
+            "panel" -> TvLink.open("quickpanel"); "input" -> TvLink.open("inputs"); "tv" -> TvLink.open("tv"); "settings" -> TvLink.open("settings")
+            "keyboard" -> showKeyboard = !showKeyboard
+            "123" -> showNumbers = !showNumbers
+            "clip" -> {
+                val t = ctx.getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                if (t.isNullOrEmpty()) Toast.makeText(ctx, "The clipboard is empty", Toast.LENGTH_SHORT).show()
+                else { TvLink.clip(t); Toast.makeText(ctx, "Sent to the TV's clipboard", Toast.LENGTH_SHORT).show() }
+            }
+            // Listens on the phone, then asks on the TV. No speech app: the TV's own assistant.
+            "voice" -> runCatching { listen.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask the TV")) }.onFailure { TvLink.open("voice") }
+            else -> if (id.startsWith("app:")) TvLink.launch(id.removePrefix("app:")) else TvLink.key(id)
+        }
+    }
+    fun hold(id: String): (() -> Unit)? = when (id) {
+        "back", "home" -> ({ TvLink.key(id, long = true) })
+        "voice" -> ({ TvLink.open("voice") })
+        else -> null
+    }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -99,56 +126,25 @@ private fun RemoteScreen() {
             }
             IconButton({ showSettings = !showSettings }) { Icon(Icons.Rounded.Settings, "Settings") }
         }
-        if (showSettings) SettingsCard()
+        if (showSettings) SettingsCard(onLook = { page = "look" }, onEdit = { page = "edit" })
         if (status is Status.NeedCode || status is Status.BadCode) PairCard(status is Status.BadCode)
-        Spacer(Modifier.height(12.dp))
-        media?.let { MediaCard(it) }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Btn(Icons.Rounded.PowerSettingsNew, "Power") { TvLink.key("power") }
-            Btn(Icons.Rounded.Tune, "Quick panel") { TvLink.open("quickpanel") }
-            Btn(Icons.Rounded.Keyboard, "Keyboard") { showKeyboard = !showKeyboard }
-            Btn(Icons.Rounded.ContentPaste, "Send clipboard") {
-                val t = ctx.getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
-                if (t.isNullOrEmpty()) Toast.makeText(ctx, "The clipboard is empty", Toast.LENGTH_SHORT).show()
-                else { TvLink.clip(t); Toast.makeText(ctx, "Sent to the TV's clipboard", Toast.LENGTH_SHORT).show() }
+        // A text field on the TV opened the keyboard, and its button isn't on the remote.
+        if (showKeyboard && "keyboard" !in RemoteLayout) { Spacer(Modifier.height(12.dp)); KeyboardCard() }
+        RemoteLayout.rows.forEach { line -> key(line.first()) {
+            when (line[0]) {
+                "#media" -> media?.let { Spacer(Modifier.height(14.dp)); MediaCard(it) }
+                "#pad" -> { Spacer(Modifier.height(20.dp)); DPad(); Spacer(Modifier.height(6.dp)) }
+                "#apps" -> { Spacer(Modifier.height(14.dp)); AppsCard() }
+                else -> {
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        line.forEach { id -> key(id) { Btn(id, repeat = id in setOf("volup", "voldown", "chup", "chdown", "rew", "ff"), onLong = hold(id)) { press(id) } } }
+                    }
+                    if (showNumbers && "123" in line) { Spacer(Modifier.height(12.dp)); NumbersCard() }
+                    if (showKeyboard && "keyboard" in line) { Spacer(Modifier.height(12.dp)); KeyboardCard() }
+                }
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Btn(Icons.AutoMirrored.Rounded.Input, "Input") { TvLink.open("inputs") }
-            Btn(Icons.Rounded.Mic, "Voice", onLong = { TvLink.open("voice") }) {
-                // Listens on the phone, then asks on the TV. No speech app: the TV's own assistant.
-                runCatching { listen.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask the TV")) }.onFailure { TvLink.open("voice") }
-            }
-            Btn(Icons.Rounded.LiveTv, "TV") { TvLink.open("tv") }
-            Btn(Icons.Rounded.Dialpad, "123") { showNumbers = !showNumbers }
-        }
-        if (showNumbers) { Spacer(Modifier.height(12.dp)); NumbersCard() }
-        if (showKeyboard) { Spacer(Modifier.height(12.dp)); KeyboardCard() }
-        Spacer(Modifier.height(20.dp))
-        DPad()
-        Spacer(Modifier.height(20.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Btn(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onLong = { TvLink.key("back", long = true) }) { TvLink.key("back") }
-            Btn(Icons.Rounded.Home, "Home", onLong = { TvLink.key("home", long = true) }) { TvLink.key("home") }
-            Btn(Icons.Rounded.Menu, "Menu") { TvLink.key("menu") }
-            Btn(Icons.Rounded.Info, "Info") { TvLink.key("info") }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Btn(Icons.AutoMirrored.Rounded.VolumeDown, "Volume down", repeat = true) { TvLink.key("voldown") }
-            Btn(Icons.AutoMirrored.Rounded.VolumeOff, "Mute") { TvLink.key("mute") }
-            Btn(Icons.AutoMirrored.Rounded.VolumeUp, "Volume up", repeat = true) { TvLink.key("volup") }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Btn(Icons.Rounded.KeyboardArrowDown, "Channel down", repeat = true) { TvLink.key("chdown") }
-            Btn(Icons.Rounded.GridView, "Guide") { TvLink.key("guide") }
-            Btn(Icons.Rounded.KeyboardArrowUp, "Channel up", repeat = true) { TvLink.key("chup") }
-        }
+        } }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -176,12 +172,17 @@ private fun NumbersCard() {
 }
 
 @Composable
-private fun SettingsCard() {
+private fun SettingsCard(onLook: () -> Unit, onEdit: () -> Unit) {
     val ctx = LocalContext.current
     var bg by remember { mutableStateOf(TvLink.background) }
     var host by remember { mutableStateOf(TvLink.manualHost) }
     Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(Modifier.padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilledTonalButton(onEdit, Modifier.weight(1f)) { Icon(Icons.Rounded.OpenWith, null); Spacer(Modifier.width(8.dp)); Text("Move buttons") }
+                FilledTonalButton(onLook, Modifier.weight(1f)) { Icon(Icons.Rounded.Palette, null); Spacer(Modifier.width(8.dp)); Text("Look") }
+            }
+            Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Media controls when closed")
@@ -280,7 +281,7 @@ private fun fmt(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d
 
 @Composable
 private fun DPad() {
-    val size = 260.dp
+    val size = (260 * Look.size / 100f).dp
     Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
         PadKey(Icons.Rounded.KeyboardArrowUp, "Up", "up", Modifier.align(Alignment.TopCenter).padding(top = 10.dp))
         PadKey(Icons.Rounded.KeyboardArrowDown, "Down", "down", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
@@ -295,28 +296,56 @@ private fun DPad() {
 @Composable
 private fun PadKey(icon: ImageVector, label: String, k: String, m: Modifier) {
     Box(m.size(72.dp).clip(CircleShape).pressable(onTap = { TvLink.key(k) }, repeat = true), contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(44.dp))
+        Icon(icon, label, Modifier.size(44.dp), tint = onButton())
     }
 }
 
+/** Text and icons on a button: black on a light one. */
 @Composable
-private fun Btn(icon: ImageVector, label: String, repeat: Boolean = false, onLong: (() -> Unit)? = null, onTap: () -> Unit) {
+fun onButton(): Color = if (MaterialTheme.colorScheme.surfaceVariant.luminance() > 0.45f) Color.Black else Color.White
+
+/** A button's name; an app's own for "app:<package>". */
+@Composable
+fun labelOf(id: String): String {
+    val apps by TvLink.apps.collectAsState()
+    return keyById[id]?.label ?: apps.firstOrNull { "app:${it.pkg}" == id }?.name ?: "App"
+}
+
+/** A button's icon, or its app's picture. */
+@Composable
+fun Face(id: String, tint: Color) {
+    val k = keyById[id]
+    if (k != null) { Icon(k.icon, k.label, tint = tint); return }
+    val pic = TvLink.icons[id.removePrefix("app:")]
+    if (pic != null) Image(pic.asImageBitmap(), labelOf(id), Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    else Text(labelOf(id).take(1), color = tint, style = MaterialTheme.typography.titleLarge)
+}
+
+@Composable
+private fun Btn(id: String, repeat: Boolean = false, onLong: (() -> Unit)? = null, onTap: () -> Unit) {
+    var down by remember { mutableStateOf(false) }
+    val size = (58 * Look.size / 100f).dp
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(58.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-            .pressable(onTap = onTap, onLong = onLong, repeat = repeat), contentAlignment = Alignment.Center) { Icon(icon, label) }
-        Text(label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+        val hi = Look.nowHighlight
+        Box(Modifier.size(size).clip(Look.buttonShape).background(if (down) hi else MaterialTheme.colorScheme.surfaceVariant)
+            .pressable(onTap = onTap, onLong = onLong, repeat = repeat, onDown = { down = it }), contentAlignment = Alignment.Center) {
+            Face(id, if (down) (if (hi.luminance() > 0.45f) Color.Black else Color.White) else onButton())
+        }
+        if (Look.labels) Text(labelOf(id), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp).widthIn(max = maxOf(size, 76.dp)))
     }
 }
 
 /** Tap; hold = [onLong] (once) or, with [repeat], the tap again every 120 ms like a held remote button. */
 @Composable
-private fun Modifier.pressable(onTap: () -> Unit, onLong: (() -> Unit)? = null, repeat: Boolean = false): Modifier {
+private fun Modifier.pressable(onTap: () -> Unit, onLong: (() -> Unit)? = null, repeat: Boolean = false, onDown: (Boolean) -> Unit = {}): Modifier {
     val haptic = LocalHapticFeedback.current
     val tap by rememberUpdatedState(onTap); val long by rememberUpdatedState(onLong)
     return pointerInput(repeat) {
         detectTapGestures(onPress = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             var fired = false
+            onDown(true)
             coroutineScope {
                 val job = launch {
                     delay(450)
@@ -324,7 +353,7 @@ private fun Modifier.pressable(onTap: () -> Unit, onLong: (() -> Unit)? = null, 
                     else long?.let { fired = true; haptic.performHapticFeedback(HapticFeedbackType.LongPress); it() }
                 }
                 val released = tryAwaitRelease()
-                job.cancel()
+                job.cancel(); onDown(false)
                 if (released && !fired) tap()
             }
         })

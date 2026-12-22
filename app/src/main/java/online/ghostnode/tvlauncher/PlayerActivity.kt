@@ -783,7 +783,10 @@ class PlayerActivity : ComponentActivity() {
                 if (behind || isFinishing || isDestroyed) return@postDelayed
                 Log.i(TAG, "picture back at ${player.currentPosition}ms, after ${wait}ms")
                 videoView?.player = player
-                player.seekTo(player.currentPosition)   // a new decoder starts at a whole picture
+                // A new decoder must start at a whole picture, so seek; and a little back, because
+                // ExoPlayer skips a seek to where it already is. (Skipped, the picture stood still
+                // up to 15 s, until the video's next whole picture, with the sound going on.)
+                player.currentPosition.let { if (it > 0) player.seekTo((it - 50).coerceAtLeast(0)) }
                 if (holdForFrame) armFrameTimeout()
             }, wait)
         }, 100)

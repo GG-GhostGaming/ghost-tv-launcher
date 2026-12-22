@@ -157,6 +157,30 @@ object RemoteServer {
                         "tv" -> Remaps.perform(app, Remaps(app).get(HomeKeyService.KEY_TV) ?: "sys:multiview")
                     }
                 }
+                // Ghost TV's colours, for a remote that follows them.
+                "look" -> Prefs(app).let { p -> send(JSONObject().put("t", "look").put("accent", p.accent).put("highlight", p.highlight).put("glow", p.glowColor).put("bg", p.bgStyle)) }
+                // The apps on Home (its order, hidden ones left out), their pictures, and opening one.
+                "apps" -> thread(isDaemon = true) { runCatching {
+                    val list = org.json.JSONArray()
+                    for (a in homeApps()) list.put(JSONObject().put("p", a.pkg).put("n", a.label)
+                        .put("v", runCatching { app.packageManager.getPackageInfo(a.pkg, 0).lastUpdateTime }.getOrDefault(0L)))
+                    send(JSONObject().put("t", "apps").put("list", list))
+                }.onFailure { Log.w(TAG, "apps", it) } }
+                "icons" -> m.optJSONArray("p")?.let { want -> thread(isDaemon = true) { runCatching {
+                    val pkgs = (0 until want.length()).map { want.getString(it) }.toSet()
+                    for (a in homeApps()) if (a.pkg in pkgs) {
+                        val o = java.io.ByteArrayOutputStream()
+                        (a.banner ?: a.icon).asAndroidBitmap().compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, o)
+                        if (!send(JSONObject().put("t", "icon").put("p", a.pkg).put("img", Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP)))) break
+                    }
+                }.onFailure { Log.w(TAG, "icons", it) } } }
+                "launch" -> m.optString("p").let { pkg -> thread(isDaemon = true) {
+                    if (homeApps().any { it.pkg == pkg }) {
+                        online.ghostnode.tvlauncher.core.Power.wakeAndWait()
+                        val ok = online.ghostnode.tvlauncher.core.Open.app(pkg)
+                        Log.i(TAG, "$name opened $pkg: $ok")
+                    }
+                } }
                 // Spoken on the phone, asked on the TV.
                 "ask" -> m.optString("text").take(500).let { q -> if (q.isNotBlank()) ui.post { SystemActions.askGemini(app, q) } }
                 "ping" -> send(JSONObject().put("t", "pong"))
@@ -172,6 +196,8 @@ object RemoteServer {
             Log.i(TAG, "$name connected")
         }
     }
+
+    private fun homeApps() = synchronized(Apps) { Apps.ordered(Apps.load(app), Prefs(app)) }
 
     // ---- Clipboard ------------------------------------------------------------------------
 
