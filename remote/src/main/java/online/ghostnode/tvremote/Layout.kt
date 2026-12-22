@@ -1,39 +1,17 @@
 package online.ghostnode.tvremote
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import org.json.JSONArray
 import kotlin.math.roundToInt
 
@@ -57,180 +35,194 @@ val keys: List<Key> = listOf(
 )
 val keyById = keys.associateBy { it.id }
 
-/** The wide parts, each on a line of its own. */
+/** The big parts. */
 val blocks = mapOf("#media" to "Now playing", "#pad" to "Arrows and OK", "#apps" to "TV apps")
 
-/** What's on the remote: lines of up to [MAX] buttons ("app:<package>" opens an app), or one wide part. */
+/** One part of the remote on the grid: where, and how many squares wide and high. "gap:<n>" is a spacer. */
+data class Cell(val id: String, val x: Int, val y: Int, val w: Int, val h: Int) {
+    val r get() = x + w
+    val b get() = y + h
+    val gap get() = id.startsWith("gap:")
+    val button get() = !gap && id !in blocks
+    fun hits(o: Cell) = x < o.r && o.x < r && y < o.b && o.y < b
+    fun sharesRows(o: Cell) = y < o.b && o.y < b
+}
+
+/** What's on the remote, on a grid [COLS] squares wide ("app:<package>" opens an app). */
 object RemoteLayout {
-    const val MAX = 5
+    const val COLS = 24
     private val standard = listOf(listOf("#media"), listOf("power", "panel", "keyboard", "clip"), listOf("input", "voice", "tv", "123"), listOf("#pad"),
         listOf("back", "home", "menu", "info"), listOf("voldown", "mute", "volup"), listOf("#apps"), listOf("chdown", "guide", "chup"))
     private lateinit var app: Context
     private val p by lazy { app.getSharedPreferences("layout", Context.MODE_PRIVATE) }
-    var rows by mutableStateOf(standard); private set
+    var cells by mutableStateOf(fromRows(standard)); private set
 
     fun init(ctx: Context) {
         app = ctx.applicationContext
-        p.getString("rows", null)?.let { s -> runCatching {
+        val grid = p.getString("grid", null)?.let { s -> runCatching {
             val a = JSONArray(s)
-            clean((0 until a.length()).map { r -> a.getJSONArray(r).let { l -> (0 until l.length()).map { l.getString(it) } } })
-        }.getOrNull()?.let { rows = it } }
+            clean((0 until a.length()).map { a.getJSONArray(it) }.map { Cell(it.getString(0), it.getInt(1), it.getInt(2), it.getInt(3), it.getInt(4)) })
+        }.getOrNull() }
+        // Before the grid it was lines of buttons: the same lines, on the grid.
+        cells = grid ?: p.getString("rows", null)?.let { s -> runCatching {
+            val a = JSONArray(s)
+            clean(fromRows((0 until a.length()).map { r -> a.getJSONArray(r).let { l -> (0 until l.length()).map { l.getString(it) } } }))
+        }.getOrNull() } ?: fromRows(standard)
     }
 
-    /** Known things only, each once, wide parts alone, no empty lines. */
-    private fun clean(r: List<List<String>>): List<List<String>> {
+    private fun size(id: String) = when (id) { "#media" -> 24 to 14; "#pad" -> 16 to 16; "#apps" -> 24 to 11; else -> 4 to 5 }
+
+    private fun fromRows(rows: List<List<String>>): List<Cell> {
+        var y = 0
+        return rows.filter { it.isNotEmpty() }.flatMap { l ->
+            val (w, h) = size(l[0]); val at = y; y += h + 1
+            if (l[0] in blocks) listOf(Cell(l[0], (COLS - w) / 2, at, w, h))
+            else l.take(5).mapIndexed { i, id -> Cell(id, when (l.size) { 1 -> 10; 2 -> 6 + 8 * i; 3 -> 2 + 8 * i; 4 -> 1 + 6 * i; else -> 2 + 4 * i }, at, 4, 5) }
+        }
+    }
+
+    /** The size a part can have. Now playing and the apps are as high as what's in them; the arrows stay round. */
+    fun limit(c: Cell): Cell {
+        val s = when {
+            c.id == "#media" || c.id == "#apps" -> c.copy(w = c.w.coerceIn(14, COLS), h = size(c.id).second)
+            c.id == "#pad" -> c.w.coerceIn(10, COLS).let { c.copy(w = it, h = it) }
+            c.gap -> c.copy(w = c.w.coerceIn(1, COLS), h = c.h.coerceIn(1, 40))
+            else -> c.copy(w = c.w.coerceIn(3, COLS), h = c.h.coerceIn(3, 16))
+        }
+        return s.copy(x = s.x.coerceIn(0, COLS - s.w), y = s.y.coerceIn(0, 2000))
+    }
+
+    /** Known things only, each once, none over another. */
+    private fun clean(l: List<Cell>): List<Cell> {
         val seen = HashSet<String>()
-        return r.map { l -> l.filter { (it in keyById || it in blocks || it.startsWith("app:")) && seen.add(it) } }.filter { it.isNotEmpty() }
+        return l.filter { (it.id in keyById || it.id in blocks || it.id.startsWith("app:") || it.gap) && seen.add(it.id) }.map { limit(it) }.apart()
     }
 
-    fun set(r: List<List<String>>) {
-        rows = clean(r)
-        p.edit().putString("rows", JSONArray(rows.map { JSONArray(it) }).toString()).apply()
+    private fun List<Cell>.apart(first: List<Cell> = emptyList()): List<Cell> {
+        val out = ArrayList(first)
+        sortedWith(compareBy({ it.y }, { it.x })).forEach { out += below(it, out) }
+        return out
     }
-    fun reset() { rows = standard; p.edit().clear().apply() }
 
-    operator fun contains(id: String) = rows.any { id in it }
-    fun remove(id: String) = set(rows.map { it - id })
-    /** On the last line of buttons when there's room, else a new line at the end. */
-    fun add(id: String) {
-        val last = rows.lastOrNull()
-        set(if (id !in blocks && last != null && last.size < 4 && last[0] !in blocks) rows.dropLast(1) + listOf(last + id) else rows + listOf(listOf(id)))
+    /** [c], moved down until it's free of all of [taken]. */
+    private fun below(c: Cell, taken: List<Cell>): Cell {
+        var n = c
+        while (true) n = n.copy(y = taken.filter { it.hits(n) }.maxOfOrNull { it.b } ?: return n)
     }
-    fun move(id: String, to: Spot) {
-        val target = rows.toMutableList()
-        if (to.at < 0) target.add(to.row.coerceIn(0, target.size), listOf(MOVED))
-        else target[to.row] = (target[to.row] - id).toMutableList().also { it.add(to.at.coerceIn(0, it.size), MOVED) }
-        set(target.map { l -> l.filter { it != id }.map { if (it == MOVED) id else it } })
-    }
-    private const val MOVED = "*"
-}
 
-/** Where a dragged part would land: place [at] in line [row], or (at = -1) a new line before [row]. */
-data class Spot(val row: Int, val at: Int, val from: Offset, val to: Offset)
-
-/** The remote laid out for moving: hold and drag, x to take off, tap below to put back. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun EditPage(onClose: () -> Unit) {
-    BackHandler { onClose() }
-    val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    val scroll = rememberScrollState()
-    val rows = RemoteLayout.rows
-    val spots = remember { HashMap<String, LayoutCoordinates>() }   // each part, and "row:<n>"
-    var content by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var held by remember { mutableStateOf<String?>(null) }
-    var finger by remember { mutableStateOf(Offset.Zero) }
-    var view by remember { mutableIntStateOf(0) }
-
-    fun place(k: String): Rect? {
-        val c = content?.takeIf { it.isAttached } ?: return null
-        return spots[k]?.takeIf { it.isAttached }?.let { c.localBoundingBoxOf(it, clipBounds = false) }
-    }
-    fun target(): Spot? {
-        val id = held ?: return null
-        val now = RemoteLayout.rows
-        val at = now.indices.map { place("row:$it") ?: return null }
-        if (id !in blocks) now.forEachIndexed { r, l ->
-            val b = at[r]; val inset = b.height * 0.12f
-            if (l[0] !in blocks && finger.y in (b.top + inset)..(b.bottom - inset)) {
-                val others = l - id
-                if (others.size >= RemoteLayout.MAX) return null
-                val places = others.mapNotNull { place(it) }
-                val i = places.count { it.center.x < finger.x }
-                val x = when { places.isEmpty() -> b.center.x; i == 0 -> places[0].left - 6f; i == places.size -> places.last().right + 6f; else -> (places[i - 1].right + places[i].left) / 2 }
-                return Spot(r, i, Offset(x, b.top), Offset(x, b.bottom))
-            }
+    /**
+     * [all] with [c] put where it says. Dropped on one other part that fits where [c] was: they
+     * swap. Otherwise what's in the way moves down.
+     */
+    fun put(all: List<Cell>, c: Cell): List<Cell> {
+        val from = all.firstOrNull { it.id == c.id }
+        val others = all.filter { it.id != c.id }
+        val hit = others.filter { it.hits(c) }
+        if (from != null && hit.size == 1 && from.w == c.w && from.h == c.h) {
+            val swapped = limit(hit[0].copy(x = from.x + (from.w - hit[0].w) / 2, y = from.y))
+            if (!swapped.hits(c) && others.none { it !== hit[0] && it.hits(swapped) }) return others - hit[0] + swapped + c
         }
-        val r = at.count { it.center.y < finger.y }
-        val y = when { at.isEmpty() -> 0f; r == 0 -> at[0].top - 8f; r == at.size -> at.last().bottom + 8f; else -> (at[r - 1].bottom + at[r].top) / 2 }
-        return Spot(r, -1, Offset(0f, y), Offset((content?.size?.width ?: 0).toFloat(), y))
+        return others.apart(listOf(c))
     }
-    // Near the top or bottom edge while dragging: scroll along.
-    LaunchedEffect(held) {
-        val edge = with(density) { 90.dp.toPx() }
-        while (held != null) {
-            val y = finger.y - scroll.value
-            val by = if (y < edge) -14f else if (y > view - edge) 14f else 0f
-            if (by != 0f) finger += Offset(0f, scroll.scrollBy(by))
-            delay(16)
-        }
-    }
-    val spot = if (held != null) target() else null
-    val mark = MaterialTheme.colorScheme.primary
 
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Move buttons", style = MaterialTheme.typography.titleLarge)
-                Text("Hold one and drag it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            TextButton({ RemoteLayout.reset() }) { Text("Reset") }
-            Button(onClose) { Text("Done") }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { view = it.size.height }.verticalScroll(scroll)
-            .onGloballyPositioned { content = it }
-            .pointerInput(Unit) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { at ->
-                        finger = at
-                        held = RemoteLayout.rows.flatten().firstOrNull { place(it)?.contains(at) == true }
-                        if (held != null) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    },
-                    onDrag = { c, by -> c.consume(); finger += by },
-                    onDragEnd = { target()?.let { t -> held?.let { RemoteLayout.move(it, t) } }; held = null },
-                    onDragCancel = { held = null })
-            }
-            .drawWithContent {
-                drawContent()
-                spot?.let { drawLine(mark, it.from, it.to, 4.dp.toPx(), StrokeCap.Round) }
-            }) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                rows.forEachIndexed { r, line ->
-                    Row(Modifier.fillMaxWidth().onGloballyPositioned { spots["row:$r"] = it }, horizontalArrangement = Arrangement.SpaceEvenly) {
-                        line.forEach { id -> key(id) {
-                            Tile(id, dim = held == id, Modifier.onGloballyPositioned { spots[id] = it }, onRemove = { RemoteLayout.remove(id) })
-                        } }
-                    }
-                }
-                val off = keys.map { it.id }.filter { it !in RemoteLayout } + blocks.keys.filter { it !in RemoteLayout }
-                if (off.isNotEmpty()) {
-                    HorizontalDivider(Modifier.padding(top = 8.dp))
-                    Text("Tap to put on the remote", style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        off.forEach { id -> AssistChip({ RemoteLayout.add(id) }, { Text(blocks[id] ?: keyById[id]!!.label) }, leadingIcon = { Icon(keyById[id]?.icon ?: Icons.Rounded.Add, null, Modifier.size(18.dp)) }) }
-                    }
-                }
-                Text("To make a button for a TV app: hold the app in the TV apps list.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(40.dp))
-            }
-            held?.takeIf { it !in blocks }?.let { id ->
-                val half = with(density) { 32.dp.toPx() }
-                Box(Modifier.offset { IntOffset((finger.x - half).roundToInt(), (finger.y - half * 1.6f).roundToInt()) }.size(64.dp).clip(Look.buttonShape).background(mark), contentAlignment = Alignment.Center) { Face(id, MaterialTheme.colorScheme.onPrimary) }
-            }
-        }
+    /** [c] with a new size. A spacer with its rows to itself moves everything under it along, up as well as down. */
+    fun resize(all: List<Cell>, c: Cell): List<Cell> {
+        val was = all.firstOrNull { it.id == c.id } ?: return all
+        return if (c.gap && all.none { it !== was && it.sharesRows(was) }) all.map { when { it === was -> c; it.y >= was.b -> it.copy(y = it.y + c.h - was.h); else -> it } }
+        else put(all, c)
+    }
+
+    fun set(l: List<Cell>) {
+        cells = clean(l)
+        p.edit().putString("grid", JSONArray(cells.map { JSONArray(listOf(it.id, it.x, it.y, it.w, it.h)) }).toString()).apply()
+    }
+    fun reset() { cells = fromRows(standard); p.edit().clear().apply() }
+
+    operator fun contains(id: String) = cells.any { it.id == id }
+
+    fun remove(id: String) {
+        val c = cells.firstOrNull { it.id == id } ?: return
+        val rest = cells - c
+        set(if (c.gap && rest.none { it.sharesRows(c) }) rest.map { if (it.y >= c.b) it.copy(y = it.y - c.h) else it } else rest)
+    }
+
+    /** In a free place beside the lowest buttons, else on a new line at the end. */
+    fun add(id: String): Cell {
+        val end = cells.maxOfOrNull { it.b } ?: 0
+        val (w, h) = size(id)
+        val new = if (id in blocks) Cell(id, (COLS - w) / 2, end + 1, w, h)
+            else listOf(1, 7, 13, 19).map { Cell(id, it, (end - h).coerceAtLeast(0), w, h) }.firstOrNull { c -> cells.none { it.hits(c) } } ?: Cell(id, 1, end + 1, w, h)
+        set(cells + new); return new
+    }
+
+    /** A spacer as wide as the remote, under [after] (or at the end): what's below makes room. */
+    fun addGap(after: Cell?): Cell {
+        val n = (cells.filter { it.gap }.mapNotNull { it.id.removePrefix("gap:").toIntOrNull() }.maxOrNull() ?: 0) + 1
+        val y = if (after == null) (cells.maxOfOrNull { it.b } ?: 0) else cutUnder(cells, after.b)
+        val g = Cell("gap:$n", 0, y, COLS, 2)
+        set(cells.map { if (it.y >= y) it.copy(y = it.y + g.h) else it } + g); return g
+    }
+
+    /** All buttons as big as [c]; the lines spread out to fit. */
+    fun sameSize(c: Cell) = set(cells.map { o -> if (o.button) limit(o.copy(x = o.x + (o.w - c.w) / 2, w = c.w, h = c.h)) else o })
+
+    /** Empty rows between parts closed to one (a spacer isn't empty: it stays). */
+    fun closeUp() {
+        val used = cells.flatMap { it.y until it.b }.toSet()
+        var y = -1; var free = 1
+        val to = HashMap<Int, Int>()
+        for (row in 0..(cells.maxOfOrNull { it.b } ?: 0)) { if (row in used) { y++; free = 0 } else if (free++ == 0) y++; to[row] = y.coerceAtLeast(0) }
+        set(cells.map { it.copy(y = to[it.y]!!) })
+    }
+
+    /** The first line at or under [row] that no part stands across. */
+    fun cutUnder(all: List<Cell>, row: Int): Int {
+        var cut = row
+        while (true) cut = all.filter { it.y < cut && it.b > cut }.maxOfOrNull { it.b } ?: return cut
     }
 }
 
+/** Something between the remote's lines for now (the keyboard, the numbers), under part [under]. */
+class Popup(val under: String, val content: @Composable () -> Unit)
+
+/**
+ * The remote: every part on its squares. Now playing takes no room while nothing plays; parts that
+ * grow (all the TV's apps, a [Popup]) push down what's under them.
+ */
 @Composable
-private fun Tile(id: String, dim: Boolean, m: Modifier, onRemove: () -> Unit) {
-    val x: @Composable BoxScope.() -> Unit = {
-        Box(Modifier.align(Alignment.TopEnd).size(28.dp).clip(CircleShape).clickable(onClickLabel = "Remove", onClick = onRemove).padding(3.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Close, "Remove", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.background)
+fun RemoteGrid(cells: List<Cell>, hidden: Set<String>, popups: List<Popup>, part: @Composable (Cell) -> Unit) {
+    val shown = cells.filter { !it.gap && it.id !in hidden }
+    val pops = popups.filter { p -> cells.any { it.id == p.under } }
+    Layout(modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(), content = {
+        shown.forEach { c -> key(c.id) { Box(contentAlignment = Alignment.Center) { part(c) } } }
+        pops.forEach { p -> key("pop:" + p.under) { Box { p.content() } } }
+    }) { ms, cons ->
+        val sq = cons.maxWidth.toFloat() / RemoteLayout.COLS
+        fun px(n: Int) = (n * sq).roundToInt()
+        val placed = shown.mapIndexed { i, c ->
+            val w = px(c.r) - px(c.x)
+            ms[i].measure(if (c.id == "#media" || c.id == "#apps") Constraints(minWidth = w, maxWidth = w) else Constraints.fixed(w, px(c.b) - px(c.y)))
         }
-    }
-    val fade = if (dim) 0.3f else 1f
-    if (id in blocks) Box(m.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp, end = 6.dp).height(64.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f * fade), RoundedCornerShape(16.dp)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.DragHandle, null); Spacer(Modifier.width(12.dp)); Text(blocks[id]!!)
+        val popped = pops.indices.map { ms[shown.size + it].measure(Constraints(minWidth = cons.maxWidth, maxWidth = cons.maxWidth)) }
+        // Lines under which everything shifts, and by how much.
+        val shifts = ArrayList<Pair<Int, Int>>()
+        shown.forEachIndexed { i, c -> (placed[i].height - (px(c.b) - px(c.y))).let { if (it > 0) shifts += RemoteLayout.cutUnder(cells, c.b) to it } }
+        cells.filter { it.id in hidden }.forEach { c -> if (cells.none { it.id != c.id && it.sharesRows(c) }) {
+            // With the empty rows under it.
+            val next = cells.filter { it.y >= c.b }.minOfOrNull { it.y } ?: c.b
+            shifts += c.b to -(px(next) - px(c.y))
+        } }
+        val popAt = pops.map { p -> RemoteLayout.cutUnder(cells, cells.first { it.id == p.under }.b) }
+        val air = 8.dp.roundToPx()
+        fun shift(row: Int) = shifts.sumOf { (cut, by) -> if (row >= cut) by else 0 }
+        // Popups one after the other, each just above what it pushed down.
+        val popY = popAt.mapIndexed { i, cut -> (px(cut) + shift(cut) + air).also { shifts += cut to popped[i].height + 2 * air } }
+        fun top(row: Int) = px(row) + shift(row)
+        val bottom = maxOf(shown.indices.maxOfOrNull { top(shown[it].y) + placed[it].height } ?: 0, cells.filter { it.gap }.maxOfOrNull { top(it.y) + px(it.h) } ?: 0,
+            popY.indices.maxOfOrNull { popY[it] + popped[it].height } ?: 0)
+        layout(cons.maxWidth, bottom) {
+            shown.forEachIndexed { i, c -> placed[i].place(px(c.x), top(c.y)) }
+            popY.forEachIndexed { i, y -> popped[i].place(0, y) }
         }
-        x()
-    } else Column(m, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box {
-            Box(Modifier.padding(top = 6.dp, end = 6.dp).size(54.dp).clip(Look.buttonShape).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = fade)), contentAlignment = Alignment.Center) { Face(id, onButton()) }
-            x()
-        }
-        Text(labelOf(id), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 76.dp))
     }
 }

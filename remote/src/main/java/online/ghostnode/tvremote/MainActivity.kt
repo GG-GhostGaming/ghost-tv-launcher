@@ -45,6 +45,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.coroutineScope
@@ -130,21 +132,19 @@ private fun RemoteScreen() {
         if (status is Status.NeedCode || status is Status.BadCode) PairCard(status is Status.BadCode)
         // A text field on the TV opened the keyboard, and its button isn't on the remote.
         if (showKeyboard && "keyboard" !in RemoteLayout) { Spacer(Modifier.height(12.dp)); KeyboardCard() }
-        RemoteLayout.rows.forEach { line -> key(line.first()) {
-            when (line[0]) {
-                "#media" -> media?.let { Spacer(Modifier.height(14.dp)); MediaCard(it) }
-                "#pad" -> { Spacer(Modifier.height(20.dp)); DPad(); Spacer(Modifier.height(6.dp)) }
-                "#apps" -> { Spacer(Modifier.height(14.dp)); AppsCard() }
-                else -> {
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        line.forEach { id -> key(id) { Btn(id, repeat = id in setOf("volup", "voldown", "chup", "chdown", "rew", "ff"), onLong = hold(id)) { press(id) } } }
-                    }
-                    if (showNumbers && "123" in line) { Spacer(Modifier.height(12.dp)); NumbersCard() }
-                    if (showKeyboard && "keyboard" in line) { Spacer(Modifier.height(12.dp)); KeyboardCard() }
-                }
+        Spacer(Modifier.height(14.dp))
+        val pops = buildList {
+            if (showNumbers) add(Popup("123") { NumbersCard() })
+            if (showKeyboard) add(Popup("keyboard") { KeyboardCard() })
+        }
+        RemoteGrid(RemoteLayout.cells, if (media == null) setOf("#media") else emptySet(), pops) { c ->
+            when (c.id) {
+                "#media" -> media?.let { MediaCard(it) }
+                "#pad" -> DPad()
+                "#apps" -> AppsCard()
+                else -> Btn(c.id, repeat = c.id in setOf("volup", "voldown", "chup", "chdown", "rew", "ff"), onLong = hold(c.id)) { press(c.id) }
             }
-        } }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -179,7 +179,7 @@ private fun SettingsCard(onLook: () -> Unit, onEdit: () -> Unit) {
     Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(Modifier.padding(16.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onEdit, Modifier.weight(1f)) { Icon(Icons.Rounded.OpenWith, null); Spacer(Modifier.width(8.dp)); Text("Move buttons") }
+                FilledTonalButton(onEdit, Modifier.weight(1f)) { Icon(Icons.Rounded.OpenWith, null); Spacer(Modifier.width(8.dp)); Text("Edit buttons") }
                 FilledTonalButton(onLook, Modifier.weight(1f)) { Icon(Icons.Rounded.Palette, null); Spacer(Modifier.width(8.dp)); Text("Look") }
             }
             Spacer(Modifier.height(12.dp))
@@ -280,23 +280,23 @@ private fun MediaCard(m: Media) {
 private fun fmt(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
 
 @Composable
-private fun DPad() {
-    val size = (260 * Look.size / 100f).dp
-    Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
-        PadKey(Icons.Rounded.KeyboardArrowUp, "Up", "up", Modifier.align(Alignment.TopCenter).padding(top = 10.dp))
-        PadKey(Icons.Rounded.KeyboardArrowDown, "Down", "down", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
-        PadKey(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Left", "left", Modifier.align(Alignment.CenterStart).padding(start = 10.dp))
-        PadKey(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Right", "right", Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
-        Box(Modifier.align(Alignment.Center).size(100.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+private fun DPad() = BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    val s = minOf(maxWidth, maxHeight) / 260
+    Box(Modifier.size(s * 260).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        PadKey(Icons.Rounded.KeyboardArrowUp, "Up", "up", s, Modifier.align(Alignment.TopCenter).padding(top = s * 6))
+        PadKey(Icons.Rounded.KeyboardArrowDown, "Down", "down", s, Modifier.align(Alignment.BottomCenter).padding(bottom = s * 6))
+        PadKey(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Left", "left", s, Modifier.align(Alignment.CenterStart).padding(start = s * 6))
+        PadKey(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Right", "right", s, Modifier.align(Alignment.CenterEnd).padding(end = s * 6))
+        Box(Modifier.align(Alignment.Center).size(s * 100).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
             .pressable(onTap = { TvLink.key("ok") }, onLong = { TvLink.key("ok", long = true) }),
             contentAlignment = Alignment.Center) { Text("OK", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.titleMedium) }
     }
 }
 
 @Composable
-private fun PadKey(icon: ImageVector, label: String, k: String, m: Modifier) {
-    Box(m.size(72.dp).clip(CircleShape).pressable(onTap = { TvLink.key(k) }, repeat = true), contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(44.dp), tint = onButton())
+private fun PadKey(icon: ImageVector, label: String, k: String, s: Dp, m: Modifier) {
+    Box(m.size(s * 74).clip(CircleShape).pressable(onTap = { TvLink.key(k) }, repeat = true), contentAlignment = Alignment.Center) {
+        Icon(icon, label, Modifier.size(s * 44), tint = onButton())
     }
 }
 
@@ -313,27 +313,37 @@ fun labelOf(id: String): String {
 
 /** A button's icon, or its app's picture. */
 @Composable
-fun Face(id: String, tint: Color) {
+fun Face(id: String, tint: Color, size: Dp = 24.dp) {
     val k = keyById[id]
-    if (k != null) { Icon(k.icon, k.label, tint = tint); return }
+    if (k != null) { Icon(k.icon, k.label, Modifier.size(size), tint = tint); return }
     val pic = TvLink.icons[id.removePrefix("app:")]
     if (pic != null) Image(pic.asImageBitmap(), labelOf(id), Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     else Text(labelOf(id).take(1), color = tint, style = MaterialTheme.typography.titleLarge)
 }
 
+/** A button filling its squares, its name under it: round when they're about square, else long like a pill. */
+@Composable
+fun ButtonFrame(id: String, color: Color, tint: Color, press: Modifier = Modifier) = BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    val room = maxWidth
+    val named = Look.labels && maxHeight >= 56.dp
+    var w = room - 4.dp
+    var h = maxHeight - (if (named) 19.dp else 4.dp)
+    if (w / h in 0.86f..1.16f) { w = minOf(w, h); h = w }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(w, h).clip(Look.buttonShape).background(color).then(press), contentAlignment = Alignment.Center) {
+            Face(id, tint, (24.dp * (minOf(w, h) / 58.dp)).coerceIn(18.dp, 56.dp))
+        }
+        if (named) Text(labelOf(id), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp).height(17.dp).wrapContentWidth(unbounded = true).widthIn(max = maxOf(room, 76.dp)))
+    }
+}
+
 @Composable
 private fun Btn(id: String, repeat: Boolean = false, onLong: (() -> Unit)? = null, onTap: () -> Unit) {
     var down by remember { mutableStateOf(false) }
-    val size = (58 * Look.size / 100f).dp
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        val hi = Look.nowHighlight
-        Box(Modifier.size(size).clip(Look.buttonShape).background(if (down) hi else MaterialTheme.colorScheme.surfaceVariant)
-            .pressable(onTap = onTap, onLong = onLong, repeat = repeat, onDown = { down = it }), contentAlignment = Alignment.Center) {
-            Face(id, if (down) (if (hi.luminance() > 0.45f) Color.Black else Color.White) else onButton())
-        }
-        if (Look.labels) Text(labelOf(id), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp).widthIn(max = maxOf(size, 76.dp)))
-    }
+    val hi = Look.nowHighlight
+    ButtonFrame(id, if (down) hi else MaterialTheme.colorScheme.surfaceVariant, if (down) (if (hi.luminance() > 0.45f) Color.Black else Color.White) else onButton(),
+        Modifier.pressable(onTap = onTap, onLong = onLong, repeat = repeat, onDown = { down = it }))
 }
 
 /** Tap; hold = [onLong] (once) or, with [repeat], the tap again every 120 ms like a held remote button. */

@@ -28,7 +28,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
-import kotlin.math.roundToInt
 
 /** How the remote looks: the same choices as Ghost TV's Settings > Appearance. Kept on the phone. */
 object Look {
@@ -52,7 +51,6 @@ object Look {
     var glow: Long get() = long("glow", 0L); set(v) = put { putLong("glow", v) }
     /** 0 accent glow, 1 dark, 2 black (as on the TV). */
     var bg: Int get() = int("bg", 2); set(v) = put { putInt("bg", v) }
-    var size: Int get() = int("size", 100); set(v) = put { putInt("size", v) }
     /** 0 round, 1 rounded, 2 square. */
     var shape: Int get() = int("shape", 0); set(v) = put { putInt("shape", v) }
     var labels: Boolean get() = bool("labels", true); set(v) = put { putBoolean("labels", v) }
@@ -121,10 +119,6 @@ fun LookPage(onClose: () -> Unit) {
             if (Look.bg == 0) ColorChoice("Background glow", "The glow at the top", listOf(0L) + colors, Look.glow, "Same as accent") { Look.glow = it }
         }
         Pick("Button shape", listOf("Round", "Rounded", "Square"), Look.shape) { Look.shape = it }
-        Column {
-            Text("Button size · ${Look.size}%", style = MaterialTheme.typography.titleMedium)
-            Slider(Look.size.toFloat(), { v -> ((v / 5).roundToInt() * 5).let { if (it != Look.size) Look.size = it } }, valueRange = 80f..130f)
-        }
         SwitchRow("Names under buttons", null, Look.labels) { Look.labels = it }
         Spacer(Modifier.height(24.dp))
     }
