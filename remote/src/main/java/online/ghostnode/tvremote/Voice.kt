@@ -133,13 +133,16 @@ object Voice {
             val began = SystemClock.elapsedRealtime()
             val l = try { Link(host, 6466, pinned()).also { link = it } } catch (e: SSLException) { throw NotPaired() }
             var known = false; var asked = false; var session = -1L; var ended = 0L
+            var pressAt = Long.MAX_VALUE; var presses = 0
             var sender: Thread? = null
             while (true) {
                 val t = SystemClock.elapsedRealtime()
-                if (session < 0 && t - began > 9000) throw IOException("no answer to the voice button")
+                if (session < 0 && t - began > 9000) throw IOException("no answer to the voice button ($presses presses)")
+                // Answered within 0.1 s when it arrives; pressed again when it didn't.
+                if (session < 0 && t >= pressAt && presses < 4) { presses++; pressAt = t + 1500; l.key(84) }
                 // Done here; the connection stays a moment, the TV may still be thinking.
                 if (sender?.isAlive == false) { if (ended == 0L) { ended = t; idle() } else if (t - ended > 6000) return }
-                val m = try { l.read(500) ?: continue }
+                val m = try { l.read(if (session < 0) 100 else 500) ?: continue }
                     catch (e: IOException) { if (!known && (e is SSLException || e is java.io.EOFException)) throw NotPaired(); if (ended > 0) return; throw e }
                 m.sub(1)?.let { c ->
                     known = true
@@ -153,13 +156,16 @@ object Voice {
                 m.sub(8)?.let { l.send(Proto().sub(9, Proto().num(1, it.num(1) ?: 0))) }
                 m.sub(40)?.let { on -> if (!asked) {
                     asked = true
+                    // The TV makes a new input device for this connection and needs a moment to
+                    // listen to it: a button pressed right away is lost.
+                    Thread.sleep(400)
                     if (on.num(1) != 1L) { l.key(224); Thread.sleep(1500) }   // asleep: awake first
-                    l.key(84)
+                    pressAt = 0
                 } }
                 m.sub(30)?.let { v -> if (session < 0) {
                     val id = v.num(1) ?: 0; session = id
                     l.send(Proto().sub(30, Proto().num(1, id)))
-                    Log.i(TAG, "the TV listens (${SystemClock.elapsedRealtime() - began} ms after the press)")
+                    Log.i(TAG, "the TV listens (${SystemClock.elapsedRealtime() - began} ms after the tap, $presses presses)")
                     synchronized(Voice) { if (now === this) state.value = State.Listening }
                     sender = thread(name = "voice-send", isDaemon = true) { runCatching { stream(l, id) }.onFailure { Log.w(TAG, "sending", it) }; talking = false }
                 } }
