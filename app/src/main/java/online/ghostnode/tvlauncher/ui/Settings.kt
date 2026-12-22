@@ -267,7 +267,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.BugReport, "Diagnostics", "Problem log, restart history, report a problem") { go(Page.Diagnostics) } }
         item {
             var auto by remember { mutableStateOf(online.ghostnode.tvlauncher.Updater.autoOn(ctx)) }
-            SettingRow(Icons.Rounded.Update, "Automatic updates", if (auto) "On: every 20 min while Home is on screen, installs quietly and reopens Home"
+            SettingRow(Icons.Rounded.Update, "Automatic updates", if (auto) "On: goes in while the TV is off, never while you're watching"
                 else "Off: Ghost TV only updates when you check below", trailing = { Switch(auto, null) }) {
                 auto = !auto; online.ghostnode.tvlauncher.Updater.setAuto(ctx, auto)
             }
@@ -276,7 +276,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
             var last by remember { mutableStateOf(online.ghostnode.tvlauncher.Updater.lastResult(ctx)) }
             LaunchedEffect(Unit) { while (true) { delay(2000); last = online.ghostnode.tvlauncher.Updater.lastResult(ctx) } }
             SettingRow(Icons.Rounded.SystemUpdate, "Check for updates", "Version $version · last check: $last") {
-                online.ghostnode.tvlauncher.Updater.maybeCheck(ctx, force = true); status = "Checking… the app restarts by itself if there's an update"
+                online.ghostnode.tvlauncher.Updater.maybeCheck(ctx, force = true); status = "Checking… if there's an update it goes in now, and the app restarts"
             }
         }
         if (!homeOn) item { SettingRow(Icons.Rounded.Tv, "Open Google TV home", "The stock launcher is still here if you need it") { SystemActions.openGoogleTv(ctx) } }

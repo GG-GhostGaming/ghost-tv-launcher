@@ -21,6 +21,9 @@ import kotlin.concurrent.thread
  * running app, installs it: silently through Shizuku when available,
  * otherwise through the system installer prompt. Never destructive: any
  * failure means "do nothing".
+ *
+ * On its own it only installs while the TV is off (installing restarts Ghost TV): with the TV
+ * on it downloads and waits. "Check for updates" installs right away.
  */
 object Updater {
     private const val TAG = "GhostUpdater"
@@ -30,7 +33,27 @@ object Updater {
     private const val KEY_LAST = "last_check"
     const val INTERVAL_MS = 20L * 60 * 1000 // every 20 min while Home is on screen
 
+    private const val OFF_FOR_MS = 2L * 60 * 1000 // not when the TV is only off for a moment
+
     @Volatile private var running = false
+    private var watching = false
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun tvOn(ctx: Context) = ctx.getSystemService(android.os.PowerManager::class.java)?.isInteractive != false
+
+    /** Updates while the TV is off: 2 minutes after it went off, then every 20. */
+    fun watchOff(ctx: Context) {
+        if (watching) return
+        watching = true
+        val app = ctx.applicationContext
+        val whileOff = object : Runnable {
+            override fun run() { if (tvOn(app)) return; maybeCheck(app, off = true); main.postDelayed(this, INTERVAL_MS) }
+        }
+        online.ghostnode.tvlauncher.core.Events.awake.watch("Updater", now = true) { on ->
+            main.removeCallbacks(whileOff)
+            if (!on) main.postDelayed(whileOff, OFF_FOR_MS)
+        }
+    }
 
     /** Automatic checks (Settings). "Check for updates" still works with them off. */
     fun autoOn(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("auto", true)
@@ -43,17 +66,20 @@ object Updater {
         Log.i(TAG, s)
     }
 
-    fun maybeCheck(ctx: Context, force: Boolean = false) {
+    fun maybeCheck(ctx: Context, force: Boolean = false, off: Boolean = false) {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!force && !autoOn(ctx)) return
         val now = System.currentTimeMillis()
-        if (!force && now - prefs.getLong(KEY_LAST, 0) < INTERVAL_MS) return
+        if (!force && !off && now - prefs.getLong(KEY_LAST, 0) < INTERVAL_MS) return
         if (running) return
         running = true
         prefs.edit().putLong(KEY_LAST, now).apply()
         val app = ctx.applicationContext
         thread(isDaemon = true, name = "updater") {
-            try { check(app) } catch (t: Throwable) { Log.w(TAG, "update check failed", t); result(app, "Check failed: ${t.javaClass.simpleName}") }
+            // Asleep, the TV may otherwise stop halfway.
+            val awake = app.getSystemService(android.os.PowerManager::class.java)?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ghost:update")
+            awake?.acquire(5 * 60 * 1000L)
+            try { check(app, force) } catch (t: Throwable) { Log.w(TAG, "update check failed", t); result(app, "Check failed: ${t.javaClass.simpleName}") }
             finally { running = false }
             // The YouTube plugin, once installed: installs quietly if you turned that on,
             // otherwise says once per new build that there's one (Settings › YouTube installs it).
@@ -62,19 +88,30 @@ object Updater {
                 Log.i(TAG, "youtube plugin: $r")
                 val p = YouTubePlugin.pending(app)
                 val sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                if (p != null && sp.getInt("yt_told", 0) != p.first) {
+                if (p != null && tvOn(app) && sp.getInt("yt_told", 0) != p.first) {
                     sp.edit().putInt("yt_told", p.first).apply()
                     val from = YouTubePlugin.installedName(app) ?: "build ${YouTubePlugin.installedCode(app)}"
                     HeadsUp.notice("Plugin update available", "YouTube plugin\n$from  →  ${p.second}",
                         "Settings › YouTube to update, or turn on auto-update")
                 }
             }.onFailure { Log.w(TAG, "youtube plugin check", it) }
+            runCatching { awake?.release() }
         }
     }
 
-    private fun check(ctx: Context) {
+    private fun file(ctx: Context) = File(ctx.cacheDir, "update.apk")
+    /** The build waiting in the cache (0 = none, or only half of one). */
+    @Suppress("DEPRECATION")
+    private fun waiting(ctx: Context) = file(ctx).takeIf { it.exists() }?.let { ctx.packageManager.getPackageArchiveInfo(it.path, 0)?.versionCode } ?: 0
+
+    private fun check(ctx: Context, now: Boolean) {
         Log.i(TAG, "shizuku running=${ShizukuShell.isRunning()} permission=${ShizukuShell.hasPermission()}")
-        val json = httpGet(API) ?: run { result(ctx, "Couldn't reach GitHub"); return }
+        val json = runCatching { httpGet(API) }.onFailure { Log.i(TAG, "GitHub: $it") }.getOrNull() ?: run {
+            // No network while off (Low Power Standby): what was downloaded earlier can still go in.
+            val have = waiting(ctx)
+            if (have > currentVersionCode(ctx)) install(ctx, file(ctx), have, now) else result(ctx, "Couldn't reach GitHub")
+            return
+        }
         val obj = JSONObject(json)
         // Ghost TV's own builds only ("build-N"); YouTube plugin releases ("ytplugin-N") aren't apps.
         val tag = obj.optString("tag_name")
@@ -91,19 +128,25 @@ object Updater {
             val n = a.optString("name")
             if (n.startsWith("ghost-tv-launcher") && n.endsWith(".apk")) { url = a.optString("browser_download_url"); break }
         }
-        val apk = download(ctx, url ?: run { result(ctx, "Build $remote has no APK yet"); return }) ?: run { result(ctx, "Download of build $remote failed"); return }
+        val apk = if (waiting(ctx) == remote) file(ctx) else download(ctx, url ?: run { result(ctx, "Build $remote has no APK yet"); return }) ?: run { result(ctx, "Download of build $remote failed"); return }
+        install(ctx, apk, remote, now)
+    }
 
+    private fun install(ctx: Context, apk: File, remote: Int, now: Boolean) {
         if (!sameSigner(ctx, apk)) {
             result(ctx, "Build $remote is signed with another key: not installed")
             apk.delete(); return
         }
 
-        if (ShizukuShell.hasPermission()) {
+        if (ShizukuShell.isRunning() && ShizukuShell.hasPermission()) {
+            // Asked at the last moment: you may just have turned the TV on.
+            if (!now && tvOn(ctx)) { result(ctx, "Build $remote is ready, goes in when the TV is off"); return }
             result(ctx, "Installing build $remote")
             if (ShizukuShell.installApk(apk, relaunch = ctx.packageName + "/.MainActivity")) { apk.delete(); return }
+            if (!now) { result(ctx, "Build $remote: install failed"); return }
             result(ctx, "Build $remote: silent install failed, asked the system installer")
         }
-        installWithPrompt(ctx, apk)
+        if (now || tvOn(ctx)) installWithPrompt(ctx, apk)
     }
 
     @Suppress("DEPRECATION")
@@ -131,7 +174,7 @@ object Updater {
         c.connectTimeout = 10000; c.readTimeout = 30000
         try {
             if (c.responseCode != 200) return null
-            val out = File(ctx.cacheDir, "update.apk")
+            val out = file(ctx)
             c.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
             return out
         } finally { c.disconnect() }

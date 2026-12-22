@@ -39,6 +39,29 @@ class VideoDream : DreamService() {
         }
     }
 
+    /** Every 2 minutes the text fades over to another corner, never quite the same spot: nothing burns in. */
+    private var corner = Gravity.BOTTOM or Gravity.END
+    private val move = object : Runnable {
+        override fun run() {
+            clock.animate().alpha(0f).setDuration(1200).withEndAction {
+                corner = CORNERS.filter { it != corner }.random()
+                clock.layoutParams = place()
+                clock.animate().alpha(1f).setDuration(1200).start()
+            }.start()
+            ui.postDelayed(this, MOVE_MS)
+        }
+    }
+
+    private fun place(): FrameLayout.LayoutParams {
+        val x = (48..144).random(); val y = (36..108).random()
+        return FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, corner).apply { setMargins(x, y, x, y) }
+    }
+
+    private companion object {
+        const val MOVE_MS = 2L * 60 * 1000
+        val CORNERS = listOf(Gravity.TOP or Gravity.START, Gravity.TOP or Gravity.END, Gravity.BOTTOM or Gravity.START, Gravity.BOTTOM or Gravity.END)
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         isInteractive = false
@@ -64,8 +87,7 @@ class VideoDream : DreamService() {
             setTextColor(Color.WHITE); textSize = 42f; setShadowLayer(12f, 0f, 2f, Color.BLACK)
             visibility = if (prefs.saverClock) TextView.VISIBLE else TextView.GONE
         }
-        root.addView(clock, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 64, 48) })
+        root.addView(clock, place())
         setContentView(root)
 
         thread {
@@ -93,10 +115,10 @@ class VideoDream : DreamService() {
         return out.shuffled()
     }
 
-    override fun onDreamingStarted() { super.onDreamingStarted(); ui.post(tick) }
+    override fun onDreamingStarted() { super.onDreamingStarted(); ui.post(tick); ui.postDelayed(move, MOVE_MS) }
 
     override fun onDreamingStopped() {
-        ui.removeCallbacks(tick)
+        ui.removeCallbacks(tick); ui.removeCallbacks(move)
         player?.pause()
         super.onDreamingStopped()
     }
