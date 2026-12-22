@@ -46,14 +46,8 @@ class Remaps(ctx: Context) {
         fun perform(ctx: Context, action: String) {
             when {
                 action == "block" -> {}
-                action.startsWith("app:") -> {
-                    val pkg = action.removePrefix("app:")
-                    val i = ctx.packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: ctx.packageManager.getLaunchIntentForPackage(pkg)
-                    i?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }
-                action.startsWith("ghost:") -> ctx.startActivity(Intent(ctx, MainActivity::class.java)
-                    .putExtra("tab", action.removePrefix("ghost:"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                action.startsWith("app:") -> online.ghostnode.tvlauncher.core.Open.app(action.removePrefix("app:"), ctx)
+                action.startsWith("ghost:") -> online.ghostnode.tvlauncher.core.Open.homeTab(action.removePrefix("ghost:"), from = ctx)
                 action == "sys:inputs" -> SystemActions.openInputs(ctx)
                 action == "sys:multiview" -> MultiViewActivity.open(ctx)
                 action == "sys:quickpanel" -> SystemActions.openQuickPanel(ctx)

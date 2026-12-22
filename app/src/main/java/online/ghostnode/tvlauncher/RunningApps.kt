@@ -79,7 +79,7 @@ object RunningApps {
         val am = ctx.getSystemService(ActivityManager::class.java)
         val task = app.tasks.firstOrNull()
         if (task != null) try { am.moveTaskToFront(task, 0); return } catch (t: Throwable) { Log.w(TAG, "moveTaskToFront $task: ${t.message}") }
-        launch?.let { ctx.startActivity(Intent(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)) }
+        launch?.let { online.ghostnode.tvlauncher.core.Open.start(Intent(it).addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED), ctx) }
     }
 
     /** Close [app]: its windows leave Recents and it stops (like "Force stop"). */

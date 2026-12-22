@@ -211,7 +211,7 @@ object QuickShare {
         Log.i(TAG, "awake for the share: ${pm.isInteractive}")
     }
 
-    private fun toast(s: String) = ui.post { android.widget.Toast.makeText(app, s, android.widget.Toast.LENGTH_LONG).show() }
+    private fun toast(s: String) = online.ghostnode.tvlauncher.core.Notify.toast(s, long = true)
 
     private fun handleText(text: String, from: String) {
         val t = text.trim()

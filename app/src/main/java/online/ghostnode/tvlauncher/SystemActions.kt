@@ -20,9 +20,7 @@ object SystemActions {
 
     private fun shell(cmd: String, done: ((ShizukuShell.Result?) -> Unit)? = null) = online.ghostnode.tvlauncher.core.Shell.async(cmd, done)
 
-    private fun start(ctx: Context, i: Intent): Boolean = try {
-        ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
-    } catch (t: Throwable) { Log.w(TAG, "start failed: $i", t); false }
+    private fun start(ctx: Context, i: Intent): Boolean = online.ghostnode.tvlauncher.core.Open.start(i, ctx)
 
     private fun resolves(ctx: Context, i: Intent) = ctx.packageManager.resolveActivity(i, 0) != null
 

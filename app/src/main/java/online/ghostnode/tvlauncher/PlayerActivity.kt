@@ -248,7 +248,7 @@ class PlayerActivity : ComponentActivity() {
         if (!pipAllowed()) return
         val ins = Pip.inputs(this).filter { it.on }
         when {
-            ins.isEmpty() -> android.widget.Toast.makeText(this, "Nothing is on at an HDMI input", android.widget.Toast.LENGTH_SHORT).show()
+            ins.isEmpty() -> online.ghostnode.tvlauncher.core.Notify.toast("Nothing is on at an HDMI input")
             ins.size == 1 -> enterPip(ins[0].id)
             else -> { osd = false; pipChoices = ins.sortedByDescending { it.id == settings.pipInput } }
         }
@@ -975,13 +975,13 @@ class PlayerActivity : ComponentActivity() {
 
     private fun toggleShortsAuto() {
         shortsAuto = !shortsAuto; settings.ytShortsAuto = shortsAuto
-        android.widget.Toast.makeText(this, if (shortsAuto) "Autoplay Shorts turned on" else "Autoplay Shorts turned off", android.widget.Toast.LENGTH_SHORT).show()
+        online.ghostnode.tvlauncher.core.Notify.toast(if (shortsAuto) "Autoplay Shorts turned on" else "Autoplay Shorts turned off")
     }
 
     private fun shortGo(d: Int) {
         val n = shortsAt + d
         if (n < 0) return
-        if (n >= shorts.size) { loadMoreShorts(); android.widget.Toast.makeText(this, if (shortsLoading) "Loading more Shorts…" else "No more Shorts", android.widget.Toast.LENGTH_SHORT).show(); return }
+        if (n >= shorts.size) { loadMoreShorts(); online.ghostnode.tvlauncher.core.Notify.toast(if (shortsLoading) "Loading more Shorts…" else "No more Shorts"); return }
         Log.i(TAG, "shorts: ${if (d > 0) "next" else "previous"} ${n + 1}/${shorts.size}")
         shortDir = d; shortFrame = false; shortsAt = n
         playYtVideo(shorts[n].optString("id"))
@@ -1041,7 +1041,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun ytFailed(why: String) {
         Log.w(TAG, "youtube ${ytId}: $why")
-        android.widget.Toast.makeText(this, why, android.widget.Toast.LENGTH_LONG).show()
+        online.ghostnode.tvlauncher.core.Notify.toast(why, long = true)
         finish()
     }
 
@@ -1917,7 +1917,7 @@ class PlayerActivity : ComponentActivity() {
         fun act(what: String, call: () -> org.json.JSONObject) = thread {
             val r = call(); r.optString("error").takeIf { it.isNotBlank() }?.let { e ->
                 Log.w(TAG, "youtube $what: $e")
-                runOnUiThread { android.widget.Toast.makeText(c, "YouTube: couldn't $what", android.widget.Toast.LENGTH_SHORT).show() }
+                online.ghostnode.tvlauncher.core.Notify.toast("YouTube: couldn't $what")
             }
         }
         val cats = SB_CATS

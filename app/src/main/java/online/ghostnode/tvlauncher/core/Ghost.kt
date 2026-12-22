@@ -2,6 +2,11 @@ package online.ghostnode.tvlauncher.core
 
 import android.content.Context
 
+/** Ghost TV's process: the core knows the app before any screen, service or timer runs. */
+class GhostApp : android.app.Application() {
+    override fun onCreate() { super.onCreate(); Ghost.init(this) }
+}
+
 /**
  * Ghost TV's core: small, stable modules that new features call instead of reaching into
  * the screens and services that implement them. Each module is a thin front door onto
@@ -15,8 +20,7 @@ import android.content.Context
  *   Open       open things: YouTube, YouTube Music, links, apps, Home, panels, Settings
  *   Notify     toasts and the heads-up prompt
  *
- * Call [init] once (the accessibility service and MainActivity do); modules use the app
- * context from here so callers needn't pass one.
+ * Modules use the app context from here ([GhostApp] sets it), so callers needn't pass one.
  */
 object Ghost {
     @Volatile private var ctx: Context? = null

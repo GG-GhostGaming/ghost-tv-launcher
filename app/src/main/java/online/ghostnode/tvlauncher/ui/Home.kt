@@ -912,8 +912,8 @@ private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: ()
                 }
                 opt("View in Play Store") {
                     onDone()
-                    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse("market://details?id=${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    online.ghostnode.tvlauncher.core.Open.start(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("market://details?id=${a.pkg}")), ctx)
                 }
                 opt("Hide") { prefs.hidden = prefs.hidden + a.pkg; onDone() }
                 // Removing the app goes through the system's own confirmation. Built-in apps can't
@@ -923,13 +923,13 @@ private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: ()
                 val updated = flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0
                 if (!system || updated) opt(if (system) "Uninstall updates" else "Uninstall") {
                     onDone()
-                    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_DELETE,
-                        android.net.Uri.parse("package:${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    online.ghostnode.tvlauncher.core.Open.start(android.content.Intent(android.content.Intent.ACTION_DELETE,
+                        android.net.Uri.parse("package:${a.pkg}")), ctx)
                 }
                 opt("App info") {
                     onDone()
-                    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        android.net.Uri.parse("package:${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    online.ghostnode.tvlauncher.core.Open.start(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:${a.pkg}")), ctx)
                 }
             }
         }      }

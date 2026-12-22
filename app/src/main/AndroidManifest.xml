@@ -25,6 +25,7 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <application
+        android:name=".core.GhostApp"
         android:allowBackup="true"
         android:icon="@drawable/banner"
         android:banner="@drawable/banner"

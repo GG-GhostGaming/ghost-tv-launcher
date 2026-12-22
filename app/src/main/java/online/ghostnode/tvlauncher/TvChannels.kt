@@ -114,12 +114,12 @@ object TvChannels {
     /** Opens a program in its app (its own intent), else the app. */
     fun open(ctx: Context, p: Program) {
         val i = p.intent?.let { runCatching { Intent.parseUri(it, Intent.URI_INTENT_SCHEME) }.getOrNull() }
-            ?: ctx.packageManager.getLeanbackLaunchIntentForPackage(p.pkg) ?: ctx.packageManager.getLaunchIntentForPackage(p.pkg)
+            ?: online.ghostnode.tvlauncher.core.Open.launchIntent(p.pkg)
             ?: return
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { PanePlay.openApp(ctx, i) }.onFailure {
             Log.w(TAG, "open ${p.title}: $it")
-            runCatching { ctx.startActivity(i) }
+            online.ghostnode.tvlauncher.core.Open.start(i, ctx)
         }
     }
 }

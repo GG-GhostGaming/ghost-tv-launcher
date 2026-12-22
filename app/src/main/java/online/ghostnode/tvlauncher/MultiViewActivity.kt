@@ -124,8 +124,7 @@ class MultiViewActivity : ComponentActivity() {
                 // Always to Home: whatever was behind Multiview, Home is what puts the picture
                 // settings back (PqRestore).
                 MultiView(prefs, shown) {
-                    startActivity(Intent(this, MainActivity::class.java).addCategory(Intent.CATEGORY_HOME)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                    online.ghostnode.tvlauncher.core.Open.home(this)
                     finish()
                 }
             }
@@ -301,7 +300,7 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
             if (!MultiViewActivity.foreground || rect == null || pkg == ctx.packageName) return@launch false
             // Already in a pane of its own: one window per app.
             if (st.panels.any { it == "app:$pkg" }) {
-                android.widget.Toast.makeText(ctx, "That app already has a pane", android.widget.Toast.LENGTH_SHORT).show(); return@launch true
+                online.ghostnode.tvlauncher.core.Notify.toast("That app already has a pane"); return@launch true
             }
             val dm = ctx.resources.displayMetrics
             val px = intArrayOf((rect[0] * dm.widthPixels).toInt(), (rect[1] * dm.heightPixels).toInt(),
@@ -316,7 +315,7 @@ private fun MultiView(prefs: Prefs, shown: Boolean, onExit: () -> Unit) {
                 }
                 homeOpening = null
                 if (!ok) {
-                    android.widget.Toast.makeText(ctx, AppWindows.errorFor(pkg) ?: "Couldn't open it here", android.widget.Toast.LENGTH_SHORT).show()
+                    online.ghostnode.tvlauncher.core.Notify.toast(AppWindows.errorFor(pkg) ?: "Couldn't open it here")
                     return@launch
                 }
                 MultiViewActivity.homeApp.value = pkg

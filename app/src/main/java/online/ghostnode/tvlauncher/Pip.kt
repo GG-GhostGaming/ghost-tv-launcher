@@ -39,8 +39,8 @@ object Pip {
     fun openFull(ctx: Context, id: String) {
         // TCL's TV app (a plain VIEW of the passthrough URI goes to TCL's browser).
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(TvContract.buildChannelUriForPassthroughInput(id), "vnd.android.cursor.item/channel")
-            .setPackage("com.tcl.tv").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { ctx.startActivity(i) }.onFailure { Log.w(TAG, "open $id full screen", it) }
+            .setPackage("com.tcl.tv")
+        online.ghostnode.tvlauncher.core.Open.start(i, ctx)
     }
 
     /** Video apps that could do it later (listed in Settings, off). */
