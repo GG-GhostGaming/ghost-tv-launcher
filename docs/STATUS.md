@@ -338,3 +338,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 218: phone remote: the virtual remote is made as soon as a phone connects, so its first button press isn't lost.
 - Build 219: under the hood only: core modules (Shell, Power, Keys, Media, Clipboard, Open, Notify) that the newer code calls; docs/ARCHITECTURE.md maps the code. Nothing on screen changes.
 - Build 220: Quick Share while the TV is off: only a remembered phone wakes it; anyone else is declined and the TV stays off.
+- Build 221: under the hood: one hub (core.Events) watches the screen, Shizuku, input devices, the app in front and connected phones, and tells the parts that subscribed; the phone-remote updater and YouTube Music's sponsor-skip check sleep when idle; unused code removed. Nothing on screen changes.
