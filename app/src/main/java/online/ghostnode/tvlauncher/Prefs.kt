@@ -28,6 +28,11 @@ class Prefs(ctx: Context) {
     var powerKey: Boolean
         get() = p.getBoolean("power_key", true)
         set(v) = p.edit().putBoolean("power_key", v).apply()
+    /** Ghost TV stays on the network while the TV is off (exempt from Low Power Standby), so
+     *  allowed phones can wake it with a share and the phone remote can turn it on. */
+    var reachableOff: Boolean
+        get() = p.getBoolean("reachable_off", true)
+        set(v) = p.edit().putBoolean("reachable_off", v).apply()
     /** Background glow colour; 0 = the accent. */
     var glowColor: Long
         get() = p.getLong("glow_color", 0L)

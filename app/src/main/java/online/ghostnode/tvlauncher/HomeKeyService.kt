@@ -59,7 +59,7 @@ class HomeKeyService : AccessibilityService() {
         // The phone companion app (Ghost Remote) connects here.
         RemoteServer.start(this)
         // The a11y service starts at boot even before Home is shown: start the logger as soon as Shizuku is up.
-        online.ghostnode.tvlauncher.core.Events.shellReady.watch("HomeKeyService", now = true) { ready -> if (ready) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this); kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) } }, 3000) }
+        online.ghostnode.tvlauncher.core.Events.shellReady.watch("HomeKeyService", now = true) { ready -> if (ready) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ GhostLog.ensureRunning(this); kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)); if (Prefs(this).reachableOff) online.ghostnode.tvlauncher.core.Power.reachableWhileOff(true) } }, 3000) }
         serviceInfo = serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
             eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_SCROLLED

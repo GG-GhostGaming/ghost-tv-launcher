@@ -250,6 +250,13 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
                 if (remotes.isEmpty()) return@SettingRow
                 if (forget) { online.ghostnode.tvlauncher.RemoteServer.forgetPhones(ctx); remotes = emptyList(); forget = false } else forget = true
             }
+            var reach by remember { mutableStateOf(prefs.reachableOff) }
+            SettingRow(Icons.Rounded.PowerSettingsNew, "Reachable while the TV is off",
+                if (reach) "On: allowed phones can share to it and the phone remote can turn it on" else "Off: the TV is off the network while it sleeps, as TCL set it",
+                trailing = { Switch(reach, null) }) {
+                reach = !reach; prefs.reachableOff = reach
+                val r = reach; kotlin.concurrent.thread { online.ghostnode.tvlauncher.core.Power.reachableWhileOff(r) }
+            }
             SettingRow(Icons.Rounded.PhonelinkLock, "Allowed phones", if (n == 0) "None yet: a phone's first share asks you" else "$n allowed · see, and revoke") { go(Page.QuickShare) }
         }
         item { SettingRow(Icons.Rounded.SmartDisplay, "YouTube", "Plugin ${online.ghostnode.tvlauncher.YouTubePlugin.installedName(ctx) ?: "not installed"} · sign in, links, updates") { go(Page.YouTube) } }

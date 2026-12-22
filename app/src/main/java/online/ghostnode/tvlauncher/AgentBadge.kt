@@ -94,6 +94,8 @@ object AgentBadge {
             // (adb test hook: play the sleep or wake animation without sleeping.)
             i.getStringExtra("powertest")?.let { PowerAnim.test(it) }
             //   --es remote phones|forget   paired phone remotes
+            //   --es qsrevoke <phone name>             remove one allowed Quick Share phone (tests)
+            i.getStringExtra("qsrevoke")?.let { QuickShare.revoke(c, it); Log.i("GhostAgent", "allowed phones: " + QuickShare.trusted(c)) }
             //   --es events dump                      every hub signal, its value and who watches it
             i.getStringExtra("events")?.let { Log.i("GhostAgent", "events:\n" + online.ghostnode.tvlauncher.core.Events.dump()) }
             i.getStringExtra("remote")?.let { k -> if (k == "forget") RemoteServer.forgetPhones(c); Log.i("GhostAgent", "remote phones: " + RemoteServer.phones(c).values) }

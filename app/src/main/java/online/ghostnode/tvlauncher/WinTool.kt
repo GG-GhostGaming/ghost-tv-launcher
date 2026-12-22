@@ -60,12 +60,35 @@ object WinTool {
                     wo.javaClass.methods.first { it.name == "applyTransaction" && it.parameterTypes.size == 1 }.invoke(wo, wct)
                     println("OK ${roots.map { field(it, "taskId") }}")
                 }
-                else -> println("ERR usage: tasks | win <id> <l> <t> <r> <b> | restart <id> | homeback")
+                // Low Power Standby (the TV cuts apps off the network while it sleeps):
+                // its policy, and a package added to / removed from its exempt list.
+                "standby" -> { val p = lps(); println("OK ${describeLps(p)}") }
+                "standbyexempt" -> {
+                    val pkg = args[1]; val on = args.getOrNull(2) != "off"
+                    val p = lps()
+                    @Suppress("UNCHECKED_CAST")
+                    val list = ArrayList((p.javaClass.getField("exemptPackages").get(p) as? List<String>) ?: emptyList())
+                    if (on && pkg !in list) list += pkg
+                    if (!on) list.remove(pkg)
+                    p.javaClass.getField("exemptPackages").set(p, list)
+                    val pm = powerService()
+                    pm.javaClass.methods.first { it.name == "setLowPowerStandbyPolicy" }.invoke(pm, p)
+                    println("OK ${describeLps(lps())}")
+                }
+                else -> println("ERR usage: tasks | win <id> <l> <t> <r> <b> | restart <id> | homeback | standby | standbyexempt <pkg> [off]")
             }
         } catch (t: Throwable) {
             println("ERR $t"); (t.cause ?: t).printStackTrace(System.out)
         }
     }
+
+    private fun powerService(): Any {
+        val b = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "power")
+        return Class.forName("android.os.IPowerManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, b)!!
+    }
+    private fun lps(): Any = powerService().let { it.javaClass.getMethod("getLowPowerStandbyPolicy").invoke(it) } ?: error("no standby policy")
+    private fun describeLps(p: Any) = listOf("identifier", "exemptPackages", "allowedReasons", "allowedFeatures")
+        .joinToString(" ") { f -> "$f=" + runCatching { p.javaClass.getField(f).get(p) }.getOrNull() }
 
     private fun atm(): Any = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!!
 
