@@ -193,5 +193,6 @@ object TvLink {
     fun clip(t: String) = send(JSONObject().put("t", "clip").put("text", t))
     fun mediaCmd(a: String, pos: Long = -1) = send(JSONObject().put("t", "media").put("a", a).put("pos", pos))
     fun open(what: String) = send(JSONObject().put("t", "open").put("what", what))
+    fun ask(q: String) = send(JSONObject().put("t", "ask").put("text", q))
     fun code(c: String) = send(JSONObject().put("t", "code").put("code", c))
 }

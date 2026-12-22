@@ -4,9 +4,12 @@ import android.Manifest
 import android.content.ClipboardManager
 import android.os.Build
 import android.os.Bundle
+import android.content.Intent
 import android.os.SystemClock
+import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -75,6 +78,10 @@ private fun RemoteScreen() {
     val media by TvLink.media.collectAsState()
     var showKeyboard by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showNumbers by remember { mutableStateOf(false) }
+    val listen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { TvLink.ask(it) }
+    }
     LaunchedEffect(Unit) { TvLink.input.collect { showKeyboard = true } }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
@@ -107,6 +114,19 @@ private fun RemoteScreen() {
                 else { TvLink.clip(t); Toast.makeText(ctx, "Sent to the TV's clipboard", Toast.LENGTH_SHORT).show() }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Btn(Icons.AutoMirrored.Rounded.Input, "Input") { TvLink.open("inputs") }
+            Btn(Icons.Rounded.Mic, "Voice", onLong = { TvLink.open("voice") }) {
+                // Listens on the phone, then asks on the TV. No speech app: the TV's own assistant.
+                runCatching { listen.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask the TV")) }.onFailure { TvLink.open("voice") }
+            }
+            Btn(Icons.Rounded.LiveTv, "TV") { TvLink.open("tv") }
+            Btn(Icons.Rounded.Dialpad, "123") { showNumbers = !showNumbers }
+        }
+        if (showNumbers) { Spacer(Modifier.height(12.dp)); NumbersCard() }
         if (showKeyboard) { Spacer(Modifier.height(12.dp)); KeyboardCard() }
         Spacer(Modifier.height(20.dp))
         DPad()
@@ -115,6 +135,7 @@ private fun RemoteScreen() {
             Btn(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onLong = { TvLink.key("back", long = true) }) { TvLink.key("back") }
             Btn(Icons.Rounded.Home, "Home", onLong = { TvLink.key("home", long = true) }) { TvLink.key("home") }
             Btn(Icons.Rounded.Menu, "Menu") { TvLink.key("menu") }
+            Btn(Icons.Rounded.Info, "Info") { TvLink.key("info") }
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -122,7 +143,35 @@ private fun RemoteScreen() {
             Btn(Icons.AutoMirrored.Rounded.VolumeOff, "Mute") { TvLink.key("mute") }
             Btn(Icons.AutoMirrored.Rounded.VolumeUp, "Volume up", repeat = true) { TvLink.key("volup") }
         }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Btn(Icons.Rounded.KeyboardArrowDown, "Channel down", repeat = true) { TvLink.key("chdown") }
+            Btn(Icons.Rounded.GridView, "Guide") { TvLink.key("guide") }
+            Btn(Icons.Rounded.KeyboardArrowUp, "Channel up", repeat = true) { TvLink.key("chup") }
+        }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** What the remote's 123 button brings up on the TV: numbers and the four colour buttons. */
+@Composable
+private fun NumbersCard() {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(0)).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    row.forEach { n ->
+                        Box(Modifier.size(width = 84.dp, height = 52.dp).clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)
+                            .pressable(onTap = { TvLink.key("n$n") }), contentAlignment = Alignment.Center) { Text("$n", style = MaterialTheme.typography.titleLarge) }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                listOf("red" to 0xFFD93025, "green" to 0xFF1E8E3E, "yellow" to 0xFFF9AB00, "blue" to 0xFF1A73E8).forEach { (k, c) ->
+                    Box(Modifier.size(width = 58.dp, height = 30.dp).clip(RoundedCornerShape(15.dp)).background(Color(c)).pressable(onTap = { TvLink.key(k) }))
+                }
+            }
+        }
     }
 }
 

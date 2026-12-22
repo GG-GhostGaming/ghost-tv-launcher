@@ -216,7 +216,8 @@ class Jellyfin(private val prefs: Prefs) {
     fun libraries(): List<Library> {
         val o = JSONObject(call("GET", "/Users/${prefs.jfUserId}/Views") ?: return emptyList())
         val a = o.optJSONArray("Items") ?: return emptyList()
-        return (0 until a.length()).map { a.getJSONObject(it) }.map {
+        return (0 until a.length()).map { a.getJSONObject(it) }
+            .filter { !prefs.hideLiveTv || it.optString("CollectionType") != "livetv" }.map {
             Library(it.optString("Id"), it.optString("Name"), it.optString("CollectionType"), it.optJSONObject("ImageTags")?.optString("Primary")?.ifBlank { null })
         }
     }
@@ -287,6 +288,31 @@ class Jellyfin(private val prefs: Prefs) {
         val year: Int?, val runtimeMs: Long, val video: String?, val hdr: String?, val audio: String?,
         val languages: List<String>, val status: String?,
     )
+    /** The rest about [i], for the player's info panel. */
+    data class About(val tagline: String?, val aired: String?, val directors: List<String>, val cast: List<Pair<String, String?>>,
+                     val studios: List<String>, val audio: List<String>, val subtitles: List<String>, val showOverview: String?)
+
+    /** Blocking. */
+    fun about(i: Item): About? {
+        val o = call("GET", "/Users/${prefs.jfUserId}/Items/${i.id}")?.let { JSONObject(it) } ?: return null
+        val show = i.seriesId?.takeIf { i.type == "Episode" }?.let { call("GET", "/Users/${prefs.jfUserId}/Items/$it") }?.let { JSONObject(it) }
+        fun objs(j: JSONObject?, k: String) = j?.optJSONArray(k)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+        val people = objs(o, "People").ifEmpty { objs(show, "People") }
+        val streams = objs(o, "MediaStreams")
+        fun tracks(t: String) = streams.filter { it.optString("Type") == t }.map { it.optString("DisplayTitle").ifBlank { it.optString("Language") } }.filter { it.isNotBlank() }.distinct()
+        val aired = o.optString("PremiereDate").take(10).takeIf { it.length == 10 }?.let { d ->
+            runCatching { java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("MMMM d, yyyy")) }.getOrNull() }
+        return About(
+            tagline = o.optJSONArray("Taglines")?.optString(0)?.ifBlank { null },
+            aired = aired,
+            directors = people.filter { it.optString("Type") == "Director" }.map { it.optString("Name") }.distinct().take(3),
+            cast = people.filter { it.optString("Type") in setOf("Actor", "GuestStar") }.take(8).map { it.optString("Name") to it.optString("Role").ifBlank { null } },
+            studios = (objs(o, "Studios").ifEmpty { objs(show, "Studios") }).map { it.optString("Name") }.take(3),
+            audio = tracks("Audio"), subtitles = tracks("Subtitle"),
+            showOverview = show?.optString("Overview")?.ifBlank { null },
+        )
+    }
+
     private val detailCache = java.util.Collections.synchronizedMap(HashMap<String, Details>())
 
     /** Full item (plus its show, for an episode's rating and genres). Blocking; cached. */

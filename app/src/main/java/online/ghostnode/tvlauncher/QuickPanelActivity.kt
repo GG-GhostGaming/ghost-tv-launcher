@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -341,6 +342,7 @@ private fun PanelContent(prefs: Prefs, entered: kotlinx.coroutines.Deferred<Unit
             onGhost = { QuickTiles.run(ctx, prefs, "ghost"); onLaunched() })
 
         if (prefs.qsVolume && !editing) VolumeRow()
+        if (prefs.qsBrightness && !editing) BrightnessRow()
         if (!editing) NowPlaying(entered, onLaunched)
 
         // ---- Tiles ----
@@ -585,6 +587,48 @@ private fun VolumeRow() {
         Text(if (muted) "Muted" else "$vol", style = Type.label.copy(color = fg), modifier = Modifier.widthIn(min = 54.dp))
     }
     if (focused) Text("Left / right to change volume, OK to mute", style = Type.small, modifier = Modifier.padding(start = 8.dp))
+}
+
+/** The TV menu's brightness, in steps of 5. Not shown when the TV doesn't give its value. */
+@Composable
+private fun BrightnessRow() {
+    var level by remember { mutableStateOf<Int?>(null) }
+    var changedAt by remember { mutableLongStateOf(0L) }
+    var focused by remember { mutableStateOf(false) }
+    // Read again now and then: the remote's menu button can change it too.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val v = withContext(Dispatchers.IO) { online.ghostnode.tvlauncher.core.Picture.brightness() }
+            if (android.os.SystemClock.uptimeMillis() - changedAt > 1500) level = v
+            delay(2000)
+        }
+    }
+    val v = level ?: return
+    fun step(by: Int) {
+        val n = (v + by).coerceIn(0, 100)
+        if (n != v) { level = n; changedAt = android.os.SystemClock.uptimeMillis(); online.ghostnode.tvlauncher.core.Picture.setBrightness(n) }
+    }
+    val shape = RoundedCornerShape(50)
+    Row(Modifier.fillMaxWidth().height(64.dp).focusGlow(shape, 1.02f) { focused = it }
+        .background(if (focused) Color(0xFFE3F1FF) else TileBg)
+        .onKeyEvent { e ->
+            val by = when (e.key) { Key.DirectionLeft -> -5; Key.DirectionRight -> 5; else -> return@onKeyEvent false }
+            if (e.type == KeyEventType.KeyDown) step(by)
+            true
+        }
+        .focusable()
+        .padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+        val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi
+        Icon(Icons.Rounded.LightMode, "Brightness", tint = fg, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(16.dp))
+        Box(Modifier.weight(1f).height(8.dp).clip(CircleShape).background(if (focused) Color(0x33000000) else Color(0x33FFFFFF))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(v / 100f).clip(CircleShape)
+                .background(if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else LocalAccent.current))
+        }
+        Spacer(Modifier.width(16.dp))
+        Text("$v", style = Type.label.copy(color = fg), modifier = Modifier.widthIn(min = 54.dp))
+    }
+    if (focused) Text("Left / right to change the TV's brightness", style = Type.small, modifier = Modifier.padding(start = 8.dp))
 }
 
 @Composable

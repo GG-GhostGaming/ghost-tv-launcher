@@ -610,7 +610,8 @@ private fun LibraryRow(libs: List<Jellyfin.Library>, jf: Jellyfin, modifier: Mod
                     }) {
                     AsyncImage(model = ImageRequest.Builder(ctx).data(jf.libraryImageUrl(l)).size(400, 225).crossfade(200).build(),
                         contentDescription = l.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    Text(l.name, style = Type.label.copy(fontSize = 24.sp), modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                    // The server's library pictures have the name in them already: ours only when there's no picture.
+                    if (l.primaryTag == null) Text(l.name, style = Type.label.copy(fontSize = 24.sp), modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(14.dp))
                 }
             }
@@ -647,7 +648,10 @@ private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, mo
         // Vertical padding leaves room for the focus zoom so nothing gets clipped.
         LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = G.keyline, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(G.cardGap)) {
             items(items, key = { it.id }) { item ->
-                MediaCard(item, jf, (if (first != null && item === items.first()) Modifier.focusRequester(first) else Modifier).onHoldOk { onHold(item) }, onFocus, onClick)
+                MediaCard(item, jf, (if (first != null && item === items.first()) Modifier.focusRequester(first) else Modifier)
+                    // The remote's info button: the title's page, like holding OK.
+                    .onKeyEvent { e -> (e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_INFO).also { if (it && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onHold(item) } }
+                    .onHoldOk { onHold(item) }, onFocus, onClick)
             }
         }
     }

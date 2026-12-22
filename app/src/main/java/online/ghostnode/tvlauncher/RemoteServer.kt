@@ -151,8 +151,14 @@ object RemoteServer {
                         "quickpanel", "switcher" -> online.ghostnode.tvlauncher.core.Open.quickPanel()
                         "settings" -> online.ghostnode.tvlauncher.core.Open.settings()
                         "home" -> online.ghostnode.tvlauncher.core.Open.home()
+                        "inputs" -> SystemActions.openInputs(app)
+                        "voice" -> SystemActions.openGemini(app)
+                        // The remote's TV button, with whatever it's set to do.
+                        "tv" -> Remaps.perform(app, Remaps(app).get(HomeKeyService.KEY_TV) ?: "sys:multiview")
                     }
                 }
+                // Spoken on the phone, asked on the TV.
+                "ask" -> m.optString("text").take(500).let { q -> if (q.isNotBlank()) ui.post { SystemActions.askGemini(app, q) } }
                 "ping" -> send(JSONObject().put("t", "pong"))
             }
         }
@@ -249,7 +255,10 @@ object VirtualKeys {
         "volup" to (115 to 24), "voldown" to (114 to 25), "mute" to (113 to 164), "power" to (116 to 26),
         "playpause" to (164 to 85), "next" to (163 to 87), "prev" to (165 to 88), "ff" to (208 to 90), "rew" to (168 to 89),
         "del" to (14 to 67), "enter" to (28 to 66),
-    )
+        "chup" to (402 to 166), "chdown" to (403 to 167), "guide" to (362 to 172),
+        "red" to (398 to 183), "green" to (399 to 184), "yellow" to (400 to 185), "blue" to (401 to 186),
+        "info" to (0 to 165),   // 0: the TV's key map has no such button, so it's sent by the shell
+    ) + (0..9).associate { "n$it" to ((if (it == 0) 11 else it + 1) to 7 + it) }
     private var proc: Process? = null
     private var w: Writer? = null
 
@@ -265,7 +274,7 @@ object VirtualKeys {
             thread(isDaemon = true) { runCatching { np.inputStream.copyTo(java.io.OutputStream.nullOutputStream()) } }
             thread(isDaemon = true) { runCatching { np.errorStream.bufferedReader().forEachLine { Log.w(TAG, "uinput: $it") } } }
             val wr = np.outputStream.bufferedWriter()
-            val codes = keys.values.joinToString(",") { it.first.toString() }
+            val codes = keys.values.filter { it.first > 0 }.joinToString(",") { it.first.toString() }
             wr.write("""{"id":1,"command":"register","name":"Ghost Remote (phone)","vid":18263,"pid":20530,"bus":"usb","configuration":[{"type":100,"data":[1]},{"type":101,"data":[$codes]}]}""" + "\n")
             wr.flush()
             Thread.sleep(1200)   // Android adding the device: presses before that are dropped
@@ -281,6 +290,7 @@ object VirtualKeys {
         val k = keys[name] ?: return
         thread(isDaemon = true) {
             synchronized(this) {
+                if (k.first == 0) { runCatching { ShizukuShell.exec("input keyevent ${k.second}") }; return@thread }
                 val wr = ensure()
                 val ok = wr != null && runCatching {
                     val hold = if (long) 900 else 40
