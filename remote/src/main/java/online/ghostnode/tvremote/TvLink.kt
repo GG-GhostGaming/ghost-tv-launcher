@@ -75,6 +75,8 @@ object TvLink {
     var manualHost: String
         get() = prefs().getString("manual", "")!!
         set(v) { prefs().edit().putString("manual", v.trim()).apply(); reconnect() }
+    /** Where the TV is (or was last). */
+    val host: String? get() = manualHost.substringBefore(':').ifBlank { prefs().getString("last", null)?.substringBeforeLast(':') }
     var background: Boolean
         get() = prefs().getBoolean("background", true)
         set(v) = prefs().edit().putBoolean("background", v).apply()

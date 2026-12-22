@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
         if (TvLink.background) RemoteService.start(this)
     }
 
-    override fun onStop() { TvLink.release("screen"); super.onStop() }
+    override fun onStop() { Voice.finish(); TvLink.release("screen"); super.onStop() }
 }
 
 @Composable
@@ -86,6 +86,21 @@ private fun RemoteScreen() {
         r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { TvLink.ask(it) }
     }
     LaunchedEffect(Unit) { TvLink.input.collect { showKeyboard = true } }
+    // Only when the TV can't take the phone's sound: the phone turns it into words, the TV is asked those.
+    fun listenHere() { runCatching { listen.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask the TV")) }.onFailure { TvLink.open("voice") } }
+    val voice by Voice.state.collectAsState()
+    LaunchedEffect(Unit) { Voice.said.collect { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() } }
+    LaunchedEffect(Unit) { Voice.cannot.collect { listenHere() } }
+    val mayListen = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) Voice.start(ctx, held = false) else Toast.makeText(ctx, "Voice needs the microphone", Toast.LENGTH_LONG).show()
+    }
+    fun talk(held: Boolean) {
+        if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) mayListen.launch(Manifest.permission.RECORD_AUDIO)
+        else Voice.start(ctx, held)
+    }
+    var talkHeld by remember { mutableStateOf(false) }
     // "" the remote, "look" its colours, "edit" its buttons being moved.
     var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     when (page) { "look" -> { LookPage { page = "" }; return }; "edit" -> { EditPage { page = "" }; return } }
@@ -100,16 +115,14 @@ private fun RemoteScreen() {
                 if (t.isNullOrEmpty()) Toast.makeText(ctx, "The clipboard is empty", Toast.LENGTH_SHORT).show()
                 else { TvLink.clip(t); Toast.makeText(ctx, "Sent to the TV's clipboard", Toast.LENGTH_SHORT).show() }
             }
-            // Listens on the phone, then asks on the TV. No speech app: the TV's own assistant.
-            "voice" -> runCatching { listen.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask the TV")) }.onFailure { TvLink.open("voice") }
+            // The remote's microphone button, with the phone's microphone. Again: that was all.
+            "voice" -> if (voice == Voice.State.Idle) talk(held = false) else Voice.finish()
             else -> if (id.startsWith("app:")) TvLink.launch(id.removePrefix("app:")) else TvLink.key(id)
         }
     }
     fun hold(id: String): (() -> Unit)? = when (id) {
         "back", "home" -> ({ TvLink.key(id, long = true) })
-        "voice" -> ({ TvLink.open("voice") })
+        "voice" -> ({ talkHeld = true; talk(held = true) })
         else -> null
     }
 
@@ -118,7 +131,7 @@ private fun RemoteScreen() {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Ghost Remote", style = MaterialTheme.typography.titleLarge)
-                Text(when (val s = status) {
+                Text(if (voice == Voice.State.Listening) "Listening…" else when (val s = status) {
                     is Status.Connected -> "Connected to ${s.tv}"
                     is Status.Connecting -> "Connecting to ${s.host}…"
                     Status.Searching -> "Looking for Ghost TV on this network…"
@@ -130,6 +143,7 @@ private fun RemoteScreen() {
         }
         if (showSettings) SettingsCard(onLook = { page = "look" }, onEdit = { page = "edit" })
         if (status is Status.NeedCode || status is Status.BadCode) PairCard(status is Status.BadCode)
+        if (voice == Voice.State.NeedCode || voice == Voice.State.BadCode) VoiceCode(voice == Voice.State.BadCode)
         // A text field on the TV opened the keyboard, and its button isn't on the remote.
         if (showKeyboard && "keyboard" !in RemoteLayout) { Spacer(Modifier.height(12.dp)); KeyboardCard() }
         Spacer(Modifier.height(14.dp))
@@ -142,7 +156,9 @@ private fun RemoteScreen() {
                 "#media" -> media?.let { MediaCard(it) }
                 "#pad" -> DPad()
                 "#apps" -> AppsCard()
-                else -> Btn(c.id, repeat = c.id in setOf("volup", "voldown", "chup", "chdown", "rew", "ff"), onLong = hold(c.id)) { press(c.id) }
+                else -> Btn(c.id, repeat = c.id in setOf("volup", "voldown", "chup", "chdown", "rew", "ff"), onLong = hold(c.id),
+                    lit = c.id == "voice" && (voice == Voice.State.Listening || voice == Voice.State.Connecting),
+                    onUp = { if (c.id == "voice" && talkHeld) { talkHeld = false; Voice.finish() } }) { press(c.id) }
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -211,6 +227,23 @@ private fun PairCard(bad: Boolean) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
         }
     }
+}
+
+/** Once per phone: the TV lets this phone be its microphone. */
+@Composable
+private fun VoiceCode(bad: Boolean) {
+    var code by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = {}, title = { Text("Use this phone's microphone") },
+        text = {
+            Column {
+                Text(if (bad) "That code didn't match. Try again:" else "Type the 6-character code the TV shows. You only do this once.")
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(code, { v -> code = v.uppercase().filter { it in "0123456789ABCDEF" }.take(6); if (code.length == 6) Voice.code(code) },
+                    Modifier.fillMaxWidth(), singleLine = true, label = { Text("Code") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+            }
+        },
+        confirmButton = { TextButton({ Voice.cancelPairing() }) { Text("Cancel") } })
 }
 
 @Composable
@@ -339,11 +372,13 @@ fun ButtonFrame(id: String, color: Color, tint: Color, press: Modifier = Modifie
 }
 
 @Composable
-private fun Btn(id: String, repeat: Boolean = false, onLong: (() -> Unit)? = null, onTap: () -> Unit) {
+private fun Btn(id: String, repeat: Boolean = false, onLong: (() -> Unit)? = null, lit: Boolean = false, onUp: () -> Unit = {}, onTap: () -> Unit) {
     var down by remember { mutableStateOf(false) }
     val hi = Look.nowHighlight
-    ButtonFrame(id, if (down) hi else MaterialTheme.colorScheme.surfaceVariant, if (down) (if (hi.luminance() > 0.45f) Color.Black else Color.White) else onButton(),
-        Modifier.pressable(onTap = onTap, onLong = onLong, repeat = repeat, onDown = { down = it }))
+    val up by rememberUpdatedState(onUp)
+    val on = down || lit
+    ButtonFrame(id, if (on) hi else MaterialTheme.colorScheme.surfaceVariant, if (on) (if (hi.luminance() > 0.45f) Color.Black else Color.White) else onButton(),
+        Modifier.pressable(onTap = onTap, onLong = onLong, repeat = repeat, onDown = { down = it; if (!it) up() }))
 }
 
 /** Tap; hold = [onLong] (once) or, with [repeat], the tap again every 120 ms like a held remote button. */
