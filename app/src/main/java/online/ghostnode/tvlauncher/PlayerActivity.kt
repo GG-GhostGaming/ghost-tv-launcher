@@ -86,9 +86,23 @@ class PlayerActivity : ComponentActivity() {
         /** The open player, if any (for the key service: see [castCameUp]). */
         var current: PlayerActivity? = null; private set
         val JF_BLUE = Color(0xFF00A4DC) // Jellyfin web accent
-        fun start(ctx: Context, itemId: String, startTicks: Long) {
+        /** The full-screen player that's still open behind something, or null. */
+        private fun open() = current?.takeIf { it.pane == null && it.pipInput == null && !it.isFinishing && !it.isDestroyed }
+
+        /** Back to the open player, playing on from where it was. False when there is none. */
+        fun resume(): Boolean {
+            val p = open() ?: return false
+            Log.i(TAG, "back to the open player at ${p.player.currentPosition}ms")
+            p.runOnUiThread { p.comeBack() }
+            return true
+        }
+
+        /** [fromStart]: "play from the beginning" was asked for, even if it's already open. */
+        fun start(ctx: Context, itemId: String, startTicks: Long, fromStart: Boolean = false) {
             // From a Home pane in Multiview: plays in that pane.
             if (PanePlay.handler?.invoke(PanePlay.Req(itemId, startTicks)) == true) return
+            // Already open: the same player goes on, never a second one of the same thing.
+            open()?.takeIf { it.itemId == itemId }?.let { p -> if (fromStart) p.player.seekTo(0); resume(); return }
             stopAll()
             // Its own full-screen task, never an old one (a player left in a Multiview pane
             // window came back there, small, with what it had played).
@@ -108,6 +122,7 @@ class PlayerActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK), opts)
         }
         fun startYouTube(ctx: Context, videoId: String, startMs: Long = 0) {
+            open()?.takeIf { it.itemId == "yt:$videoId" && !it.shortsMode }?.let { p -> if (startMs > 0) p.player.seekTo(startMs); resume(); return }
             stopAll()
             val opts = android.app.ActivityOptions.makeBasic().toBundle().apply { putInt("android.activity.windowingMode", 1) }
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
@@ -525,11 +540,15 @@ class PlayerActivity : ComponentActivity() {
             override fun seekToPrevious() { val p = prevEpisode; if (p == null || player.currentPosition > 5000) player.seekTo(0) else switchTo(p) }
             override fun seekToPreviousMediaItem() { prevEpisode?.let { switchTo(it) } }
             override fun stop() { player.pause(); finish() }
+            // Play pressed while the player is behind Home (its card, a phone): the picture comes back too.
+            override fun play() { if (behind) comeBack() else super.play() }
+            override fun setPlayWhenReady(on: Boolean) { if (on && behind) comeBack() else super.setPlayWhenReady(on) }
         }
         mediaSession = runCatching {
             MediaSession.Builder(this, sessionPlayer).setId("ghost-tv-player")
                 .setSessionActivity(android.app.PendingIntent.getActivity(this, 0,
-                    Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                    // Through Home: an intent to this class would open a second, empty player.
+                    Intent(this, MainActivity::class.java).putExtra("resume_player", true),
                     android.app.PendingIntent.FLAG_IMMUTABLE))
                 .build()
         }.onFailure { Log.w(TAG, "media session", it) }.getOrNull()
@@ -690,11 +709,11 @@ class PlayerActivity : ComponentActivity() {
 
     // Pause once hidden, not when the (translucent) quick panel opens over the video.
     // (Not while the Cast player is briefly in front of us, starting Google Home's now playing.)
-    override fun onStart() { super.onStart(); PlayerRoom.active = true }
+    override fun onStart() { super.onStart(); PlayerRoom.active = true; if (behind) reattach() }
     override fun onResume() {
         super.onResume()
         // Back from the Cast screen that pushed in front of us: carry on as before.
-        if (android.os.SystemClock.uptimeMillis() - bouncedAt < 4000 && playingWhenStopped) { holdForFrame = false; player.play() }
+        if (android.os.SystemClock.uptimeMillis() - bouncedAt < 4000 && playingWhenStopped && !reattaching) { holdForFrame = false; player.play() }
         bouncedAt = 0L
         if (decoyLost) scheduleRelaunch()
     }
@@ -702,7 +721,57 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop(); PlayerRoom.active = false; PlayerRoom.release()
         playingWhenStopped = player.playWhenReady
-        if (!isChangingConfigurations && !decoyStarting) player.pause()
+        if (!isChangingConfigurations && !decoyStarting) {
+            player.pause()
+            // Behind something now: lets go of the picture (Home's previews need the video chip),
+            // keeps its place, sound and subtitle choices.
+            if (pane == null && pipInput == null && !isFinishing && prepared) {
+                behind = true; videoView?.player = null
+                online.ghostnode.tvlauncher.ui.PreviewGate.releasedAt = android.os.SystemClock.elapsedRealtime()
+                if (jfMode) { val i = itemId; val p = player.currentPosition * 10_000; val s = session; thread { jf.reportProgress(i, p, true, s) } }
+            }
+        }
+    }
+
+    // ---- Open, but behind something else (Home, an app) ------------------------------------
+    /** Not on screen: paused, without its picture, until [comeBack]. */
+    private var behind = false
+    private var reattaching = false
+    private var playOnReturn = false
+
+    /** To the front again, and plays on. */
+    private fun comeBack() {
+        if (isFinishing) return
+        if (!behind) { if (!player.isPlaying) { holdForFrame = false; player.play() }; return }
+        playOnReturn = true
+        runCatching { getSystemService(android.app.ActivityManager::class.java).moveTaskToFront(taskId, 0) }
+            .onFailure { Log.w(TAG, "couldn't come to the front", it) }
+    }
+
+    /** On screen again: the picture back where it was, sound with it. */
+    private fun reattach() {
+        behind = false
+        val play = playOnReturn || (playingWhenStopped && android.os.SystemClock.uptimeMillis() - bouncedAt < 4000)
+        playOnReturn = false; reattaching = true
+        if (play) holdUntilFrame(armNow = false)
+        // Home's preview lets go of the video chip as we come up: a moment before we take it (see onCreate).
+        window.decorView.postDelayed({
+            val wait = (1500 - (android.os.SystemClock.elapsedRealtime() - online.ghostnode.tvlauncher.ui.PreviewGate.releasedAt)).coerceIn(0, 1500)
+            window.decorView.postDelayed({
+                reattaching = false
+                if (behind || isFinishing || isDestroyed) return@postDelayed
+                Log.i(TAG, "picture back at ${player.currentPosition}ms, after ${wait}ms")
+                videoView?.player = player
+                player.seekTo(player.currentPosition)   // a new decoder starts at a whole picture
+                if (holdForFrame) armFrameTimeout()
+            }, wait)
+        }, 100)
+    }
+
+    /** Back: the player steps behind and stays open where it is (its card's X closes it). */
+    private fun stepBack() {
+        if (pane != null || pipInput != null || shortsMode || testUrl != null || !prepared || player.playbackState == Player.STATE_ENDED ||
+            player.playerError != null || !moveTaskToBack(true)) finish()
     }
 
     private var pausedAt = 0L
@@ -1474,7 +1543,7 @@ class PlayerActivity : ComponentActivity() {
                 upNext && trackDialog == null -> upNextHidden = true
                 trackDialog != null -> trackDialog = null
                 osd -> osd = false
-                else -> finish()
+                else -> stepBack()
             }
         }
 

@@ -121,6 +121,7 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra("open_settings", false) == true) showSettings = true
         // Testing over adb: am start -n online.ghostnode.tvlauncher/.MainActivity --es play_id <jellyfin item id> [--el play_ticks N]
         // Used once: removed so a recreated activity doesn't start it again.
+        if (intent?.getBooleanExtra("resume_player", false) == true) { intent.removeExtra("resume_player"); PlayerActivity.resume() }
         intent?.getStringExtra("play_id")?.let { intent.removeExtra("play_id"); PlayerActivity.start(this, it, intent.getLongExtra("play_ticks", 0)) }
         intent?.getStringExtra("web_id")?.let { intent.removeExtra("web_id"); online.ghostnode.tvlauncher.ui.JellyfinPopup.details(it) }
         intent?.getStringExtra("settings_page")?.let { settingsPage = it to System.nanoTime() }
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         GhostLog.ensureRunning(this)
+        RunningApps.dropDead(this)
         MultiViewActivity.closeIfOpen(this) // Home pressed while in Multiview: Multiview ends
         PqRestore.check(this) // Multiview's picture settings, put back behind Home
         refreshKey++ // pick up installed/removed apps and new Jellyfin items

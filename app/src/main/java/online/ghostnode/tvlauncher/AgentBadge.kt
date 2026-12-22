@@ -53,6 +53,8 @@ object AgentBadge {
                 "music" -> MusicBrowseActivity.start(c, i.getStringExtra("tab"), i.getStringExtra("page"))
                 "musicplayer" -> MusicPlayerActivity.start(c)
             }
+            //   --es ring layer|window|old|still   how the focus ring breathes (to compare the cost)
+            i.getStringExtra("ring")?.let { online.ghostnode.tvlauncher.ui.RingLayer.mode = it; Log.i("GhostAgent", "ring $it") }
             //   --es probe <mode> --ei probesecs N   hidden test screen (ProbeActivity)
             i.getStringExtra("probe")?.let { m ->
                 c.startActivity(Intent(c, ProbeActivity::class.java).putExtra("mode", m)
