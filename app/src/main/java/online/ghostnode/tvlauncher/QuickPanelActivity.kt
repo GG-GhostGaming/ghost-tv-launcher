@@ -835,7 +835,8 @@ private fun NowPlaying(entered: kotlinx.coroutines.Deferred<Unit>, onLaunched: (
         Row(Modifier.fillMaxWidth().focusGlow(RoundedCornerShape(14.dp), 1.02f) { cardFocus = it }
             .clickable(interactionSource = null, indication = null) {
                 val pi = m.c.sessionActivity
-                if (pi != null && sendPending(ctx, pi)) onLaunched()
+                if (m.c.packageName == ctx.packageName && MusicSession.current == null && PlayerActivity.resume()) onLaunched()
+                else if (pi != null && sendPending(ctx, pi)) onLaunched()
                 else ctx.packageManager.getLeanbackLaunchIntentForPackage(m.c.packageName)?.let {
                     if (online.ghostnode.tvlauncher.core.Open.start(it, ctx)) onLaunched()
                 }

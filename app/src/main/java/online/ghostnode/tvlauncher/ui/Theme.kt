@@ -21,6 +21,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawOutline
@@ -150,17 +153,56 @@ private fun Modifier.focusRing(shape: Shape): Modifier = composed {
     // Breathes only while this window has the remote: under quick settings or the app
     // switcher it holds still, so Home isn't redrawn every frame behind their animation.
     val active = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
-    val breath = if (!active || LocalRingStill.current) null else {
-        val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "ring")
-        t.animateFloat(1f, 0.2f, androidx.compose.animation.core.infiniteRepeatable(
-            androidx.compose.animation.core.tween(2000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-            androidx.compose.animation.core.RepeatMode.Reverse), label = "ringA")
+    val breathes = active && !LocalRingStill.current
+    // The breathing happens on a layer of its own (RingLayer), drawn once; the ring in the window
+    // is only for when that can't be used: while the item moves, or in a dialog.
+    val view = androidx.compose.ui.platform.LocalView.current
+    val inWindow = remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
+    val drawn = remember { RingDrawn() }
+    androidx.compose.runtime.LaunchedEffect(breathes, shape, Palette.highlight) {
+        inWindow.floatValue = 1f
+        if (!breathes || RingLayer.mode == "still") return@LaunchedEffect
+        val layer = RingLayer(view)
+        try {
+            kotlinx.coroutines.delay(400)   // the zoom comes to rest
+            var at: androidx.compose.ui.geometry.Rect? = null
+            var onLayer = false; var start = android.os.SystemClock.uptimeMillis(); var shown = 1f
+            while (true) {
+                val now = RingLayer.place(drawn.coords).takeIf { RingLayer.mode == "layer" }
+                if (now != at) {
+                    // Moving (or cut off at an edge): back in the window, at full, until it rests.
+                    if (onLayer) { inWindow.floatValue = 1f; layer.hide(); onLayer = false }
+                    at = now; start = android.os.SystemClock.uptimeMillis(); shown = 1f
+                    kotlinx.coroutines.delay(80); continue
+                }
+                if (now != null && !onLayer && shown == 1f) drawn.path?.let { p ->
+                    onLayer = layer.show(p, drawn.stroke, Palette.highlight.toArgb(), drawn.width, now)
+                    if (onLayer) { inWindow.floatValue = 0f; start = android.os.SystemClock.uptimeMillis() }
+                }
+                // Full to faint in 2 s and back, in steps too small to see (32 to the whole range).
+                val t = ((android.os.SystemClock.uptimeMillis() - start) % 4000) / 2000f
+                val e = androidx.compose.animation.core.FastOutSlowInEasing.transform(if (t <= 1f) t else 2f - t)
+                val a = 1f - 0.8f * if (RingLayer.mode == "old") e else kotlin.math.round(e * 26f) / 26f
+                if (a != shown) { shown = a; if (onLayer) layer.alpha(a) else inWindow.floatValue = a }
+                if (RingLayer.mode == "old") androidx.compose.runtime.withFrameNanos { } else kotlinx.coroutines.delay(40)
+            }
+        } finally { layer.hide(); inWindow.floatValue = 1f }
     }
-    this.drawBehind {
-        val a = breath?.value ?: 1f   // read while drawing: the breathing only redraws, never recomposes
+    this.onGloballyPositioned { drawn.coords = it }.drawBehind {
         val sw = 3.dp.toPx()
-        drawOutline(outset(shape, 3.dp.toPx() + sw / 2), Palette.highlight.copy(alpha = a), style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+        val o = outset(shape, 3.dp.toPx() + sw / 2)
+        drawn.path = androidx.compose.ui.graphics.Path().apply { addOutline(o) }.asAndroidPath()
+        drawn.stroke = sw; drawn.width = size.width
+        val a = inWindow.floatValue   // read while drawing: a change only redraws, never recomposes
+        if (a > 0f) drawOutline(o, Palette.highlight.copy(alpha = a), style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
     }
+}
+
+/** What [focusRing] last drew, for its layer. */
+private class RingDrawn {
+    var coords: androidx.compose.ui.layout.LayoutCoordinates? = null
+    var path: android.graphics.Path? = null
+    var stroke = 0f; var width = 0f
 }
 
 /**

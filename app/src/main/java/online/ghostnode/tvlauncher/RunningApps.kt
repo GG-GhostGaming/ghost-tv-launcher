@@ -18,6 +18,7 @@ object RunningApps {
         val running: Boolean,          // has a live process
         val memKb: Long,               // resident memory of its processes
         val inactiveSec: Long?,        // since it was last on screen
+        val openedBy: String? = null,  // the other app that opened it (null: Ghost TV, or not known)
     )
 
     /** Never listed: Ghost TV itself, the system and Google's background bits. */
@@ -61,17 +62,35 @@ object RunningApps {
             }
         }
         flush()
+        // Who opened each window (Android keeps it for as long as the window is open). The first
+        // screen of a task is listed last, and it's the one that says how the app was opened.
+        val openers = HashMap<Int, String>(); var inTask = -1
+        ShizukuShell.exec("dumpsys activity activities | grep -E '^  \\* Task|launchedFromPackage='").out.lineSequence().forEach { l ->
+            Regex("^  \\* Task\\{\\S+ #(\\d+)").find(l)?.let { inTask = it.groupValues[1].toInt() }
+            Regex("launchedFromPackage=(\\S+)").find(l)?.let { if (inTask >= 0) openers[inTask] = it.groupValues[1] }
+        }
+        fun opener(t: Int, p: String) = openers[t]?.takeIf { it != own && it != p && it != "null" }
         val out = LinkedHashMap<String, App>()
         tasks.filter { it.pkg != own && it.pkg !in SKIP }.forEach { t ->
             val prev = out[t.pkg]
             out[t.pkg] = prev?.copy(tasks = prev.tasks + t.id)
-                ?: App(t.pkg, listOf(t.id), mem.containsKey(t.pkg), mem[t.pkg] ?: 0, t.inactive)
+                ?: App(t.pkg, listOf(t.id), mem.containsKey(t.pkg), mem[t.pkg] ?: 0, t.inactive, opener(t.id, t.pkg))
         }
         // Apps you can open that run in the background without a window in Recents.
         launchable.filter { it != own && it !in SKIP && it !in KEEP_RUNNING && it !in out && mem.containsKey(it) }.sorted().forEach {
             out[it] = App(it, emptyList(), true, mem[it] ?: 0, null)
         }
         return out.values.toList()
+    }
+
+    /** Ghost TV's own windows that nothing is left of (closed players, an update, a restart) leave Recents. */
+    fun dropDead(ctx: Context) {
+        runCatching {
+            for (t in ctx.getSystemService(ActivityManager::class.java).appTasks) {
+                val i = t.taskInfo
+                if (i.numActivities == 0 && i.baseIntent.component?.className?.endsWith(".MainActivity") != true) t.finishAndRemoveTask()
+            }
+        }.onFailure { Log.w(TAG, "own old windows", it) }
     }
 
     /** Back to [app] where it was left. */

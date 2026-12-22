@@ -215,6 +215,13 @@ private fun Card(a: RunningApps.App, e: AppEntry?, modifier: Modifier, onClick: 
                 if (a.tasks.isEmpty()) "background" else a.inactiveSec?.let { ago(it) },
             ).joinToString(" · ")
             Text(status, style = Type.small.copy(color = if (a.running) LocalAccent.current else TextMid), maxLines = 1)
+            // Not opened by you from Ghost TV: says which app did.
+            a.openedBy?.let { by ->
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val name = remember(by) { if (by == "android" || by == "com.android.systemui") "the TV" else runCatching {
+                    ctx.packageManager.run { getApplicationLabel(getApplicationInfo(by, 0)).toString() } }.getOrDefault(by) }
+                Text("Opened by $name", style = Type.small.copy(color = TextMid), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

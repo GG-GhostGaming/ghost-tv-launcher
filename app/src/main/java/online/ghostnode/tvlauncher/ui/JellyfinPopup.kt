@@ -147,7 +147,7 @@ private class JellyfinPopupWindow(ctx: android.content.Context, private val rout
             addJavascriptInterface(object {
                 @JavascriptInterface fun play(id: String, ticks: String) = post {
                     Log.i("GhostWeb", "page wants to play $id; handing to the player")
-                    PlayerActivity.start(context, id, ticks.toLongOrNull() ?: 0L)
+                    (ticks.toLongOrNull() ?: 0L).let { PlayerActivity.start(context, id, it, fromStart = it == 0L) }
                     postDelayed({ if (url?.contains("#/video") == true) goBack() }, 400)
                 }
             }, "GhostTV")

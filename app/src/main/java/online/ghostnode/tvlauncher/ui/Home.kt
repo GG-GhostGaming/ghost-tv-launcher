@@ -929,7 +929,8 @@ private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: ()
                 opt("App info") {
                     onDone()
                     online.ghostnode.tvlauncher.core.Open.start(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        android.net.Uri.parse("package:${a.pkg}")), ctx)
+                        // Its own page only: Back comes here, not to a Settings page left open earlier.
+                        android.net.Uri.parse("package:${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK), ctx)
                 }
             }
         }      }
