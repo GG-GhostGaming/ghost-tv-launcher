@@ -17,11 +17,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
@@ -548,7 +551,7 @@ class PlayerActivity : ComponentActivity() {
             MediaSession.Builder(this, sessionPlayer).setId("ghost-tv-player")
                 .setSessionActivity(android.app.PendingIntent.getActivity(this, 0,
                     // Through Home: an intent to this class would open a second, empty player.
-                    Intent(this, MainActivity::class.java).putExtra("resume_player", true),
+                    online.ghostnode.tvlauncher.core.Open.homeIntent().putExtra("resume_player", true),
                     android.app.PendingIntent.FLAG_IMMUTABLE))
                 .build()
         }.onFailure { Log.w(TAG, "media session", it) }.getOrNull()
@@ -587,6 +590,20 @@ class PlayerActivity : ComponentActivity() {
         lastInput = System.currentTimeMillis()
         if (pipInput != null) return pipKey(event) || super.dispatchKeyEvent(event)
         if (pipChoices != null) return super.dispatchKeyEvent(event)
+        // The info button: about what's playing, in a panel beside it. Up/Down scroll it.
+        if (event.keyCode == KeyEvent.KEYCODE_INFO) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !shortsMode) { about = !about; if (about) osd = false }
+            return true
+        }
+        if (about) when (event.keyCode) {
+            KeyEvent.KEYCODE_BACK -> { if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) about = false; return true }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (event.action == KeyEvent.ACTION_DOWN) aboutScroll += if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) togglePlay(); return true }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> return true
+        }
         // Held buttons repeat: play/pause, next and previous act once per press (holding
         // play/pause flipped it back and forth); fast forward and rewind keep going.
         val once = event.repeatCount == 0
@@ -672,6 +689,10 @@ class PlayerActivity : ComponentActivity() {
         pipHud()
         return true
     }
+
+    /** The info panel is open; how far it's scrolled, in presses. */
+    private var about by mutableStateOf(false)
+    private var aboutScroll by mutableIntStateOf(0)
 
     private fun togglePlay() {
         // Pressed while waiting for the first frame: that's "pause", keep it paused.
@@ -1153,7 +1174,10 @@ class PlayerActivity : ComponentActivity() {
                         }
                         if (ytId != id || isFinishing) return@runOnUiThread
                         if (ytTitle.isBlank() && t.isNotBlank()) { ytTitle = t; meta = meta.buildUpon().setTitle(t).setDisplayTitle(t).build() }
-                        if (ytAuthor.isBlank() && au.isNotBlank()) ytAuthor = au
+                        if (ytAuthor.isBlank() && au.isNotBlank()) { ytAuthor = au; meta = meta.buildUpon().setArtist(au).build() }
+                        // The now playing card, phones and Google Home get the name too (same video, only its label).
+                        player.currentMediaItem?.takeIf { it.mediaId == itemId && it.mediaMetadata != meta }?.let {
+                            player.replaceMediaItem(player.currentMediaItemIndex, it.buildUpon().setMediaMetadata(meta).build()) }
                         if (chList.size > 1) ytChapters = chList
                         ytRows = rows
                         ytNext = next
@@ -1585,6 +1609,10 @@ class PlayerActivity : ComponentActivity() {
             }, modifier = trueAspect?.let { Modifier.fillMaxHeight().aspectRatio(it).align(Alignment.Center) } ?: Modifier.fillMaxSize())
             if (showInfo) PlaybackInfo(item, Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 150.dp))
             if (shortsMode) ShortsOverlay(pos, dur, maxHeight)
+            AnimatedVisibility(about && !osd, modifier = Modifier.align(Alignment.CenterEnd),
+                enter = androidx.compose.animation.slideInHorizontally { it } + fadeIn(), exit = androidx.compose.animation.slideOutHorizontally { it } + fadeOut()) {
+                AboutPanel(item, details, dur - pos)
+            }
 
             seekFlash?.let { s ->
                 Text(s, style = TextStyle(color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Medium),
@@ -2173,6 +2201,52 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** "Playback Info" overlay, the same groups the web player shows. */
+    /** The info button's panel: what the title bar doesn't say. */
+    @Composable
+    private fun AboutPanel(item: Jellyfin.Item?, details: Jellyfin.Details?, leftMs: Long) {
+        val more by produceState<Jellyfin.About?>(null, item?.id) {
+            value = null
+            value = item?.let { i -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { jf.about(i) }.getOrNull() } }
+        }
+        val scroll = rememberScrollState()
+        val was = remember { intArrayOf(aboutScroll) }
+        LaunchedEffect(aboutScroll) { val by = aboutScroll - was[0]; was[0] = aboutScroll; if (by != 0) scroll.animateScrollBy(by * 260f) }
+        LaunchedEffect(item?.id) { scroll.scrollTo(0) }
+        val body = osdText.copy(fontSize = 24.sp, lineHeight = 34.sp, color = Color(0xE6FFFFFF))
+        val dimmed = body.copy(color = Color(0xA6FFFFFF))
+        @Composable fun Part(label: String, text: String?) {
+            if (text.isNullOrBlank()) return
+            Column { Text(label, style = dimmed.copy(fontSize = 20.sp)); Text(text, style = body) }
+        }
+        Column(Modifier.fillMaxHeight().width(660.dp).padding(24.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xF0121418))
+            .verticalScroll(scroll).padding(36.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            if (item != null) {
+                Text(item.title, style = osdText.copy(fontSize = 36.sp, fontWeight = FontWeight.Medium))
+                if (item.type == "Episode") Text(item.subtitle, style = body.copy(fontSize = 26.sp))
+                more?.tagline?.let { Text(it, style = dimmed) }
+                Text(item.overview?.ifBlank { null } ?: "No description for this one.", style = body)
+                val scores = listOfNotNull((details?.community ?: item.rating)?.let { "★ %.1f / 10".format(it) },
+                    (details?.critic ?: item.criticRating)?.let { "$it% critics" }, details?.official ?: item.officialRating)
+                Part("Ratings", scores.joinToString("   ·   "))
+                Part("Genres", (details?.genres?.ifEmpty { null } ?: item.genres).joinToString(", "))
+                Part(if (item.type == "Episode") "First aired" else "Released", more?.aired ?: (details?.year ?: item.year)?.toString())
+                if (leftMs > 0) Part("Ends at", SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(System.currentTimeMillis() + leftMs)))
+                Part("Directed by", more?.directors?.joinToString(", "))
+                Part("Cast", more?.cast?.joinToString("\n") { (n, r) -> if (r != null) "$n as $r" else n })
+                Part("Studio", more?.studios?.joinToString(", "))
+                Part("Picture", listOfNotNull(details?.video, details?.hdr).joinToString(", "))
+                Part("Sound tracks", more?.audio?.joinToString("\n"))
+                Part("Subtitles", more?.subtitles?.let { s -> if (s.size > 6) s.take(6).joinToString("\n") + "\nand ${s.size - 6} more" else s.joinToString("\n") })
+                if (item.type == "Episode") Part("About the show", more?.showOverview)
+            } else {
+                Text(ytTitle.ifBlank { "Now playing" }, style = osdText.copy(fontSize = 34.sp, fontWeight = FontWeight.Medium))
+                Part("Channel", ytAuthor)
+                if (leftMs > 0) Part("Ends at", SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(System.currentTimeMillis() + leftMs)))
+                Part("Chapters", ytChapters.joinToString("\n") { "${fmt(it.startMs)}  ${it.name}" })
+            }
+        }
+    }
+
     @Composable
     private fun PlaybackInfo(item: Jellyfin.Item?, modifier: Modifier) {
         var tick by remember { mutableIntStateOf(0) }

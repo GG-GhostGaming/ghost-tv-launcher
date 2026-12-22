@@ -187,7 +187,7 @@ object QuickTiles {
             "smarthome" -> Remaps.perform(ctx, "ghost:SmartHome")
             "recents" -> AppSwitcherActivity.open(ctx)
             "multiview" -> MultiViewActivity.open(ctx)
-            "ghost" -> start(ctx, Intent(ctx, MainActivity::class.java).putExtra("tab", "Settings")
+            "ghost" -> start(ctx, online.ghostnode.tvlauncher.core.Open.homeIntent().putExtra("tab", "Settings")
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             "power" -> online.ghostnode.tvlauncher.core.Power.sleep()
             "restart" -> shell("svc power reboot")

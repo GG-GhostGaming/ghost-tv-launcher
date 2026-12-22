@@ -865,6 +865,11 @@ private fun HomeScreenPage(prefs: Prefs) {
         item { Text("Rows", style = Type.rowTitle) }
         item { OrderList(online.ghostnode.tvlauncher.HomeLayout.rows, rows) { rows = it; prefs.homeRows = it; UiState.bump() } }
         item { AppChannelsSection(prefs) }
+        item {
+            var hide by remember { mutableStateOf(prefs.hideLiveTv) }
+            SettingRow(Icons.Rounded.LiveTv, "Hide Live TV", if (hide) "Jellyfin's Live TV isn't shown in My media" else "Off: Live TV shows in My media",
+                trailing = { Switch(hide, null) }) { hide = !hide; prefs.hideLiveTv = hide; UiState.bump() }
+        }
         item { Text("Top bar buttons", style = Type.rowTitle) }
         item { OrderList(online.ghostnode.tvlauncher.HomeLayout.icons, icons) { icons = it; prefs.topIcons = it; UiState.bump() } }
         item {
@@ -1027,6 +1032,10 @@ private fun QuickPanelPage(prefs: Prefs) {
         item { SettingRow(Icons.Rounded.SwapHoriz, "Side", if (left) "Left edge" else "Right edge (like Google TV)") { left = !left; prefs.qsLeft = left } }
         item { SettingRow(Icons.Rounded.ViewColumn, "Size", if (wide) "Wide: 3 tiles per row" else "Google TV size: 2 tiles per row") { wide = !wide; prefs.qsWide = wide } }
         item { SettingRow(Icons.Rounded.VolumeUp, "Volume slider", if (vol) "On" else "Off", trailing = { Switch(vol, null) }) { vol = !vol; prefs.qsVolume = vol } }
+        item {
+            var br by remember { mutableStateOf(prefs.qsBrightness) }
+            SettingRow(Icons.Rounded.LightMode, "Brightness slider", if (br) "On: the same brightness as the TV's own menu" else "Off", trailing = { Switch(br, null) }) { br = !br; prefs.qsBrightness = br }
+        }
         item { SettingRow(Icons.Rounded.Notifications, "Notifications", if (notif) "Shown in the panel (stays on the TV, nothing is sent anywhere)" else "Off",
             trailing = { Switch(notif, null) }) { notif = !notif; prefs.qsNotifications = notif; QuickPanelActivity.ensureNotificationAccess(ctx, notif) } }
         item {

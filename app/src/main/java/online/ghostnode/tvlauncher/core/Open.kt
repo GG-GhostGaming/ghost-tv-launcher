@@ -3,7 +3,6 @@ package online.ghostnode.tvlauncher.core
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import online.ghostnode.tvlauncher.MainActivity
 import online.ghostnode.tvlauncher.PlayerActivity
 import online.ghostnode.tvlauncher.QuickPanelActivity
 import online.ghostnode.tvlauncher.SystemActions
@@ -39,11 +38,16 @@ object Open {
     fun app(pkg: String, from: Context = Ghost.app): Boolean = launchIntent(pkg)?.let { start(it, from) } ?: false
 
     /** Home, where it was left. */
-    fun home(from: Context = Ghost.app) = start(Intent(from, MainActivity::class.java)
-        .addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT), from)
+    fun home(from: Context = Ghost.app) = start(homeIntent().addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT), from)
+
+    /**
+     * Ghost TV's Home as the TV itself opens it. Named by its class instead, Android keeps it
+     * apart from the TV's Home, and two whole Homes run, one unseen (seen in build 225).
+     */
+    fun homeIntent() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(Ghost.app.packageName)
 
     /** One of Home's tabs ("Settings", "Apps"...), and a page in Settings. */
-    fun homeTab(tab: String, settingsPage: String? = null, from: Context = Ghost.app) = start(Intent(from, MainActivity::class.java)
+    fun homeTab(tab: String, settingsPage: String? = null, from: Context = Ghost.app) = start(homeIntent()
         .putExtra("tab", tab).apply { settingsPage?.let { putExtra("settings_page", it) } }
         .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT), from)
 

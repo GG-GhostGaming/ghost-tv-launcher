@@ -8,7 +8,7 @@ import online.ghostnode.tvlauncher.VirtualKeys
  * own key handling treat them like the real remote's.
  *
  * Button names: up down left right ok back home menu volup voldown mute power
- * playpause next prev ff rew del enter.
+ * playpause next prev ff rew del enter chup chdown guide info n0-n9 red green yellow blue.
  */
 object Keys {
     fun press(button: String) = VirtualKeys.press(button)

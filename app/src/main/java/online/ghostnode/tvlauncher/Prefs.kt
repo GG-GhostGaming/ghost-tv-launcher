@@ -214,6 +214,14 @@ class Prefs(ctx: Context) {
     var qsVolume: Boolean
         get() = p.getBoolean("qs_volume", true)
         set(v) = p.edit().putBoolean("qs_volume", v).apply()
+    /** Brightness slider in the quick panel (the TV menu's own brightness). */
+    var qsBrightness: Boolean
+        get() = p.getBoolean("qs_brightness", true)
+        set(v) = p.edit().putBoolean("qs_brightness", v).apply()
+    /** Jellyfin's Live TV isn't shown among My media. */
+    var hideLiveTv: Boolean
+        get() = p.getBoolean("hide_live_tv", true)
+        set(v) = p.edit().putBoolean("hide_live_tv", v).apply()
     /** Google TV's app kept enabled (behind Ghost TV) for Google Home / Cast now playing. */
     var keepGoogleTv: Boolean
         get() = p.getBoolean("keep_google_tv", false)

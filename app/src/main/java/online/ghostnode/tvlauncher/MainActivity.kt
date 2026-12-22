@@ -42,6 +42,8 @@ class MainActivity : ComponentActivity() {
         ui.postDelayed({ GhostLog.ensureRunning(this); SystemActions.ensureKeyService(this) }, 3000)
     }
 
+    private companion object { var shown: java.lang.ref.WeakReference<MainActivity>? = null }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         online.ghostnode.tvlauncher.core.Events.start(this)
@@ -57,6 +59,9 @@ class MainActivity : ComponentActivity() {
         CastDecoy.sweep()
         // Screensaver / sleep times are Ghost TV's (Settings › Screensaver).
         kotlin.concurrent.thread { SystemActions.applyPower(Prefs(this)) }
+        // One Home only: another copy (opened some other way, unseen behind) goes.
+        shown?.get()?.takeIf { it !== this && !it.isFinishing && !it.isDestroyed && it.taskId != taskId }?.let { android.util.Log.i("GhostHome", "closing a second Home"); it.finishAndRemoveTask() }
+        shown = java.lang.ref.WeakReference(this)
         // Start on the first item of the first row.
         tabRequest = "Home!" to System.nanoTime()
         if (savedInstanceState == null) handleIntent(intent)
