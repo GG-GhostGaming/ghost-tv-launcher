@@ -530,7 +530,7 @@ class PlayerActivity : ComponentActivity() {
         // With the Cast session starting, the decoder starts once our player is back on top.
         else if (ytId != null) loadYouTube(intent.getLongExtra("yt_start", 0))
         else window.decorView.postDelayed({ prepareOnce() }, wait)
-        if (jfMode) thread { jf.reportStart(itemId, startMs * 10_000, method, session) }
+        if (jfMode) { val i = itemId; val m = method; val s = session; WatchReports.send { jf.reportStart(i, startMs * 10_000, m, s) } }
 
         // Media session: remote "next/previous" mean the next/previous episode.
         val sessionPlayer = object : ForwardingPlayer(player) {
@@ -738,7 +738,18 @@ class PlayerActivity : ComponentActivity() {
         bouncedAt = 0L
         if (decoyLost) scheduleRelaunch()
     }
-    override fun onPause() { super.onPause(); pausedAt = android.os.SystemClock.uptimeMillis() }
+    override fun onPause() {
+        super.onPause(); pausedAt = android.os.SystemClock.uptimeMillis()
+        // Told to the server right away: Home (on its way to the front) waits for it.
+        if (prepared) reportWhere(!player.isPlaying)
+    }
+
+    /** Where this episode or film is now, to Jellyfin. */
+    private fun reportWhere(paused: Boolean) {
+        if (!jfMode) return
+        val i = itemId; val p = player.currentPosition * 10_000; val s = session
+        WatchReports.send { jf.reportProgress(i, p, paused, s) }
+    }
     override fun onStop() {
         super.onStop(); PlayerRoom.active = false; PlayerRoom.release()
         playingWhenStopped = player.playWhenReady
@@ -749,7 +760,7 @@ class PlayerActivity : ComponentActivity() {
             if (pane == null && pipInput == null && !isFinishing && prepared) {
                 behind = true; videoView?.player = null
                 online.ghostnode.tvlauncher.ui.PreviewGate.releasedAt = android.os.SystemClock.elapsedRealtime()
-                if (jfMode) { val i = itemId; val p = player.currentPosition * 10_000; val s = session; thread { jf.reportProgress(i, p, true, s) } }
+                reportWhere(true)
             }
         }
     }
@@ -976,7 +987,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         restoreTvVol()
         val pos = player.currentPosition * 10_000
-        if (jfMode) thread { jf.reportStopped(itemId, pos, session) }
+        if (jfMode) { val i = itemId; val s = session; WatchReports.send { jf.reportStopped(i, pos, s) } }
         else ytId?.let { id -> if (yt != null) { val ms = player.currentPosition; val c = applicationContext; thread { YouTubePlugin.history(c, id, ms) } } }
         Log.i(TAG, "release at ${player.currentPosition}ms")
         if (current === this) current = null
@@ -1287,7 +1298,7 @@ class PlayerActivity : ComponentActivity() {
     /** Plays [next] in this player: report the old one stopped, start the new one. */
     private fun switchTo(next: Jellyfin.Item) {
         val oldId = itemId; val oldPos = player.currentPosition * 10_000; val oldSession = session
-        thread { jf.reportStopped(oldId, oldPos, oldSession) }
+        WatchReports.send { jf.reportStopped(oldId, oldPos, oldSession) }
         session = UUID.randomUUID().toString().replace("-", "")
         method = "DirectPlay"; triedHls = false
         upNextHidden = false; upNextShown = false; nextEpisode = null
@@ -1301,7 +1312,7 @@ class PlayerActivity : ComponentActivity() {
         player.setMediaItem(mediaItem((startUrl(next.id))), startMs)
         holdUntilFrame(armNow = true); player.prepare()
         val s = session; val m = method
-        thread { jf.reportStart(next.id, startMs * 10_000, m, s) }
+        WatchReports.send { jf.reportStart(next.id, startMs * 10_000, m, s) }
         osd = true
     }
 
@@ -1510,7 +1521,7 @@ class PlayerActivity : ComponentActivity() {
                     pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); buf = player.bufferedPosition
                     playing = player.isPlaying
                 }
-                if (++n % 20 == 0) { val p = player.currentPosition * 10_000; val paused = !player.isPlaying; if (jfMode) thread { jf.reportProgress(itemId, p, paused, session) } }
+                if (++n % 20 == 0 && !behind) reportWhere(!player.isPlaying)
                 if (n % 60 == 0 && ytSignedIn && player.isPlaying) ytId?.let { id -> val ms = player.currentPosition; val ac = applicationContext; thread { YouTubePlugin.history(ac, id, ms) } }
                 val sa = sleepAtMs
                 if ((sa > 0 && System.currentTimeMillis() >= sa) || (sa == -1L && player.duration > 0 && player.duration - player.currentPosition < 1500)) { player.pause(); finish() }

@@ -81,7 +81,7 @@ object JellyfinLive {
     private fun changed(type: String) { main.post {
         Log.i(TAG, type)
         // A scan or a few quick edits come as a burst: reload once it settles.
-        main.removeCallbacks(bump); main.postDelayed(bump, 3000)
+        main.removeCallbacks(bump); main.postDelayed(bump, if (type == "UserDataChanged") 700 else 3000)
     } }
 
     private fun dropped(ws: WebSocket, why: String) { main.post {

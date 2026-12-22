@@ -64,6 +64,12 @@ object TvLink {
     private var out: Writer? = null
     private var worker: Thread? = null
     private var lastArt: Bitmap? = null
+    private var lastArt64 = ""
+    /** When the TV last said anything. */
+    @Volatile private var heardAt = 0L
+    /** Cuts a wait short: the network came back, or you opened the app. */
+    private val nudge = java.util.concurrent.Semaphore(0)
+    private fun rest(ms: Long) { nudge.drainPermits(); nudge.tryAcquire(ms, java.util.concurrent.TimeUnit.MILLISECONDS) }
 
     private fun prefs() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     var manualHost: String
@@ -76,6 +82,15 @@ object TvLink {
     fun init(ctx: Context) {
         if (::app.isInitialized) return
         app = ctx.applicationContext
+        // Wi-Fi back (or another one): look again now, not at the next try.
+        runCatching {
+            app.getSystemService(android.net.ConnectivityManager::class.java).registerNetworkCallback(
+                android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(),
+                object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(n: android.net.Network) = check()
+                    override fun onLost(n: android.net.Network) = check()
+                })
+        }
         thread(isDaemon = true) { prefs().getString("apps", null)?.let { s -> runCatching { gotApps(org.json.JSONArray(s), ask = false) } } }
     }
 
@@ -110,6 +125,16 @@ object TvLink {
     @Synchronized fun hold(ctx: Context, who: String) {
         init(ctx); holders += who
         if (worker == null) { worker = thread(name = "tvlink", isDaemon = true) { loop() } }
+        else check()
+    }
+
+    /** Still there? A connection that died while the phone slept looks fine until it's asked: no answer in 3 s = a new one. */
+    private fun check() {
+        nudge.release()
+        val s = sock?.takeIf { status.value is Status.Connected } ?: return
+        val asked = android.os.SystemClock.elapsedRealtime()
+        send(JSONObject().put("t", "ping"))
+        main.postDelayed({ if (sock === s && heardAt < asked) thread { Log.i(TAG, "no answer: connecting again"); runCatching { s.close() } } }, 3000)
     }
 
     @Synchronized fun release(who: String) {
@@ -133,15 +158,23 @@ object TvLink {
             }
             val target = manualHost.takeIf { it.isNotBlank() }?.let { h ->
                 val parts = h.split(":"); parts[0] to (parts.getOrNull(1)?.toIntOrNull() ?: 7385)
-            } ?: discover()
-            if (target == null) { Thread.sleep(2000); continue }
+            } ?: lastPlace() ?: discover()
+            if (target == null) { rest(1000); continue }
             status.value = Status.Connecting(target.first)
             runCatching { session(target.first, target.second) }.onFailure { Log.i(TAG, "link: ${it.message}") }
             sock = null; out = null
             if (status.value !is Status.NeedCode && status.value !is Status.BadCode) status.value = Status.Searching
             media.value = null
-            if (wanted()) Thread.sleep(2500)
+            if (wanted()) rest(1500)
         }
+    }
+
+    /** Where the TV was last time, if it's there now: no search needed. */
+    private fun lastPlace(): Pair<String, Int>? {
+        val last = prefs().getString("last", null) ?: return null
+        val host = last.substringBeforeLast(':'); val port = last.substringAfterLast(':').toIntOrNull() ?: return null
+        status.value = Status.Searching
+        return if (runCatching { Socket().use { it.connect(InetSocketAddress(host, port), 1500) } }.isSuccess) host to port else null
     }
 
     /** First Ghost TV found on the network (last one used preferred), or null after a few seconds. */
@@ -157,13 +190,17 @@ object TvLink {
             override fun onServiceLost(i: NsdServiceInfo) {}
             override fun onServiceFound(i: NsdServiceInfo) {
                 @Suppress("DEPRECATION")
-                nsd.resolveService(i, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(i: NsdServiceInfo, e: Int) {}
+                fun resolve(again: Int): Unit = nsd.resolveService(i, object : NsdManager.ResolveListener {
+                    // Busy with another one, or no answer yet: asked again.
+                    override fun onResolveFailed(x: NsdServiceInfo, e: Int) { if (again > 0) main.postDelayed({ runCatching { resolve(again - 1) } }, 400) }
                     override fun onServiceResolved(r: NsdServiceInfo) {
-                        @Suppress("DEPRECATION") val h = r.host?.hostAddress ?: return
+                        @Suppress("DEPRECATION") val all = if (Build.VERSION.SDK_INT >= 34) r.hostAddresses else listOfNotNull(r.host)
+                        // The plain address first: a link-local one can't be connected to like this.
+                        val h = (all.firstOrNull { it is java.net.Inet4Address } ?: all.firstOrNull { !it.isLinkLocalAddress })?.hostAddress ?: return
                         q.offer(h to r.port)
                     }
                 })
+                resolve(5)
             }
         }
         runCatching { nsd.discoverServices("_ghostremote._tcp", NsdManager.PROTOCOL_DNS_SD, l) }
@@ -190,6 +227,7 @@ object TvLink {
         try {
             while (wanted()) {
                 val line = r.readLine() ?: break
+                heardAt = android.os.SystemClock.elapsedRealtime()
                 val m = runCatching { JSONObject(line) }.getOrNull() ?: continue
                 when (m.optString("t")) {
                     "ok" -> {
@@ -211,14 +249,13 @@ object TvLink {
     }
 
     private fun parseMedia(m: JSONObject): Media? {
-        if (m.optBoolean("none")) { lastArt = null; return null }
-        val old = media.value
+        if (m.optBoolean("none")) { lastArt = null; lastArt64 = ""; return null }
         val title = m.optString("title")
         val art = m.optString("art").takeIf { it.isNotEmpty() }?.let { b64 ->
-            if (old?.title == title && lastArt != null) lastArt
+            if (b64 == lastArt64 && lastArt != null) lastArt
             else runCatching { Base64.decode(b64, Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
         }
-        lastArt = art
+        lastArt = art; lastArt64 = m.optString("art")
         return Media(title, m.optString("sub"), m.optBoolean("playing"), m.optLong("pos"), m.optLong("dur"),
             android.os.SystemClock.elapsedRealtime(), art, m.optString("app"))
     }

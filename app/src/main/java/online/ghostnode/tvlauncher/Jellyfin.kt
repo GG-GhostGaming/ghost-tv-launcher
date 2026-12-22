@@ -197,12 +197,16 @@ class Jellyfin(private val prefs: Prefs) {
      * first. A show already in the list with a half-watched episode isn't repeated.
      */
     fun continueWatching(): List<Item> {
+        // The three questions at once: Home waits for the slowest, not for all of them in turn.
+        fun <T> soon(f: () -> T) = java.util.concurrent.FutureTask(f).also { Thread(it).start() }
+        val nextSoon = soon { nextUp() }
+        val playedSoon = soon { items(call("GET", "/Users/${prefs.jfUserId}/Items?Recursive=true&IncludeItemTypes=Episode&Filters=IsPlayed" +
+            "&SortBy=DatePlayed&SortOrder=Descending&Limit=200&EnableImageTypes=None")) }
         val resume = resume()
-        val next = nextUp()
+        val next = nextSoon.get()
         // When was each show last watched? (Next Up episodes themselves were never played.)
         val lastBySeries = HashMap<String, Long>()
-        items(call("GET", "/Users/${prefs.jfUserId}/Items?Recursive=true&IncludeItemTypes=Episode&Filters=IsPlayed" +
-            "&SortBy=DatePlayed&SortOrder=Descending&Limit=200&EnableImageTypes=None"))
+        playedSoon.get()
             .forEach { e -> e.seriesId?.let { sid -> if (e.lastPlayed > (lastBySeries[sid] ?: 0)) lastBySeries[sid] = e.lastPlayed } }
         val inProgress = resume.mapNotNull { it.seriesId }.toSet()
         val ups = next.filter { it.seriesId !in inProgress }.map { it.copy(lastPlayed = lastBySeries[it.seriesId] ?: 0) }

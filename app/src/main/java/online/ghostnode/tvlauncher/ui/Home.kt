@@ -64,7 +64,9 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 import java.text.SimpleDateFormat
@@ -90,6 +92,8 @@ private object G {
  */
 private class HomeCache {
     var rows by mutableStateOf<List<HomeRow>?>(null)
+    /** The rows each layout entry gave, last time. */
+    var parts: Map<String, List<HomeRow>> = emptyMap()
     var hero by mutableStateOf<Jellyfin.Item?>(null)
     var focusedRow by mutableIntStateOf(0)
     val list = androidx.compose.foundation.lazy.LazyListState()
@@ -313,6 +317,7 @@ private fun Clock(prefs: Prefs) {
 
 /** One Home row: Jellyfin items, Jellyfin libraries, or the apps row. */
 private sealed class HomeRow(val id: String, val title: String) {
+    val empty get() = when (this) { is YouTube -> videos.isEmpty(); is Music -> items.isEmpty(); else -> false }
     class Media(id: String, title: String, val items: List<Jellyfin.Item>) : HomeRow(id, title)
     class Libraries(val libs: List<Jellyfin.Library>) : HomeRow("libraries", "My media")
     object AppsRow_ : HomeRow("apps", "Your apps")
@@ -323,6 +328,9 @@ private sealed class HomeRow(val id: String, val title: String) {
     /** A row another app publishes for the TV's Home (a preview channel), or Watch Next from every app. */
     class AppChannel(id: String, title: String, val programs: List<TvChannels.Program>, val showApp: Boolean) : HomeRow(id, title)
 }
+
+/** Rows from the internet, not from the TV or your server. */
+private val SLOW_ROWS = setOf("youtube", "ytmusic")
 
 /** A Home row id may stand for several rows: "appchannels" is one row per channel other apps publish. */
 private fun loadRows(ctx: android.content.Context, prefs: Prefs, jf: Jellyfin, id: String, order: List<String>): List<HomeRow> = when (id) {
@@ -410,14 +418,39 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
     // JellyfinLive.version: the server said something changed (new library, items, progress).
     LaunchedEffect(jf.signedIn, order, refreshKey, JellyfinLive.version) {
         val firstLoad = cache.rows == null
-        val loaded = withContext(Dispatchers.IO) { order.flatMap { loadRows(ctx, prefs, jf, it, order) } }
-        cache.rows = loaded
-        val first = loaded.firstNotNullOfOrNull { (it as? HomeRow.Media)?.items?.firstOrNull() }
-        if (hero == null && first != null) { hero = first; onBackdrop(jf.backdropUrl(first)) }
-        // Rows arrive above "Your apps"; the list would stay anchored to the apps row
-        // and Continue watching would end up scrolled off the top.
-        if (firstLoad || focusedRow == 0) list.scrollToItem(0)
-        if (stillWanted()) { focusedRow = 0; focusFirst() }
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        suspend fun show(parts: Map<String, List<HomeRow>>, what: String) {
+            val was = cache.rows?.getOrNull(focusedRow)?.id
+            val loaded = order.flatMap { parts[it].orEmpty() }
+            cache.parts = parts; cache.rows = loaded
+            android.util.Log.i("GhostHome", "$what rows after ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+            if (!stillWanted()) loaded.indexOfFirst { it.id == was }.let { if (it >= 0) focusedRow = it }
+            // The title on show, with its new progress.
+            val items = loaded.filterIsInstance<HomeRow.Media>().flatMap { it.items }
+            hero?.let { h -> items.firstOrNull { it.id == h.id }?.let { if (it != h) hero = it } }
+            val first = items.firstOrNull()
+            if (hero == null && first != null) { hero = first; onBackdrop(jf.backdropUrl(first)) }
+            // Rows arrive above "Your apps"; the list would stay anchored to the apps row
+            // and Continue watching would end up scrolled off the top.
+            if (firstLoad || focusedRow == 0) list.scrollToItem(0)
+        }
+        // All rows load at the same time. YouTube's take longest: on a refresh the rest don't wait for them.
+        val parts = kotlinx.coroutines.coroutineScope {
+            val jobs = order.associateWith { id -> async(Dispatchers.IO) {
+                // What you just watched reaches the server first.
+                if (id !in SLOW_ROWS) online.ghostnode.tvlauncher.WatchReports.settle(1500)
+                loadRows(ctx, prefs, jf, id, order)
+            } }
+            if (!firstLoad) {
+                val quick = jobs.filterKeys { it !in SLOW_ROWS }.mapValues { it.value.await() }
+                show(cache.parts.filterKeys { it in SLOW_ROWS && it in order } + quick, "your")
+                if (stillWanted()) { resetKey = System.nanoTime(); launch { focusedRow = 0; focusFirst() } }
+            }
+            // YouTube didn't answer: its last videos stay.
+            jobs.mapValues { (id, j) -> j.await().let { new -> if (id in SLOW_ROWS && new.all { it.empty }) cache.parts[id] ?: new else new } }
+        }
+        show(parts, "all")
+        if (firstLoad && stillWanted()) { focusedRow = 0; focusFirst() }
     }
 
     // Google TV scrolling: the focused row moves up to the top; past the first row
@@ -642,6 +675,10 @@ private fun RowTitle(text: String) =
 private fun MediaRow(title: String, items: List<Jellyfin.Item>, jf: Jellyfin, modifier: Modifier, first: FocusRequester?, resetKey: Long,
                      onFocus: (Jellyfin.Item) -> Unit, onHold: (Jellyfin.Item) -> Unit = {}, onClick: (Jellyfin.Item) -> Unit) {
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // A row at its start stays there when something new comes first (it would keep the old first card at the edge).
+    val firstId = items.firstOrNull()?.id
+    val atStart = remember(firstId) { androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { rowState.firstVisibleItemIndex == 0 } }
+    LaunchedEffect(firstId) { if (atStart) rowState.scrollToItem(0) }
     LaunchedEffect(resetKey) { if (resetKey != 0L) rowState.scrollToItem(0) }
     Column(modifier) {
         RowTitle(title)

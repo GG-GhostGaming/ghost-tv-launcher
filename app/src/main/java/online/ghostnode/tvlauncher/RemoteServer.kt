@@ -223,8 +223,9 @@ object RemoteServer {
     private fun countPhones() = online.ghostnode.tvlauncher.core.Events.phones.set(clients.count { it.authed })
 
     private fun mediaLoop() {
-        var lastArtTitle = ""
+        var artFor = ""
         var art: String? = null
+        var artTries = 0
         var tick = 0
         while (true) {
             // Asleep until a phone is connected (no polling while nobody listens).
@@ -237,11 +238,17 @@ object RemoteServer {
             val key: String
             if (p == null) { key = "none"; msg.put("none", true) }
             else {
-                if (p.title != lastArtTitle) {
-                    lastArtTitle = p.title
-                    art = runCatching { p.art?.asAndroidBitmap()?.let { thumb(it) } }.getOrNull()
+                // Its picture: often there a moment after the title, or only as an address. Tried
+                // until there is one (each episode has its own, whatever the title).
+                val what = p.artUri ?: "${p.title}|${p.sub}"
+                if (what != artFor) { artFor = what; art = null; artTries = 0 }
+                if (art == null && artTries < 10) {
+                    artTries++
+                    art = runCatching { (p.art?.asAndroidBitmap() ?: p.artUri?.let { artFrom(it) })?.let { thumb(it) } }
+                        .onFailure { Log.w(TAG, "picture: ${it.message}") }.getOrNull()
+                    if (art != null) Log.i(TAG, "picture ready after $artTries (${art!!.length / 1024} KB)")
                 }
-                key = "${p.title}|${p.sub}|${p.playing}|${p.dur}|${p.pos / 15000}"
+                key = "${p.title}|${p.sub}|${p.playing}|${p.dur}|${p.pos / 15000}|${art?.hashCode()}"
                 msg.put("title", p.title).put("sub", p.sub ?: "").put("playing", p.playing)
                     .put("pos", p.pos).put("dur", p.dur).put("app", p.c.packageName)
                 if (art != null) msg.put("art", art)
@@ -250,7 +257,19 @@ object RemoteServer {
         }
     }
 
-    private fun thumb(b: Bitmap): String {
+    /** The picture at an address the player gave (your server, YouTube, or another app's file). */
+    private fun artFrom(uri: String): Bitmap? {
+        val bytes = if (uri.startsWith("http")) {
+            val c = java.net.URL(uri).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 2000; c.readTimeout = 3000
+            try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
+        } else app.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { it.readBytes() } ?: return null
+        return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
+
+    private fun thumb(b0: Bitmap): String {
+        // (A picture in video memory can't be scaled or saved as it is.)
+        val b = if (b0.config == Bitmap.Config.HARDWARE) b0.copy(Bitmap.Config.ARGB_8888, false) else b0
         val s = 320f / maxOf(b.width, b.height)
         val sb = if (s < 1f) Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true) else b
         val o = java.io.ByteArrayOutputStream(); sb.compress(Bitmap.CompressFormat.JPEG, 80, o)
