@@ -193,7 +193,7 @@ object QuickTiles {
             "multiview" -> MultiViewActivity.open(ctx)
             "ghost" -> start(ctx, Intent(ctx, MainActivity::class.java).putExtra("tab", "Settings")
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-            "power" -> PowerAnim.sleepThen(ctx) { shell("input keyevent KEYCODE_SLEEP") }
+            "power" -> online.ghostnode.tvlauncher.core.Power.sleep()
             "restart" -> shell("svc power reboot")
             "settings" -> SystemActions.openSettings(ctx)
             "sleep" -> { cycleSleep(ctx, prefs); return false }

@@ -201,13 +201,11 @@ object QuickShare {
         val pm = app.getSystemService(android.os.PowerManager::class.java) ?: return
         if (pm.isInteractive) return
         Log.i(TAG, "share while the TV is off: waking it")
-        val viaShell = runCatching { ShizukuShell.isRunning() && ShizukuShell.hasPermission() && ShizukuShell.exec("input keyevent KEYCODE_WAKEUP").code == 0 }.getOrDefault(false)
-        if (!viaShell) runCatching {
+        if (!online.ghostnode.tvlauncher.core.Shell.available) runCatching {
             @Suppress("DEPRECATION")
             pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "ghost:share").acquire(5000)
         }
-        val until = android.os.SystemClock.uptimeMillis() + 10_000
-        while (!pm.isInteractive && android.os.SystemClock.uptimeMillis() < until) Thread.sleep(100)
+        online.ghostnode.tvlauncher.core.Power.wakeAndWait()
         // Home comes back up first; opening on top of it right away can be lost in the wake-up.
         Thread.sleep(1500)
         Log.i(TAG, "awake for the share: ${pm.isInteractive}")
@@ -223,14 +221,11 @@ object QuickShare {
         ui.post {
             when {
                 // Shared from the YouTube Music app: its own player (no video), not the video player.
-                link != null && YtMusic.link(link) != null -> app.startActivity(Intent(app, YouTubeLinkActivity::class.java)
-                    .setAction(Intent.ACTION_VIEW).setData(Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                yt != null -> PlayerActivity.startYouTube(app, yt, YouTubePlugin.startMs(link ?: t))
-                link != null -> runCatching {
-                    app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }.onFailure { RemoteServer.setClip(t, from) }
+                link != null && YtMusic.link(link) != null -> online.ghostnode.tvlauncher.core.Open.music(link)
+                yt != null -> online.ghostnode.tvlauncher.core.Open.youtube(yt, YouTubePlugin.startMs(link ?: t))
+                link != null -> if (!online.ghostnode.tvlauncher.core.Open.link(link)) online.ghostnode.tvlauncher.core.Clipboard.set(t, from)
                 // Plain text (e.g. "Share" on the phone's copy pop-up): onto the TV's clipboard.
-                else -> RemoteServer.setClip(t, from)
+                else -> online.ghostnode.tvlauncher.core.Clipboard.set(t, from)
             }
         }
     }
