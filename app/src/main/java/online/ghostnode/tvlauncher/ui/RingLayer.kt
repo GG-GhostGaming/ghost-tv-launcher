@@ -75,6 +75,8 @@ class RingLayer(private val view: View) {
     companion object {
         /** For measuring (adb hook): "layer", "window" (steps, drawn in the window), "old" (every frame), "still". */
         @Volatile var mode = "layer"
+        /** The smallest change of brightness worth showing, as a share of the ring's present one. */
+        @Volatile var step = 0.03f
 
         /** Where the item is in its window, zoom included; null when part of it is cut off. */
         fun place(c: LayoutCoordinates?): Rect? {

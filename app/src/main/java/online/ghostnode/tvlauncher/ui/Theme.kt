@@ -179,12 +179,14 @@ private fun Modifier.focusRing(shape: Shape): Modifier = composed {
                     onLayer = layer.show(p, drawn.stroke, Palette.highlight.toArgb(), drawn.width, now)
                     if (onLayer) { inWindow.floatValue = 0f; start = android.os.SystemClock.uptimeMillis() }
                 }
-                // Full to faint in 2 s and back, in steps too small to see (32 to the whole range).
+                // Full to faint in 2 s and back, in steps too small to see: each a share of the
+                // brightness it has now (equal steps are invisible when bright, jumps when faint).
                 val t = ((android.os.SystemClock.uptimeMillis() - start) % 4000) / 2000f
                 val e = androidx.compose.animation.core.FastOutSlowInEasing.transform(if (t <= 1f) t else 2f - t)
-                val a = 1f - 0.8f * if (RingLayer.mode == "old") e else kotlin.math.round(e * 26f) / 26f
-                if (a != shown) { shown = a; if (onLayer) layer.alpha(a) else inWindow.floatValue = a }
-                if (RingLayer.mode == "old") androidx.compose.runtime.withFrameNanos { } else kotlinx.coroutines.delay(40)
+                val a = 1f - 0.8f * e
+                val least = if (RingLayer.mode == "old") 0f else maxOf(1f / 255f, shown * RingLayer.step)
+                if (kotlin.math.abs(a - shown) > least) { shown = a; if (onLayer) layer.alpha(a) else inWindow.floatValue = a }
+                if (RingLayer.mode == "old") androidx.compose.runtime.withFrameNanos { } else kotlinx.coroutines.delay(33)
             }
         } finally { layer.hide(); inWindow.floatValue = 1f }
     }
