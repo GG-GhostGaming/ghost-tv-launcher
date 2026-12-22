@@ -116,6 +116,8 @@ class MultiViewActivity : ComponentActivity() {
         val prefs = Prefs(this)
         // See-through window: the HDMI picture lives on the hardware video plane under
         // every app window, so the HDMI panel is a hole cut through to it.
+        // No screensaver over a console, a PC or a video that plays in a pane.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         setContent {
