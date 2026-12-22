@@ -412,6 +412,12 @@ object QuickShare {
                 fileMetas.isNotEmpty() -> "${fileMetas.size} files"
                 else -> { reject(4); return }
             }
+            // While the TV is off only a remembered phone may wake it; anyone else is turned away
+            // without the screen coming on (a new phone has to share while the TV is on).
+            if (!online.ghostnode.tvlauncher.core.Power.isOn && !(known(from) && from in trusted(app))) {
+                Log.i(TAG, "TV is off and $from isn't a remembered phone: declined without waking")
+                reject(2); return
+            }
             wakeForShare()
             val answer = ask(from, what, pin)
             if (answer == 0) { Log.i(TAG, "declined $what from $from"); reject(2); return }

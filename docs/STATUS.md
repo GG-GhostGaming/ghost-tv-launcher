@@ -337,3 +337,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 217: Ghost Remote, the phone companion app (ghost-remote-217.apk in the release): remote buttons, typing (Enter to send, or live), phone clipboard to the TV, and what the TV plays in the phone's media controls. TV side: paired phone remotes (Settings › Quick Share), and plain text shared over Quick Share goes onto the TV's clipboard.
 - Build 218: phone remote: the virtual remote is made as soon as a phone connects, so its first button press isn't lost.
 - Build 219: under the hood only: core modules (Shell, Power, Keys, Media, Clipboard, Open, Notify) that the newer code calls; docs/ARCHITECTURE.md maps the code. Nothing on screen changes.
+- Build 220: Quick Share while the TV is off: only a remembered phone wakes it; anyone else is declined and the TV stays off.
