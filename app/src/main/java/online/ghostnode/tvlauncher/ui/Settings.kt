@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 
-private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, MultiviewApps, Buttons, QuickPanel, HomeScreen, Picture, Diagnostics, Pip, YouTube, YouTubeMusic, QuickShare }
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, MultiviewApps, Buttons, QuickPanel, HomeScreen, MyMedia, Picture, Diagnostics, Pip, YouTube, YouTubeMusic, QuickShare }
 
 @Composable
 fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAccent: (Long) -> Unit, onClose: () -> Unit) {
@@ -62,6 +62,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Diagnostics -> "Ghost TV keeps a log of what the TV is doing in /sdcard/GhostTV/logs, up to about 470 MB, oldest deleted first. It survives restarts, so freezes and surprise reboots can be traced. Nothing leaves the TV."
                     Page.Picture -> "Pick any picture on the TV or a USB drive. It's copied into Ghost TV, so you can remove the original."
                     Page.HomeScreen -> "Turn Home rows and top-bar buttons on or off and move them up or down. The welcome text shows when nothing is selected."
+                    Page.MyMedia -> "Which of your Jellyfin libraries show in the My media row on Home. Hiding one only takes it off Home; nothing changes on your server. You can also hold OK on one in the row to hide it."
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
                     Page.MultiviewApps -> "Two lists of apps Multiview panes may show. TV apps go in big panes: full screen, the four corners and the main pane (scaled to fit; they restart once when placed). Phone and tablet apps go in any pane, and are the only choice for small or tall ones (side panes, halves): they lay themselves out for the pane. A Multiview app stays off Home and Apps unless \"Also on Home\" is on; that's separate from Hidden apps."
                     Page.QuickPanel -> "The panel that opens from the gear on Home, by holding Home, or with the remote's Settings button. In the panel, hold OK on any tile (or pick Edit tiles) to add, remove and reorder tiles."
@@ -79,6 +80,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Privacy -> PrivacyPage()
                     Page.Appearance -> AppearancePage(prefs, onAccent) { page = Page.Picture }
                     Page.HiddenApps -> HiddenAppsPage(prefs)
+                    Page.MyMedia -> MyMediaPage(prefs)
                     Page.MultiviewApps -> MultiviewAppsPage(prefs)
                     Page.Buttons -> ButtonsPage()
                     Page.QuickPanel -> QuickPanelPage(prefs)
@@ -232,6 +234,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.Palette, "Appearance", "Size, colours, focus zoom, profile picture, player") { go(Page.Appearance) } }
         item { SettingRow(Icons.Rounded.Shield, "Privacy", "Turn TV tracking services on or off") { go(Page.Privacy) } }
         item { SettingRow(Icons.Rounded.VisibilityOff, "Hidden apps", "${prefs.hidden.size} hidden") { go(Page.HiddenApps) } }
+        if (prefs.jfToken.isNotBlank()) item { SettingRow(Icons.Rounded.VideoLibrary, "My media", "Which libraries show on Home") { go(Page.MyMedia) } }
         item { SettingRow(Icons.Rounded.SpaceDashboard, "Multiview", "Apps for panes: ${prefs.mvApps.size} allowed · ${online.ghostnode.tvlauncher.Apps.mvOnly(prefs).size} kept off Home") { go(Page.MultiviewApps) } }
         item {
             val qs = online.ghostnode.tvlauncher.QuickShare
@@ -865,11 +868,6 @@ private fun HomeScreenPage(prefs: Prefs) {
         item { Text("Rows", style = Type.rowTitle) }
         item { OrderList(online.ghostnode.tvlauncher.HomeLayout.rows, rows) { rows = it; prefs.homeRows = it; UiState.bump() } }
         item { AppChannelsSection(prefs) }
-        item {
-            var hide by remember { mutableStateOf(prefs.hideLiveTv) }
-            SettingRow(Icons.Rounded.LiveTv, "Hide Live TV", if (hide) "Jellyfin's Live TV isn't shown in My media" else "Off: Live TV shows in My media",
-                trailing = { Switch(hide, null) }) { hide = !hide; prefs.hideLiveTv = hide; UiState.bump() }
-        }
         item { Text("Top bar buttons", style = Type.rowTitle) }
         item { OrderList(online.ghostnode.tvlauncher.HomeLayout.icons, icons) { icons = it; prefs.topIcons = it; UiState.bump() } }
         item {
@@ -904,6 +902,29 @@ private fun HiddenAppsPage(prefs: Prefs) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (hidden.isEmpty()) item { Text("No hidden apps. Hold OK on an app to hide it.", style = Type.body) }
         items(hidden) { p -> SettingRow(Icons.Rounded.Visibility, p, "Select to show again") { prefs.hidden = prefs.hidden - p; hidden = prefs.hidden.toList() } }
+    }
+}
+
+/** Every library on the server, each on or off in the My media row. */
+@Composable
+private fun MyMediaPage(prefs: Prefs) {
+    var libs by remember { mutableStateOf<List<online.ghostnode.tvlauncher.Jellyfin.Library>?>(null) }
+    LaunchedEffect(Unit) { libs = withContext(Dispatchers.IO) { runCatching { online.ghostnode.tvlauncher.Jellyfin(prefs).libraries() }.getOrDefault(emptyList()) } }
+    var hidden by remember(libs) { mutableStateOf(libs.orEmpty().filter { prefs.libraryHidden(it) }.map { it.id }.toSet()) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val l = libs
+        if (l == null) item { Text("Asking your server…", style = Type.body) }
+        else if (l.isEmpty()) item { Text("Couldn't reach your Jellyfin server.", style = Type.body) }
+        else items(l, key = { it.id }) { lib ->
+            val on = lib.id !in hidden
+            SettingRow(when (lib.type) {
+                "movies" -> Icons.Rounded.Movie; "tvshows" -> Icons.Rounded.Tv; "music" -> Icons.Rounded.LibraryMusic
+                "livetv" -> Icons.Rounded.LiveTv; "boxsets" -> Icons.Rounded.VideoLibrary; else -> Icons.Rounded.Folder
+            }, lib.name, if (on) "Shown in My media" else "Hidden", trailing = { Switch(on, null) }) {
+                prefs.hideLibrary(lib, on); hidden = if (on) hidden + lib.id else hidden - lib.id
+                UiState.bump()
+            }
+        }
     }
 }
 

@@ -217,11 +217,11 @@ class Jellyfin(private val prefs: Prefs) {
     /** Recently added, all types (episodes grouped by show), newest first. */
     fun recentlyAdded() = items(call("GET", "/Users/${prefs.jfUserId}/Items/Latest?Limit=24&GroupItems=true&Fields=$fields"))
     fun favorites() = items(call("GET", "/Users/${prefs.jfUserId}/Items?Recursive=true&Filters=IsFavorite&IncludeItemTypes=Movie,Series,Episode&SortBy=DateCreated&SortOrder=Descending&Limit=24&Fields=$fields"))
+    /** The server's libraries, the ones hidden from My media too. */
     fun libraries(): List<Library> {
         val o = JSONObject(call("GET", "/Users/${prefs.jfUserId}/Views") ?: return emptyList())
         val a = o.optJSONArray("Items") ?: return emptyList()
-        return (0 until a.length()).map { a.getJSONObject(it) }
-            .filter { !prefs.hideLiveTv || it.optString("CollectionType") != "livetv" }.map {
+        return (0 until a.length()).map { a.getJSONObject(it) }.map {
             Library(it.optString("Id"), it.optString("Name"), it.optString("CollectionType"), it.optJSONObject("ImageTags")?.optString("Primary")?.ifBlank { null })
         }
     }

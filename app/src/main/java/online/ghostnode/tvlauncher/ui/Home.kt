@@ -349,14 +349,14 @@ private fun loadRows(ctx: android.content.Context, prefs: Prefs, jf: Jellyfin, i
     }
     "ytmusic" -> if (!prefs.ytmHome || online.ghostnode.tvlauncher.YouTubePlugin.installedCode(ctx) <= 0 && online.ghostnode.tvlauncher.MusicPlugin.installedCode(ctx) <= 0) emptyList()
         else listOf(HomeRow.Music(runCatching { online.ghostnode.tvlauncher.YtMusic.quickPicks(ctx) }.getOrDefault(emptyList())))
-    else -> listOfNotNull(loadRow(jf, id, order))
+    else -> listOfNotNull(loadRow(prefs, jf, id, order))
 }
 
-private fun loadRow(jf: Jellyfin, id: String, order: List<String>): HomeRow? = runCatching {
+private fun loadRow(prefs: Prefs, jf: Jellyfin, id: String, order: List<String>): HomeRow? = runCatching {
     val title = HomeLayout.row(id)?.label ?: return null
     when (id) {
         "apps" -> HomeRow.AppsRow_
-        "libraries" -> if (jf.signedIn) HomeRow.Libraries(jf.libraries()).takeIf { it.libs.isNotEmpty() } else null
+        "libraries" -> if (jf.signedIn) HomeRow.Libraries(jf.libraries().filter { !prefs.libraryHidden(it) }).takeIf { it.libs.isNotEmpty() } else null
         else -> {
             if (!jf.signedIn) return null
             val items = when (id) {
@@ -534,7 +534,7 @@ private fun HomeTab(prefs: Prefs, jf: Jellyfin, cache: HomeCache, refreshKey: In
                             if (item.type in JellyfinPopup.BROWSE_TYPES) JellyfinPopup.details(item.id)
                             else PlayerActivity.start(ctx, item.id, item.positionTicks)
                         }
-                        is HomeRow.Libraries -> LibraryRow(r.libs, jf, rowMod, first, resetKey) { hero = null; onPreview(null) }
+                        is HomeRow.Libraries -> LibraryRow(r.libs, jf, prefs, rowMod, first, resetKey) { hero = null; onPreview(null) }
                         is HomeRow.AppChannel -> ChannelRow(r.title, r.programs, r.showApp, rowMod, first, resetKey, onFocus = { hero = null; onPreview(null) }) {
                             TvChannels.open(ctx, it)
                         }
@@ -626,8 +626,15 @@ private fun HeroText(prefs: Prefs, jf: Jellyfin, item: Jellyfin.Item?, details: 
 }
 
 @Composable
-private fun LibraryRow(libs: List<Jellyfin.Library>, jf: Jellyfin, modifier: Modifier, first: FocusRequester?, resetKey: Long, onFocus: () -> Unit) {
+private fun LibraryRow(all: List<Jellyfin.Library>, jf: Jellyfin, prefs: Prefs, modifier: Modifier, first: FocusRequester?, resetKey: Long, onFocus: () -> Unit) {
     val ctx = LocalContext.current
+    // Hidden just now: gone before the row is loaded again.
+    val libs = remember(all, UiState.version) { all.filter { !prefs.libraryHidden(it) } }
+    var menuFor by remember { mutableStateOf<Jellyfin.Library?>(null) }
+    // The one beside a hidden one gets the focus.
+    var next by remember { mutableStateOf<String?>(null) }
+    val nextReq = remember { FocusRequester() }
+    LaunchedEffect(next) { if (next != null) { delay(120); runCatching { nextReq.requestFocus() }; next = null } }
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(resetKey) { if (resetKey != 0L) rowState.scrollToItem(0) }
     Column(modifier) {
@@ -636,7 +643,9 @@ private fun LibraryRow(libs: List<Jellyfin.Library>, jf: Jellyfin, modifier: Mod
             items(libs, key = { it.id }) { l ->
                 val shape = RoundedCornerShape(18.dp)
                 Box(Modifier.size(G.cardW, G.cardH).then(if (first != null && l == libs.first()) Modifier.focusRequester(first) else Modifier)
+                    .then(if (l.id == next) Modifier.focusRequester(nextReq) else Modifier)
                     .focusGlow(shape, 1.1f, edge = true) { if (it) onFocus() }.background(Surface2)
+                    .onHoldOk { menuFor = l }
                     .clickable(interactionSource = null, indication = null) {
                         // The library's page on your server.
                         JellyfinPopup.library(l.id, l.type)
@@ -647,6 +656,20 @@ private fun LibraryRow(libs: List<Jellyfin.Library>, jf: Jellyfin, modifier: Mod
                     if (l.primaryTag == null) Text(l.name, style = Type.label.copy(fontSize = 24.sp), modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(14.dp))
                 }
+            }
+        }
+    }
+    menuFor?.let { l ->
+        HoldMenu(l.name, picture = {
+            AsyncImage(model = jf.libraryImageUrl(l), contentDescription = l.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }, onDone = { menuFor = null }) { first ->
+            MenuPill("Open", Modifier.focusRequester(first)) { menuFor = null; JellyfinPopup.library(l.id, l.type) }
+            MenuPill("Hide", Modifier) {
+                val i = libs.indexOf(l)
+                next = (libs.getOrNull(i + 1) ?: libs.getOrNull(i - 1))?.id
+                prefs.hideLibrary(l, true); menuFor = null; UiState.bump()
+                if (libs.size == 1) JellyfinLive.refresh("My media is empty")   // the row goes too
+                online.ghostnode.tvlauncher.core.Notify.toast("${l.name} is hidden. Settings › My media shows it again.")
             }
         }
     }
@@ -923,6 +946,49 @@ private fun AppsTab(prefs: Prefs, apps: List<AppEntry>, onAppsChanged: () -> Uni
 @Composable
 private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: () -> Unit) {
     val ctx = LocalContext.current
+    HoldMenu(a.label, picture = {
+        if (a.banner != null) Image(a.banner, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Image(a.icon, a.label, modifier = Modifier.size(140.dp).clip(CircleShape))
+    }, onDone) { first ->
+        val pinned = a.pkg in prefs.pinned
+        var firstUsed = false
+        @Composable fun opt(label: String, run: () -> Unit) {
+            val m = if (!firstUsed) { firstUsed = true; Modifier.focusRequester(first) } else Modifier
+            MenuPill(label, m) { run() }
+        }
+        if (onMove != null) opt("Move") { onDone(); onMove() }
+        opt("Open") { onDone(); online.ghostnode.tvlauncher.PanePlay.openApp(ctx, a.launch) }
+        if (onMove == null) opt(if (pinned) "Remove from Your apps front" else "Add to front of Your apps") {
+            prefs.pinned = if (pinned) prefs.pinned - a.pkg else listOf(a.pkg) + prefs.pinned; onDone()
+        }
+        opt("View in Play Store") {
+            onDone()
+            online.ghostnode.tvlauncher.core.Open.start(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("market://details?id=${a.pkg}")), ctx)
+        }
+        opt("Hide") { prefs.hidden = prefs.hidden + a.pkg; onDone() }
+        // Removing the app goes through the system's own confirmation. Built-in apps can't
+        // be removed; for one that was updated, only its updates can.
+        val flags = remember(a.pkg) { runCatching { ctx.packageManager.getApplicationInfo(a.pkg, 0).flags }.getOrDefault(0) }
+        val system = flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
+        val updated = flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0
+        if (!system || updated) opt(if (system) "Uninstall updates" else "Uninstall") {
+            onDone()
+            online.ghostnode.tvlauncher.core.Open.start(android.content.Intent(android.content.Intent.ACTION_DELETE,
+                android.net.Uri.parse("package:${a.pkg}")), ctx)
+        }
+        opt("App info") {
+            onDone()
+            online.ghostnode.tvlauncher.core.Open.start(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                // Its own page only: Back comes here, not to a Settings page left open earlier.
+                android.net.Uri.parse("package:${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK), ctx)
+        }
+    }
+}
+
+/** A hold-OK menu: the picture and name on the left, the choices ([MenuPill]s; the first takes the requester) on the right. */
+@Composable
+private fun HoldMenu(name: String, picture: @Composable () -> Unit, onDone: () -> Unit, choices: @Composable (FocusRequester) -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
     // A dialog is its own window and gets the TV's density back: re-apply the 1920 grid.
@@ -933,46 +999,13 @@ private fun AppMenu(a: AppEntry, prefs: Prefs, onMove: (() -> Unit)?, onDone: ()
         Box(Modifier.fillMaxSize().background(Color(0xFF0E0E0E)).ignoreHeldOk()) {
             Column(Modifier.padding(start = 252.dp, top = 248.dp).width(392.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(392.dp, 220.dp).clip(RoundedCornerShape(20.dp)).background(Surface1), contentAlignment = Alignment.Center) {
-                    if (a.banner != null) Image(a.banner, a.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    else Image(a.icon, a.label, modifier = Modifier.size(140.dp).clip(CircleShape))
+                    picture()
                 }
                 Spacer(Modifier.height(26.dp))
-                Text(a.label, style = Type.label.copy(fontSize = 26.sp, color = TextMid))
+                Text(name, style = Type.label.copy(fontSize = 26.sp, color = TextMid))
             }
             Column(Modifier.padding(start = 1112.dp, top = 246.dp).width(536.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {
-                val pinned = a.pkg in prefs.pinned
-                var firstUsed = false
-                @Composable fun opt(label: String, run: () -> Unit) {
-                    val m = if (!firstUsed) { firstUsed = true; Modifier.focusRequester(first) } else Modifier
-                    MenuPill(label, m) { run() }
-                }
-                if (onMove != null) opt("Move") { onDone(); onMove() }
-                opt("Open") { onDone(); online.ghostnode.tvlauncher.PanePlay.openApp(ctx, a.launch) }
-                if (onMove == null) opt(if (pinned) "Remove from Your apps front" else "Add to front of Your apps") {
-                    prefs.pinned = if (pinned) prefs.pinned - a.pkg else listOf(a.pkg) + prefs.pinned; onDone()
-                }
-                opt("View in Play Store") {
-                    onDone()
-                    online.ghostnode.tvlauncher.core.Open.start(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse("market://details?id=${a.pkg}")), ctx)
-                }
-                opt("Hide") { prefs.hidden = prefs.hidden + a.pkg; onDone() }
-                // Removing the app goes through the system's own confirmation. Built-in apps can't
-                // be removed; for one that was updated, only its updates can.
-                val flags = remember(a.pkg) { runCatching { ctx.packageManager.getApplicationInfo(a.pkg, 0).flags }.getOrDefault(0) }
-                val system = flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
-                val updated = flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0
-                if (!system || updated) opt(if (system) "Uninstall updates" else "Uninstall") {
-                    onDone()
-                    online.ghostnode.tvlauncher.core.Open.start(android.content.Intent(android.content.Intent.ACTION_DELETE,
-                        android.net.Uri.parse("package:${a.pkg}")), ctx)
-                }
-                opt("App info") {
-                    onDone()
-                    online.ghostnode.tvlauncher.core.Open.start(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        // Its own page only: Back comes here, not to a Settings page left open earlier.
-                        android.net.Uri.parse("package:${a.pkg}")).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK), ctx)
-                }
+                choices(first)
             }
         }      }
     }

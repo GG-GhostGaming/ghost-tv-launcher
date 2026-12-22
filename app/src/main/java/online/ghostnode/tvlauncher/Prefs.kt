@@ -222,6 +222,14 @@ class Prefs(ctx: Context) {
     var hideLiveTv: Boolean
         get() = p.getBoolean("hide_live_tv", true)
         set(v) = p.edit().putBoolean("hide_live_tv", v).apply()
+    /** Jellyfin libraries (ids) kept out of My media; Live TV has [hideLiveTv], hidden from the start. */
+    private var hiddenLibraries: Set<String>
+        get() = p.getStringSet("hidden_libraries", emptySet())!!
+        set(v) = p.edit().putStringSet("hidden_libraries", v).apply()
+    fun libraryHidden(l: Jellyfin.Library) = if (l.type == "livetv") hideLiveTv else l.id in hiddenLibraries
+    fun hideLibrary(l: Jellyfin.Library, hide: Boolean) {
+        if (l.type == "livetv") hideLiveTv = hide else hiddenLibraries = if (hide) hiddenLibraries + l.id else hiddenLibraries - l.id
+    }
     /** Google TV's app kept enabled (behind Ghost TV) for Google Home / Cast now playing. */
     var keepGoogleTv: Boolean
         get() = p.getBoolean("keep_google_tv", false)
