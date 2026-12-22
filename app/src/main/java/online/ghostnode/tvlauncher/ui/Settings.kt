@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -911,19 +912,21 @@ private fun MyMediaPage(prefs: Prefs) {
     var libs by remember { mutableStateOf<List<online.ghostnode.tvlauncher.Jellyfin.Library>?>(null) }
     LaunchedEffect(Unit) { libs = withContext(Dispatchers.IO) { runCatching { online.ghostnode.tvlauncher.Jellyfin(prefs).libraries() }.getOrDefault(emptyList()) } }
     var hidden by remember(libs) { mutableStateOf(libs.orEmpty().filter { prefs.libraryHidden(it) }.map { it.id }.toSet()) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(libs) { if (!libs.isNullOrEmpty()) { delay(50); runCatching { first.requestFocus() } } }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val l = libs
         if (l == null) item { Text("Asking your server…", style = Type.body) }
         else if (l.isEmpty()) item { Text("Couldn't reach your Jellyfin server.", style = Type.body) }
         else items(l, key = { it.id }) { lib ->
             val on = lib.id !in hidden
-            SettingRow(when (lib.type) {
+            Box(if (lib == l.first()) Modifier.focusRequester(first) else Modifier) { SettingRow(when (lib.type) {
                 "movies" -> Icons.Rounded.Movie; "tvshows" -> Icons.Rounded.Tv; "music" -> Icons.Rounded.LibraryMusic
                 "livetv" -> Icons.Rounded.LiveTv; "boxsets" -> Icons.Rounded.VideoLibrary; else -> Icons.Rounded.Folder
             }, lib.name, if (on) "Shown in My media" else "Hidden", trailing = { Switch(on, null) }) {
                 prefs.hideLibrary(lib, on); hidden = if (on) hidden + lib.id else hidden - lib.id
                 UiState.bump()
-            }
+            } }
         }
     }
 }
