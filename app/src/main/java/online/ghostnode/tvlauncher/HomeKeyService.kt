@@ -44,6 +44,7 @@ class HomeKeyService : AccessibilityService() {
         super.onServiceConnected()
         running = true
         me = this
+        online.ghostnode.tvlauncher.core.Ghost.init(this)
         HeadsUp.service = this
         remaps = Remaps(this)
         ShizukuKeeper.watch(this)

@@ -1,0 +1,19 @@
+package online.ghostnode.tvlauncher.core
+
+import online.ghostnode.tvlauncher.ShizukuShell
+import kotlin.concurrent.thread
+
+/** Shell commands as the shell user, over Shizuku+. Never on the main thread for [run]. */
+object Shell {
+    /** Shizuku is up and Ghost TV may use it. */
+    val available: Boolean get() = ShizukuShell.isRunning() && ShizukuShell.hasPermission()
+
+    /** Runs [cmd] (sh -c) and waits: exit code and output, or null when the shell isn't available. */
+    fun run(cmd: String): ShizukuShell.Result? = if (!available) null else runCatching { ShizukuShell.exec(cmd) }.getOrNull()
+
+    /** True when [cmd] ran and exited 0. */
+    fun ok(cmd: String): Boolean = run(cmd)?.code == 0
+
+    /** Runs [cmd] on a background thread; [done] gets the result there. */
+    fun async(cmd: String, done: ((ShizukuShell.Result?) -> Unit)? = null) { thread(isDaemon = true) { val r = run(cmd); done?.invoke(r) } }
+}

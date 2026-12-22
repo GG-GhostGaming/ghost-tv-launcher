@@ -148,9 +148,9 @@ object RemoteServer {
                 "media" -> media(m.optString("a"), m.optLong("pos", -1))
                 "open" -> ui.post {
                     when (m.optString("what")) {
-                        "quickpanel" -> QuickPanelActivity.open(app)
-                        "switcher" -> runCatching { SystemActions.openQuickPanel(app) }
-                        "settings" -> SystemActions.openSettings(app)
+                        "quickpanel", "switcher" -> online.ghostnode.tvlauncher.core.Open.quickPanel()
+                        "settings" -> online.ghostnode.tvlauncher.core.Open.settings()
+                        "home" -> online.ghostnode.tvlauncher.core.Open.home()
                     }
                 }
                 "ping" -> send(JSONObject().put("t", "pong"))
@@ -177,16 +177,13 @@ object RemoteServer {
 
     // ---- Media ------------------------------------------------------------------------------
 
-    private fun media(a: String, pos: Long) {
-        val p = runCatching { currentMedia(app) }.getOrNull() ?: return
-        val tc = p.c.transportControls
+    private fun media(a: String, pos: Long) = with(online.ghostnode.tvlauncher.core.Media) {
         when (a) {
-            "play" -> tc.play(); "pause" -> tc.pause()
-            "toggle" -> if (p.playing) tc.pause() else tc.play()
-            "next" -> tc.skipToNext(); "prev" -> tc.skipToPrevious()
-            "ff" -> tc.seekTo(p.pos + 30_000); "rew" -> tc.seekTo((p.pos - 10_000).coerceAtLeast(0))
-            "seek" -> if (pos >= 0) tc.seekTo(pos)
-            "stop" -> tc.stop()
+            "play" -> play(); "pause" -> pause(); "toggle" -> toggle()
+            "next" -> next(); "prev" -> previous()
+            "ff" -> seekBy(30_000); "rew" -> seekBy(-10_000)
+            "seek" -> if (pos >= 0) seekTo(pos)
+            "stop" -> stop()
         }
     }
 
