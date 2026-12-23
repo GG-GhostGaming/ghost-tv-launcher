@@ -148,7 +148,8 @@ object RemoteServer {
                 "media" -> media(m.optString("a"), m.optLong("pos", -1))
                 "open" -> ui.post {
                     when (m.optString("what")) {
-                        "quickpanel", "switcher" -> online.ghostnode.tvlauncher.core.Open.quickPanel()
+                        "quickpanel", "switcher" ->   // like the gear on the TV's own remote: the levels while the volume bar is up
+                            if (!VolumePanel.expand()) online.ghostnode.tvlauncher.core.Open.quickPanel()
                         "settings" -> online.ghostnode.tvlauncher.core.Open.settings()
                         "home" -> online.ghostnode.tvlauncher.core.Open.home()
                         "inputs" -> SystemActions.openInputs(app)

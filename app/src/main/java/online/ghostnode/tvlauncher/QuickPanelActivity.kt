@@ -567,13 +567,13 @@ private fun VolumeRow() {
         .onKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown) return@onKeyEvent e.key == Key.DirectionLeft || e.key == Key.DirectionRight
             when (e.key) {
-                Key.DirectionLeft -> { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0); sync(); true }
-                Key.DirectionRight -> { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0); sync(); true }
+                Key.DirectionLeft -> { VolumePanel.quiet(); am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0); sync(); true }
+                Key.DirectionRight -> { VolumePanel.quiet(); am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0); sync(); true }
                 else -> false
             }
         }
         .clickable(interactionSource = null, indication = null) {
-            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0); sync()
+            VolumePanel.quiet(); am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0); sync()
         }
         .padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
         val fg = if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi

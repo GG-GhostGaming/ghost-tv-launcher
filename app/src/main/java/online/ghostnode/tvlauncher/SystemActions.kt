@@ -80,8 +80,8 @@ object SystemActions {
     const val SETUP = "com.google.android.tungsten.setupwraith"
 
     /** Direct Home: Google TV and Google's setup app disabled for user 0, so TCL's
-     *  startDockOrHome lands on Ghost TV. */
-    fun isGoogleHomeDisabled(ctx: Context): Boolean = try {
+     *  startDockOrHome lands on Ghost TV. (Lent to Gemini for a moment still counts.) */
+    fun isGoogleHomeDisabled(ctx: Context): Boolean = Prefs(ctx).gtvLent || try {
         ctx.packageManager.getApplicationEnabledSetting(GTV) == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
     } catch (_: Exception) { false }
 
@@ -132,7 +132,7 @@ object SystemActions {
         if (isHomeKeyServiceOn(ctx)) return
         val gtvOff = runCatching { ctx.packageManager.getApplicationEnabledSetting(GTV) }.getOrNull() in
             setOf(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
-        if (!gtvOff && !Prefs(ctx).keepGoogleTv) return
+        if (!gtvOff && !Prefs(ctx).keepGoogleTv && !Prefs(ctx).gtvLent) return
         android.util.Log.w("GhostKeys", "key service missing from the accessibility list, adding it back")
         shell(
             "cur=\$(settings get secure enabled_accessibility_services); " +

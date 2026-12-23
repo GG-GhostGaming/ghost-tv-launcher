@@ -163,6 +163,11 @@ private fun SoundPage(prefs: Prefs) {
     var on by remember { mutableStateOf(prefs.navSounds) }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
+            var bar by remember { mutableStateOf(prefs.volumePanel) }
+            SettingRow(Icons.Rounded.Tune, "Ghost TV's volume bar", if (bar) "Shows when you change the volume, in any app. Press the gear while it's up for these levels" else "Off: the TV's own bar only",
+                trailing = { Switch(bar, null) }) { bar = !bar; prefs.volumePanel = bar }
+        }
+        item {
             SettingRow(Icons.Rounded.MusicNote, "Navigation sounds", "Soft sounds when you move, select and go back in Ghost TV. Silent over a video",
                 trailing = { Switch(on, null) }) { on = !on; prefs.navSounds = on; nav.apply(ctx) }
         }
@@ -270,6 +275,11 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
                 "On: while the player is open, the Google Home app shows the title, artwork and timeline, and can play, pause, seek and stop it"
                 else "Off: Google Home shows nothing playing",
                 trailing = { Switch(ghNow, null) }) { ghNow = !ghNow; prefs.googleHomeNowPlaying = ghNow }
+        }
+        if (homeOn) item {
+            var gem by remember { mutableStateOf(prefs.geminiAnswers) }
+            SettingRow(Icons.Rounded.AutoAwesome, "Gemini's full answers", if (gem) "Google TV's app is switched on while Gemini answers, then off again" else "Off: Gemini can only do basic requests, Google TV's app stays off",
+                trailing = { Switch(gem, null) }) { gem = !gem; prefs.geminiAnswers = gem }
         }
         item { SettingRow(Icons.Rounded.VideoLibrary, "Jellyfin", if (prefs.jfToken.isNotBlank()) "Signed in as ${prefs.jfUserName} · ${prefs.jfServer}" else "Not connected") { go(Page.Jellyfin) } }
         item { SettingRow(Icons.Rounded.ViewAgenda, "Home screen", "Row order, top bar buttons, welcome text, previews") { go(Page.HomeScreen) } }

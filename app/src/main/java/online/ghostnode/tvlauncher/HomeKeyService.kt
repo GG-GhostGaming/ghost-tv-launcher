@@ -59,6 +59,9 @@ class HomeKeyService : AccessibilityService() {
         // Navigation sounds, and a volume of its own for notifications, the assistant...
         online.ghostnode.tvlauncher.core.NavSounds.apply(this)
         online.ghostnode.tvlauncher.core.SoundLevels.start(this)
+        // The volume bar with those levels, and Google TV's app switched on just for Gemini's answers.
+        VolumePanel.start(this)
+        online.ghostnode.tvlauncher.core.GeminiLend.start(this)
         // The phone companion app (Ghost Remote) connects here.
         RemoteServer.start(this)
         // The a11y service starts at boot even before Home is shown: start the logger as soon as Shizuku is up.
@@ -130,6 +133,9 @@ class HomeKeyService : AccessibilityService() {
 
         // The remote's power button, remapped to STEM_1 by our key layout while the TV is on.
         if (code == KeyEvent.KEYCODE_STEM_1 && e.deviceId != android.view.KeyCharacterMap.VIRTUAL_KEYBOARD) { PowerKey.onKey(this, e); return true }
+
+        // While the volume bar is up: the gear opens its levels, which then have the arrows, OK and Back.
+        if (captureListener == null && VolumePanel.key(e)) return true
 
         online.ghostnode.tvlauncher.core.NavSounds.key(this, e)
 

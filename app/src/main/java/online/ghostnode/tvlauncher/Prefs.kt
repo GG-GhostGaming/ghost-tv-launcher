@@ -244,6 +244,17 @@ class Prefs(ctx: Context) {
     var keepGoogleTv: Boolean
         get() = p.getBoolean("keep_google_tv", false)
         set(v) = p.edit().putBoolean("keep_google_tv", v).apply()
+    /** Google TV's app may be switched on for as long as Gemini answers (core.GeminiLend); and it is right now. */
+    var geminiAnswers: Boolean
+        get() = p.getBoolean("gemini_answers", true)
+        set(v) = p.edit().putBoolean("gemini_answers", v).apply()
+    var gtvLent: Boolean
+        get() = p.getBoolean("gtv_lent", false)
+        set(v) { p.edit().putBoolean("gtv_lent", v).commit() }
+    /** Ghost TV's volume bar and levels over TCL's (VolumePanel). */
+    var volumePanel: Boolean
+        get() = p.getBoolean("volume_panel", true)
+        set(v) = p.edit().putBoolean("volume_panel", v).apply()
     /** Screensaver starts after this many minutes without input; 0 = never (Ghost TV sets the TV's own setting). */
     var saverAfterMin: Int
         get() = p.getInt("saver_after_min", 0)

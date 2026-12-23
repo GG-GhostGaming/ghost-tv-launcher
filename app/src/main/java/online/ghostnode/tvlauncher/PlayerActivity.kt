@@ -218,7 +218,7 @@ class PlayerActivity : ComponentActivity() {
         boost?.let { runCatching { it.enabled = false; it.release() } }; boost = null
         if (tvVolBase < 0) return
         syncTvVolBase()
-        runCatching { audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, tvVolBase, 0) }
+        runCatching { VolumePanel.quiet(); audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, tvVolBase, 0) }
         Log.i(TAG, "pip: TV volume back to $tvVolBase")
         tvVolBase = -1; tvVolSet = -1
     }
@@ -242,7 +242,7 @@ class PlayerActivity : ComponentActivity() {
         if (tvVolBase >= 0 && !audio.isVolumeFixed) {
             syncTvVolBase()
             val idx = if (anchorLevel() > 0) stepOf(anchorLevel()) else tvVolBase
-            runCatching { audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, idx, 0) }
+            runCatching { VolumePanel.quiet(); audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, idx, 0) }
             tvVolSet = idx
             val db = when {
                 v == 0 -> Float.NEGATIVE_INFINITY
