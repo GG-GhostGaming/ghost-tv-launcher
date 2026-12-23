@@ -162,7 +162,7 @@ private fun TrackRow(n: Int, v: Item, playingNow: Boolean, showArt: Boolean, mod
     var f by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     Row(modifier.fillMaxWidth().clip(shape).background(if (f) Palette.highlight else Color.Transparent)
-        .onFocusChanged { f = it.isFocused }.clickable(interactionSource = null, indication = null, onClick = onClick)
+        .onFocusChanged { f = it.heard() }.clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         val fg = if (f) Palette.onHighlight else TextHi
         val fg2 = if (f) Palette.onHighlight.copy(alpha = 0.75f) else TextMid
@@ -230,7 +230,7 @@ fun MusicBrowseScreen(startTab: String?, startPage: String?, onBack: () -> Unit)
                     var f by remember { mutableStateOf(false) }
                     val sel = t == tab
                     Row(Modifier.padding(end = 10.dp).focusRequester(tabFocus.getValue(t))
-                        .onFocusChanged { f = it.isFocused; if (it.isFocused && t != MTab.Search && tabsReady) tab = t }
+                        .onFocusChanged { f = it.heard(); if (it.isFocused && t != MTab.Search && tabsReady) tab = t }
                         .clip(RoundedCornerShape(50)).background(if (f) Palette.highlight else if (sel) Color(0x33FFFFFF) else Color.Transparent)
                         .clickable(interactionSource = null, indication = null) { tab = t }
                         .padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -289,14 +289,14 @@ private fun MusicTabContent(tab: MTab, onBackdrop: (String?) -> Unit, push: (Str
                         cursorBrush = SolidColor(LocalAccent.current),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { searched = query.trim() }, onDone = { searched = query.trim() }),
-                        modifier = Modifier.weight(1f).focusRequester(searchFocus).onFocusChanged { f = it.isFocused },
+                        modifier = Modifier.weight(1f).focusRequester(searchFocus).onFocusChanged { f = it.heard() },
                         decorationBox = { inner -> Box { if (query.isEmpty()) Text("Songs, albums, artists — OK to type", style = Type.body.copy(fontSize = 24.sp, color = TextLo)); inner() } })
                 }
                 Spacer(Modifier.width(20.dp))
                 listOf(null to "All", "songs" to "Songs", "videos" to "Videos", "albums" to "Albums", "artists" to "Artists", "playlists" to "Playlists").forEach { (k, label) ->
                     var cf by remember { mutableStateOf(false) }
                     Text(label, style = Type.body.copy(fontSize = 18.sp, color = if (cf) Palette.onHighlight else TextHi),
-                        modifier = Modifier.padding(end = 8.dp).onFocusChanged { cf = it.isFocused }.clip(RoundedCornerShape(50))
+                        modifier = Modifier.padding(end = 8.dp).onFocusChanged { cf = it.heard() }.clip(RoundedCornerShape(50))
                             .background(if (cf) Palette.highlight else if (filter == k) Color(0x44FFFFFF) else Color(0x14FFFFFF))
                             .clickable(interactionSource = null, indication = null) { filter = k }.padding(horizontal = 16.dp, vertical = 8.dp))
                 }
@@ -394,7 +394,7 @@ private fun MusicPageView(browseId: String, params: String?, onBackdrop: (String
 @Composable
 private fun PillButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
-    Row(modifier.onFocusChanged { f = it.isFocused }.clip(RoundedCornerShape(50))
+    Row(modifier.onFocusChanged { f = it.heard() }.clip(RoundedCornerShape(50))
         .background(if (f) Palette.highlight else Color(0x26FFFFFF))
         .clickable(interactionSource = null, indication = null, onClick = onClick)
         .padding(horizontal = 26.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -411,7 +411,7 @@ private fun NowPlayingBar(modifier: Modifier) {
     val ctx = LocalContext.current
     val cur = MusicSession.current ?: return
     var f by remember { mutableStateOf(false) }
-    Row(modifier.width(440.dp).onFocusChanged { f = it.isFocused }
+    Row(modifier.width(440.dp).onFocusChanged { f = it.heard() }
         .clip(RoundedCornerShape(16.dp)).background(if (f) Palette.highlight else Color(0xF01C1C20))
         .clickable(interactionSource = null, indication = null) { MusicPlayerActivity.start(ctx) }
         .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -649,7 +649,7 @@ private fun OsdButton(icon: ImageVector, desc: String, big: Boolean = false, tin
     var focused by remember { mutableStateOf(false) }
     val size = if (big) 84.dp else 68.dp
     Box(Modifier.padding(horizontal = 4.dp).size(size).clip(CircleShape).background(if (focused) accent else Color.Transparent)
-        .onFocusChanged { focused = it.isFocused }.clickable(interactionSource = null, indication = null, onClick = onClick),
+        .onFocusChanged { focused = it.heard() }.clickable(interactionSource = null, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center) {
         Icon(icon, desc, tint = if (focused) Color.White else tint, modifier = Modifier.size(if (big) 56.dp else 38.dp)
             .then(if (badge != null) Modifier.offset(y = (-6).dp) else Modifier))
@@ -663,7 +663,7 @@ private fun OsdSeekBar(pos: Long, dur: Long, modifier: Modifier, onSeek: (Long) 
     val accent = LocalAccent.current
     var focused by remember { mutableStateOf(false) }
     val frac = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-    BoxWithConstraints(modifier.height(36.dp).onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent { e ->
+    BoxWithConstraints(modifier.height(36.dp).onFocusChanged { focused = it.heard() }.onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown) false
         else when (e.key) { Key.DirectionLeft -> { onSeek(-10_000); true }; Key.DirectionRight -> { onSeek(30_000); true }; else -> false }
     }.focusable(), contentAlignment = Alignment.CenterStart) {
@@ -699,7 +699,7 @@ private fun SongInfo(cur: Item, pos: Long, dur: Long, center: Boolean = false) {
     // Progress: focus it and use Left / Right to seek.
     var f by remember { mutableStateOf(false) }
     val frac = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-    Column(Modifier.onFocusChanged { f = it.isFocused }.onPreviewKeyEvent { e ->
+    Column(Modifier.onFocusChanged { f = it.heard() }.onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown) false
         else when (e.key) { Key.DirectionLeft -> { MusicSession.seekBy(-10_000); true }; Key.DirectionRight -> { MusicSession.seekBy(10_000); true }; else -> false }
     }.focusable()) {
@@ -734,7 +734,7 @@ private fun Controls(playFocus: FocusRequester, lyricsOn: Boolean, queueOn: Bool
         RoundButton(Icons.Rounded.QueueMusic, queueOn) { onQueue() }
         var sf by remember { mutableStateOf(false) }
         Text(if (MusicSession.speed == 1f) "1×" else "${MusicSession.speed}×", style = Type.label.copy(fontSize = 17.sp, color = if (sf) Palette.onHighlight else TextHi),
-            modifier = Modifier.onFocusChanged { sf = it.isFocused }.clip(RoundedCornerShape(50)).background(if (sf) Palette.highlight else Color(0x1AFFFFFF))
+            modifier = Modifier.onFocusChanged { sf = it.heard() }.clip(RoundedCornerShape(50)).background(if (sf) Palette.highlight else Color(0x1AFFFFFF))
                 .clickable(interactionSource = null, indication = null) { MusicSession.cycleSpeed() }.padding(horizontal = 14.dp, vertical = 12.dp))
     }
 }
@@ -745,7 +745,7 @@ private fun SideTab(label: String, selected: Boolean, dim: Boolean = false, onPi
     var f by remember { mutableStateOf(false) }
     Text(label, style = Type.body.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
         color = when { f -> Palette.onHighlight; selected -> Color.Black; dim -> Color(0x55FFFFFF); else -> TextHi }),
-        modifier = Modifier.onFocusChanged { f = it.isFocused; if (it.isFocused) onPick() }.clip(RoundedCornerShape(50))
+        modifier = Modifier.onFocusChanged { f = it.heard(); if (it.isFocused) onPick() }.clip(RoundedCornerShape(50))
             .background(when { f -> Palette.highlight; selected -> Color.White; else -> Color(0x1AFFFFFF) })
             .clickable(interactionSource = null, indication = null, onClick = onPick).padding(horizontal = 22.dp, vertical = 9.dp))
 }
@@ -754,7 +754,7 @@ private fun SideTab(label: String, selected: Boolean, dim: Boolean = false, onPi
 private fun RoundButton(icon: ImageVector, active: Boolean = false, big: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
     val s = if (big) 74.dp else 54.dp
-    Box(modifier.size(s).onFocusChanged { f = it.isFocused }.clip(CircleShape)
+    Box(modifier.size(s).onFocusChanged { f = it.heard() }.clip(CircleShape)
         .background(when { f -> Palette.highlight; big -> Color.White; else -> Color(0x1AFFFFFF) })
         .clickable(interactionSource = null, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, null, tint = when { f -> Palette.onHighlight; big -> Color.Black; active -> YtmRed; else -> TextHi }, modifier = Modifier.size(if (big) 42.dp else 28.dp))

@@ -81,6 +81,16 @@ class Prefs(ctx: Context) {
         val rest = p.getStringSet("mv_rects", emptySet())!!.filterNot { it.startsWith("$key=") }.toSet()
         p.edit().putStringSet("mv_rects", rest + "$key=${r.joinToString(",")}").apply()
     }
+    /** Soft sounds for moving, OK and Back in Ghost TV, and their level (0-100). */
+    var navSounds: Boolean
+        get() = p.getBoolean("nav_sounds", true)
+        set(v) = p.edit().putBoolean("nav_sounds", v).apply()
+    var navSoundLevel: Int
+        get() = p.getInt("nav_sound_level", 50)
+        set(v) = p.edit().putInt("nav_sound_level", v).apply()
+    /** Level (0-100) of a kind of sound (core.SoundLevels.Kind.key), on top of the TV's volume. */
+    fun soundLevel(kind: String): Int = p.getInt("sound_$kind", 100)
+    fun setSoundLevel(kind: String, v: Int) = p.edit().putInt("sound_$kind", v).apply()
     /** Picture in picture: Ghost TV's player may do it (the only one for now). */
     var pipPlayer: Boolean
         get() = p.getBoolean("pip_player", true)

@@ -177,7 +177,7 @@ fun YouTubeBrowseScreen(startTab: String?, onBack: () -> Unit) {
                     val sel = t == tab
                     Text(t.label, style = Type.body.copy(fontSize = 22.sp, color = if (f || sel) Color.Black else TextHi),
                         modifier = Modifier.padding(end = 10.dp).focusRequester(tabFocus.getValue(t))
-                            .onFocusChanged { f = it.isFocused; if (it.isFocused && t != YtTab.Search) tab = t }
+                            .onFocusChanged { f = it.heard(); if (it.isFocused && t != YtTab.Search) tab = t }
                             .clip(RoundedCornerShape(50)).background(if (f) LocalAccent.current else if (sel) Color(0xCCFFFFFF) else Color.Transparent)
                             .clickable(interactionSource = null, indication = null) {
                                 tab = t; if (t == YtTab.Search) runCatching { searchFocus.requestFocus() }
@@ -195,7 +195,7 @@ fun YouTubeBrowseScreen(startTab: String?, onBack: () -> Unit) {
                         cursorBrush = SolidColor(LocalAccent.current),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { searched = query.trim() }, onDone = { searched = query.trim() }),
-                        modifier = Modifier.weight(1f).focusRequester(searchFocus).onFocusChanged { f = it.isFocused },
+                        modifier = Modifier.weight(1f).focusRequester(searchFocus).onFocusChanged { f = it.heard() },
                         decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search YouTube — OK to type", style = Type.body.copy(fontSize = 24.sp, color = TextLo)); inner() } })
                 }
             }

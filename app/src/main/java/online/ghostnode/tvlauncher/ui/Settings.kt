@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.ghostnode.tvlauncher.*
 
-private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, MultiviewApps, Buttons, QuickPanel, HomeScreen, MyMedia, Picture, Diagnostics, Pip, YouTube, YouTubeMusic, QuickShare }
+private enum class Page { Main, Jellyfin, HomeAssistant, Screensaver, Privacy, Appearance, HiddenApps, MultiviewApps, Buttons, QuickPanel, HomeScreen, MyMedia, Sound, Picture, Diagnostics, Pip, YouTube, YouTubeMusic, QuickShare }
 
 @Composable
 fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAccent: (Long) -> Unit, onClose: () -> Unit) {
@@ -64,6 +64,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Picture -> "Pick any picture on the TV or a USB drive. It's copied into Ghost TV, so you can remove the original."
                     Page.HomeScreen -> "Turn Home rows and top-bar buttons on or off and move them up or down. The welcome text shows when nothing is selected."
                     Page.MyMedia -> "Which of your Jellyfin libraries show in the My media row on Home. Hiding one only takes it off Home; nothing changes on your server. You can also hold OK on one in the row to hide it."
+                    Page.Sound -> "Sounds for moving around Ghost TV, and a level for each kind of sound. The TV's volume stays the main one: a level here only makes that kind quieter than the rest, in every app."
                     Page.HiddenApps -> "Hidden apps don't show on Home or in Apps. Select one to show it again."
                     Page.MultiviewApps -> "Two lists of apps Multiview panes may show. TV apps go in big panes: full screen, the four corners and the main pane (scaled to fit; they restart once when placed). Phone and tablet apps go in any pane, and are the only choice for small or tall ones (side panes, halves): they lay themselves out for the pane. A Multiview app stays off Home and Apps unless \"Also on Home\" is on; that's separate from Hidden apps."
                     Page.QuickPanel -> "The panel that opens from the gear on Home, by holding Home, or with the remote's Settings button. In the panel, hold OK on any tile (or pick Edit tiles) to add, remove and reorder tiles."
@@ -82,6 +83,7 @@ fun SettingsScreen(prefs: Prefs, initialPage: Pair<String, Long>? = null, onAcce
                     Page.Appearance -> AppearancePage(prefs, onAccent) { page = Page.Picture }
                     Page.HiddenApps -> HiddenAppsPage(prefs)
                     Page.MyMedia -> MyMediaPage(prefs)
+                    Page.Sound -> SoundPage(prefs)
                     Page.MultiviewApps -> MultiviewAppsPage(prefs)
                     Page.Buttons -> ButtonsPage()
                     Page.QuickPanel -> QuickPanelPage(prefs)
@@ -121,7 +123,8 @@ private var pipSoundReset by mutableIntStateOf(0)
 
 /** A sound level for picture on picture: Left/Right 10% at a time, OK mutes. The mini player's sound menu sets the same. */
 @Composable
-private fun PipLevelRow(icon: ImageVector, label: String, level0: Int, muted0: Boolean, setLevel: (Int) -> Unit, setMuted: (Boolean) -> Unit) {
+private fun PipLevelRow(icon: ImageVector, label: String, level0: Int, muted0: Boolean, setLevel: (Int) -> Unit, setMuted: (Boolean) -> Unit,
+    sub: String = "◀ ▶ level · OK mute · the same levels as the mini player's sound menu", onOk: (() -> Unit)? = null) {
     var level by remember(pipSoundReset) { mutableIntStateOf(level0.coerceIn(0, 100)) }
     var muted by remember(pipSoundReset) { mutableStateOf(muted0) }
     Box(Modifier.onPreviewKeyEvent { e ->
@@ -136,7 +139,7 @@ private fun PipLevelRow(icon: ImageVector, label: String, level0: Int, muted0: B
         true
     }) {
         SettingRow(if (muted) Icons.Rounded.VolumeOff else icon, label,
-            "◀ ▶ level · OK mute · the same levels as the mini player's sound menu",
+            sub,
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(180.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0x33FFFFFF))) {
@@ -145,8 +148,49 @@ private fun PipLevelRow(icon: ImageVector, label: String, level0: Int, muted0: B
                     Spacer(Modifier.width(16.dp))
                     Text(if (muted) "Muted" else "$level%", style = Type.label.copy(color = if (muted) Color(0xFFE5484D) else TextHi), modifier = Modifier.width(110.dp))
                 }
-            }) { muted = !muted; setMuted(muted) }
+            }) { if (onOk != null) onOk() else { muted = !muted; setMuted(muted) } }
     }
+}
+
+@Composable
+private fun SoundPage(prefs: Prefs) {
+    val ctx = LocalContext.current
+    val nav = online.ghostnode.tvlauncher.core.NavSounds
+    val levels = online.ghostnode.tvlauncher.core.SoundLevels
+    val shell = remember { online.ghostnode.tvlauncher.core.Shell.available }
+    var on by remember { mutableStateOf(prefs.navSounds) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            SettingRow(Icons.Rounded.MusicNote, "Navigation sounds", "Soft sounds when you move, select and go back in Ghost TV. Silent over a video",
+                trailing = { Switch(on, null) }) { on = !on; prefs.navSounds = on; nav.apply(ctx) }
+        }
+        if (on) item {
+            LevelRow(Icons.Rounded.VolumeUp, "Navigation sound level", prefs.navSoundLevel, "◀ ▶ level · OK plays it", { nav.sample() }) {
+                prefs.navSoundLevel = it; nav.apply(ctx); nav.sample()
+            }
+        }
+        items(online.ghostnode.tvlauncher.core.SoundLevels.Kind.entries.toList(), key = { it.key }) { k ->
+            val alerts = k == online.ghostnode.tvlauncher.core.SoundLevels.Kind.Alerts
+            LevelRow(when (k.key) {
+                "alerts" -> Icons.Rounded.Notifications
+                "assistant" -> Icons.Rounded.Mic
+                "calls" -> Icons.Rounded.Alarm
+                else -> Icons.Rounded.Tv
+            }, k.title, prefs.soundLevel(k.key), if (!shell) "Needs Shizuku running" else when (k.key) {
+                "alerts" -> "Notification sounds and Claude's badge · OK plays it"
+                "assistant" -> "What the assistant says and its tones"
+                "calls" -> "Apps that ring, call or wake you"
+                else -> "The TV's own clicks and tones"
+            }, { if (alerts) online.ghostnode.tvlauncher.AgentBadge.chime() }) { prefs.setSoundLevel(k.key, it); levels.apply() }
+        }
+    }
+}
+
+/** A sound level, 0-100%: Left/Right 10% at a time. */
+@Composable
+private fun LevelRow(icon: ImageVector, label: String, level0: Int, sub: String, onOk: () -> Unit, setLevel: (Int) -> Unit) {
+    // OK never mutes here: 0% does.
+    PipLevelRow(icon, label, level0, false, setLevel, {}, sub, onOk)
 }
 
 @Composable
@@ -232,6 +276,7 @@ private fun MainPage(prefs: Prefs, go: (Page) -> Unit) {
         item { SettingRow(Icons.Rounded.SettingsRemote, "Remote buttons", "Remap buttons to apps or actions") { go(Page.Buttons) } }
         item { SettingRow(Icons.Rounded.Lightbulb, "Smart home", if (prefs.haUrl.isNotBlank()) "Home Assistant · ${prefs.haShown.size} devices, ${prefs.haDashboards.size} dashboards shown" else "Home Assistant not connected") { go(Page.HomeAssistant) } }
         item { SettingRow(Icons.Rounded.Movie, "Screensaver & sleep", "When they start, and your own videos") { go(Page.Screensaver) } }
+        item { SettingRow(Icons.Rounded.VolumeUp, "Sound", "Navigation sounds, notification and assistant volume") { go(Page.Sound) } }
         item { SettingRow(Icons.Rounded.Palette, "Appearance", "Size, colours, focus zoom, profile picture, player") { go(Page.Appearance) } }
         item { SettingRow(Icons.Rounded.Shield, "Privacy", "Turn TV tracking services on or off") { go(Page.Privacy) } }
         item { SettingRow(Icons.Rounded.VisibilityOff, "Hidden apps", "${prefs.hidden.size} hidden") { go(Page.HiddenApps) } }

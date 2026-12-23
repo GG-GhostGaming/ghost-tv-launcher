@@ -75,7 +75,10 @@ object WinTool {
                     pm.javaClass.methods.first { it.name == "setLowPowerStandbyPolicy" }.invoke(pm, p)
                     println("OK ${describeLps(lps())}")
                 }
-                else -> println("ERR usage: tasks | win <id> <l> <t> <r> <b> | restart <id> | homeback | standby | standbyexempt <pkg> [off]")
+                // The number of the audio service's "list players" call in this Android build (SoundLevels).
+                "audiocode" -> println("OK " + Class.forName("android.media.IAudioService\$Stub")
+                    .getDeclaredField("TRANSACTION_getActivePlaybackConfigurations").apply { isAccessible = true }.getInt(null))
+                else -> println("ERR usage: tasks | win <id> <l> <t> <r> <b> | restart <id> | homeback | standby | standbyexempt <pkg> [off] | audiocode")
             }
         } catch (t: Throwable) {
             println("ERR $t"); (t.cause ?: t).printStackTrace(System.out)

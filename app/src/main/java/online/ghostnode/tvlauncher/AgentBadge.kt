@@ -228,7 +228,7 @@ object AgentBadge {
     } }
 
     /** A soft two-note chime (synthesised, so it doesn't depend on the TV's sound files). */
-    private fun chime() = kotlin.concurrent.thread {
+    internal fun chime() = kotlin.concurrent.thread {
         runCatching {
             val rate = 44100
             val notes = listOf(1046.5 to 0.16, 1568.0 to 0.34)   // C6 then G6
@@ -245,7 +245,7 @@ object AgentBadge {
             }
             val track = android.media.AudioTrack.Builder()
                 .setAudioAttributes(android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(rate)
                     .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)

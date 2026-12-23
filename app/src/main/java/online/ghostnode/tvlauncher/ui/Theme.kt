@@ -106,6 +106,12 @@ fun GhostTheme(accent: Color, scale: Float = 1f, ui: UiOpts = UiOpts(), content:
     }
 }
 
+/** [androidx.compose.ui.focus.FocusState.isFocused], with the navigation sound: for items that don't use [focusGlow]. */
+internal fun androidx.compose.ui.focus.FocusState.heard(): Boolean {
+    if (isFocused) online.ghostnode.tvlauncher.core.NavSounds.focused()
+    return isFocused
+}
+
 /**
  * Focus visuals used everywhere: a gentle spring zoom plus a white ring, the same
  * feel as Google TV. Only animates scale (cheap: a graphics-layer transform,
@@ -116,7 +122,11 @@ fun Modifier.focusGlow(shape: Shape, scale: Float = 1.08f, edge: Boolean = false
     val z = LocalUi.current.zoom
     val s by animateFloatAsState(if (focused) 1f + (scale - 1f) * z else 1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow), label = "zoom")
     this
-        .onFocusChanged { focused = it.isFocused || it.hasFocus; onFocus(focused) }
+        .onFocusChanged {
+            val on = it.isFocused || it.hasFocus
+            if (on && !focused) online.ghostnode.tvlauncher.core.NavSounds.focused()
+            focused = on; onFocus(on)
+        }
         .graphicsLayer { scaleX = s; scaleY = s }
         // The ring sits outside the item (a small gap, then the line), never over its picture.
         .then(if (focused) Modifier.focusRing(shape) else Modifier)

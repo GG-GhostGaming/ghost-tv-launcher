@@ -56,6 +56,9 @@ class HomeKeyService : AccessibilityService() {
         PowerAnim.register(this)
         // The remote's power button through Ghost TV (sleep animation first; see PowerKey).
         PowerKey.register(this)
+        // Navigation sounds, and a volume of its own for notifications, the assistant...
+        online.ghostnode.tvlauncher.core.NavSounds.apply(this)
+        online.ghostnode.tvlauncher.core.SoundLevels.start(this)
         // The phone companion app (Ghost Remote) connects here.
         RemoteServer.start(this)
         // The a11y service starts at boot even before Home is shown: start the logger as soon as Shizuku is up.
@@ -127,6 +130,8 @@ class HomeKeyService : AccessibilityService() {
 
         // The remote's power button, remapped to STEM_1 by our key layout while the TV is on.
         if (code == KeyEvent.KEYCODE_STEM_1 && e.deviceId != android.view.KeyCharacterMap.VIRTUAL_KEYBOARD) { PowerKey.onKey(this, e); return true }
+
+        online.ghostnode.tvlauncher.core.NavSounds.key(this, e)
 
         // Quick Share asking "accept?": OK / → / Back answer it, whatever app is in front.
         if (QuickShare.promptKey(code, e.action == KeyEvent.ACTION_DOWN)) return true
