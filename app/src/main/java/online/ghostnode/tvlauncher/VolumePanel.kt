@@ -34,9 +34,10 @@ import online.ghostnode.tvlauncher.core.SoundLevels
  */
 object VolumePanel {
     private const val TAG = "GhostVolume"
-    private const val BAR_MS = 3500L
-    private const val LIST_MS = 7000L
-    private const val TCL_MENU = 4514
+    private const val BAR_MS = 6000L
+    private const val LIST_MS = 10_000L
+    /** The gear (the TCL remote's sends NOTIFICATION, others SETTINGS) and Menu (4514: TCL's own code for it). */
+    private val OPEN_KEYS = setOf(KeyEvent.KEYCODE_NOTIFICATION, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_MENU, 4514)
     private const val MUSIC = AudioManager.STREAM_MUSIC
 
     private val ui = Handler(Looper.getMainLooper())
@@ -114,7 +115,7 @@ object VolumePanel {
         if (e.action != KeyEvent.ACTION_DOWN || view == null) return false
         if (e.repeatCount > 0) return code in swallowed
         if (!list) {
-            if (code != KeyEvent.KEYCODE_SETTINGS && code != KeyEvent.KEYCODE_MENU && code != TCL_MENU) return false
+            if (code !in OPEN_KEYS) return false
             if (!expand()) return false
         } else when (code) {
             KeyEvent.KEYCODE_DPAD_UP -> row = (row - 1).coerceAtLeast(0)
@@ -122,7 +123,7 @@ object VolumePanel {
             KeyEvent.KEYCODE_DPAD_LEFT -> hold(code, -1)
             KeyEvent.KEYCODE_DPAD_RIGHT -> hold(code, 1)
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> rows[row].ok()
-            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_MENU, TCL_MENU -> close()
+            KeyEvent.KEYCODE_BACK, in OPEN_KEYS -> close()
             else -> { close(); return false }
         }
         swallowed += code
@@ -205,8 +206,8 @@ object VolumePanel {
             if (!mute && vol > 0) rect(c, 52f, 354f - 270f * vol / max, 64f, 354f, 6f, accent)
             speaker(c, 58f, 396f, mute || vol == 0)
             rect(c, 24f, 434f, 92f, 436f, 1f, 0x33FFFFFF)
-            text(c, "⚙", 58f, 476f, 30f, 0xD9FFFFFF.toInt(), Paint.Align.CENTER)
-            text(c, "Levels", 58f, 502f, 18f, 0xB3FFFFFF.toInt(), Paint.Align.CENTER)
+            text(c, "Press ⚙", 58f, 472f, 23f, -1, Paint.Align.CENTER)
+            text(c, "for levels", 58f, 498f, 18f, 0xB3FFFFFF.toInt(), Paint.Align.CENTER)
         }
 
         private fun speaker(c: Canvas, x: Float, y: Float, off: Boolean) {

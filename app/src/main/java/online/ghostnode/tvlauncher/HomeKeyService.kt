@@ -163,7 +163,8 @@ class HomeKeyService : AccessibilityService() {
         // The TV button opens Multiview unless remapped.
         // A Recents / app-switch button, if the remote has one, opens the app switcher.
         val action = remaps.get(code) ?: when (code) {
-            KeyEvent.KEYCODE_SETTINGS -> "sys:quickpanel"
+            // The TCL remote's gear sends NOTIFICATION, not SETTINGS.
+            KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_NOTIFICATION -> "sys:quickpanel"
             KeyEvent.KEYCODE_APP_SWITCH -> "sys:recents"
             KEY_TV -> "sys:multiview"
             else -> null
