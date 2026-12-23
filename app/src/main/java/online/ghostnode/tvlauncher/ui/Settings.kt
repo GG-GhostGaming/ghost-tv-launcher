@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -127,7 +128,8 @@ private fun PipLevelRow(icon: ImageVector, label: String, level0: Int, muted0: B
     sub: String = "◀ ▶ level · OK mute · the same levels as the mini player's sound menu", onOk: (() -> Unit)? = null) {
     var level by remember(pipSoundReset) { mutableIntStateOf(level0.coerceIn(0, 100)) }
     var muted by remember(pipSoundReset) { mutableStateOf(muted0) }
-    Box(Modifier.onPreviewKeyEvent { e ->
+    var focused by remember { mutableStateOf(false) }
+    Box(Modifier.onFocusChanged { focused = it.hasFocus }.onPreviewKeyEvent { e ->
         val d = when (e.nativeKeyEvent.keyCode) {
             android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -10
             android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 10
@@ -142,11 +144,11 @@ private fun PipLevelRow(icon: ImageVector, label: String, level0: Int, muted0: B
             sub,
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(180.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0x33FFFFFF))) {
+                    Box(Modifier.width(180.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(if (focused) Color(0x33000000) else Color(0x33FFFFFF))) {
                         Box(Modifier.fillMaxWidth(if (muted) 0f else level / 100f).fillMaxHeight().background(Color(0xFF6E8BFF)))
                     }
                     Spacer(Modifier.width(16.dp))
-                    Text(if (muted) "Muted" else "$level%", style = Type.label.copy(color = if (muted) Color(0xFFE5484D) else TextHi), modifier = Modifier.width(110.dp))
+                    Text(if (muted) "Muted" else "$level%", style = Type.label.copy(color = if (muted) Color(0xFFE5484D) else if (focused) online.ghostnode.tvlauncher.ui.Palette.onHighlight else TextHi), modifier = Modifier.width(110.dp))
                 }
             }) { if (onOk != null) onOk() else { muted = !muted; setMuted(muted) } }
     }

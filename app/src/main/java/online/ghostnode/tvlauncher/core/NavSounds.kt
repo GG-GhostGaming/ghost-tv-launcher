@@ -32,12 +32,15 @@ object NavSounds {
     private const val RATE = 48000
     private const val GAP_MS = 70L
     private const val MOVE_WINDOW_MS = 400L
+    private const val HOLD_MAX_MS = 30_000L
 
     private var pool: SoundPool? = null
     private var move = 0; private var ok = 0; private var back = 0
     @Volatile private var gain = 0f
     private var pressAt = 0L
-    private var held = false
+    /** The arrow is still down. Android makes the repeats after the key service, so they're never seen here. */
+    private var down = false
+    private var ticked = false
     private var lastAt = 0L
 
     /** Reads the settings again; the sounds are only loaded while they're on. Main thread. */
@@ -63,13 +66,14 @@ object NavSounds {
 
     /** A remote press, from the key service (main thread), before anything reacts to it. */
     fun key(ctx: Context, e: KeyEvent) {
-        if (gain <= 0f || e.action != KeyEvent.ACTION_DOWN) return
+        if (gain <= 0f) return
+        if (e.action != KeyEvent.ACTION_DOWN) { down = false; return }
         when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                pressAt = SystemClock.uptimeMillis(); held = e.repeatCount > 0
+                pressAt = SystemClock.uptimeMillis(); down = true; ticked = false
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BACK -> {
-                pressAt = 0
+                ticked = true; down = false
                 if (e.repeatCount == 0 && heard(ctx)) play(if (e.keyCode == KeyEvent.KEYCODE_BACK) back else ok, 1f)
             }
         }
@@ -79,10 +83,12 @@ object NavSounds {
     fun focused() {
         if (gain <= 0f || PlayerRoom.active || MultiViewActivity.foreground) return
         val now = SystemClock.uptimeMillis()
-        if (now - pressAt > MOVE_WINDOW_MS || now - lastAt < GAP_MS) return
-        if (!held) pressAt = 0   // one press, one sound
-        lastAt = now
-        play(move, if (held) 0.5f else 1f)
+        // One press, one sound; more only while the arrow is held (up to a limit, in case its release was missed).
+        val holding = down && ticked && now - pressAt < HOLD_MAX_MS
+        if (!holding && (ticked || now - pressAt > MOVE_WINDOW_MS) || now - lastAt < GAP_MS) return
+        val share = if (holding) 0.5f else 1f
+        ticked = true; lastAt = now
+        play(move, share)
     }
 
     /** What the level sounds like, for the setting. */
