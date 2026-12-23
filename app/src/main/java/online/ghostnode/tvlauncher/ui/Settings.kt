@@ -164,7 +164,7 @@ private fun SoundPage(prefs: Prefs) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             var bar by remember { mutableStateOf(prefs.volumePanel) }
-            SettingRow(Icons.Rounded.Tune, "Ghost TV's volume bar", if (bar) "Shows when you change the volume, in any app. Press the gear while it's up for these levels" else "Off: the TV's own bar only",
+            SettingRow(Icons.Rounded.Tune, "Ghost TV's volume bar", if (bar) "Shows when you change the volume, in any app. Press the three-lines or gear button while it's up for these levels" else "Off: the TV's own bar only",
                 trailing = { Switch(bar, null) }) { bar = !bar; prefs.volumePanel = bar }
         }
         item {

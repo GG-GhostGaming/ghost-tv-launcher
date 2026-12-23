@@ -29,7 +29,7 @@ import online.ghostnode.tvlauncher.core.SoundLevels
  * The volume buttons themselves stay the TV's: it handles them before any app sees them, and
  * draws its own bar. This one comes up when the volume changed and lies over TCL's. It never
  * takes the focus, so everything else on the remote keeps going to the app. Only while it's up,
- * the gear (or Menu) button opens the levels; then the arrows, OK and Back are the panel's until
+ * the Menu (three lines) or gear button opens the levels; then the arrows, OK and Back are the panel's until
  * Back, or [LIST_MS] without a press. Any other button closes it and does its own thing.
  */
 object VolumePanel {
@@ -206,7 +206,7 @@ object VolumePanel {
             if (!mute && vol > 0) rect(c, 52f, 354f - 270f * vol / max, 64f, 354f, 6f, accent)
             speaker(c, 58f, 396f, mute || vol == 0)
             rect(c, 24f, 434f, 92f, 436f, 1f, 0x33FFFFFF)
-            text(c, "Press ⚙", 58f, 472f, 23f, -1, Paint.Align.CENTER)
+            text(c, "☰ or ⚙", 58f, 472f, 23f, -1, Paint.Align.CENTER)
             text(c, "for levels", 58f, 498f, 18f, 0xB3FFFFFF.toInt(), Paint.Align.CENTER)
         }
 
