@@ -24,7 +24,9 @@ import kotlin.math.sin
  *
  * The key service reports each press ([key]); a move is only heard when a press really moved
  * the selection ([focused]), so the end of a row is silent and so is focus placed by the app.
- * Holding an arrow plays quieter ticks, never closer than [GAP_MS]. Silent over a playing video
+ * Ticks in quick succession, tapped or held, get a little softer each ([SOFTER], down to [SOFTEST]):
+ * the TV's own processing (night mode, Dolby) turns quiet sound up the longer it goes on, so
+ * equal ticks were heard getting louder. Never closer than [GAP_MS]. Silent over a playing video
  * and in Multiview.
  */
 object NavSounds {
@@ -33,6 +35,10 @@ object NavSounds {
     private const val GAP_MS = 70L
     private const val MOVE_WINDOW_MS = 400L
     private const val HOLD_MAX_MS = 30_000L
+    /** A pause this long and the next tick is at full level again. */
+    private const val RUN_MS = 1200L
+    private const val SOFTER = 0.92f    // -0.7 dB
+    private const val SOFTEST = 0.5f    // -6 dB
 
     private var pool: SoundPool? = null
     private var move = 0; private var ok = 0; private var back = 0
@@ -42,6 +48,7 @@ object NavSounds {
     private var down = false
     private var ticked = false
     private var lastAt = 0L
+    private var share = 1f
 
     /** Reads the settings again; the sounds are only loaded while they're on. Main thread. */
     fun apply(ctx: Context) {
@@ -86,7 +93,7 @@ object NavSounds {
         // One press, one sound; more only while the arrow is held (up to a limit, in case its release was missed).
         val holding = down && ticked && now - pressAt < HOLD_MAX_MS
         if (!holding && (ticked || now - pressAt > MOVE_WINDOW_MS) || now - lastAt < GAP_MS) return
-        val share = if (holding) 0.5f else 1f
+        share = if (now - lastAt > RUN_MS) 1f else (share * SOFTER).coerceAtLeast(SOFTEST)
         ticked = true; lastAt = now
         play(move, share)
     }
