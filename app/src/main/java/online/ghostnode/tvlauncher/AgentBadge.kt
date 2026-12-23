@@ -192,7 +192,10 @@ object AgentBadge {
     fun show(secs: Int = DEFAULT_SECS) { main.post {
         main.removeCallbacks(autoHide); main.postDelayed(autoHide, secs * 1000L)
         if (view != null) return@post
-        chime()
+        // Once per stretch of work, not each time the badge comes back.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (chimedAt == 0L || now - chimedAt > 15 * 60_000L) chime()
+        chimedAt = now
         val svc = HeadsUp.service ?: return@post
         try {
             val wm = svc.getSystemService(WindowManager::class.java)
@@ -228,6 +231,7 @@ object AgentBadge {
     } }
 
     /** A soft two-note chime (synthesised, so it doesn't depend on the TV's sound files). */
+    private var chimedAt = 0L
     internal fun chime() = kotlin.concurrent.thread {
         runCatching {
             val rate = 44100
@@ -239,7 +243,7 @@ object AgentBadge {
                 for (k in 0 until n) {
                     val t = k.toDouble() / rate
                     val env = Math.min(1.0, k / (0.005 * rate)) * Math.exp(-t * 7)
-                    pcm[o + k] = (Math.sin(2 * Math.PI * f * t) * env * 0.22 * Short.MAX_VALUE).toInt().toShort()
+                    pcm[o + k] = (Math.sin(2 * Math.PI * f * t) * env * 0.05 * Short.MAX_VALUE).toInt().toShort()
                 }
                 o += n
             }

@@ -89,7 +89,12 @@ class Prefs(ctx: Context) {
         get() = p.getInt("nav_sound_level", 50)
         set(v) = p.edit().putInt("nav_sound_level", v).apply()
     /** Level (0-100) of a kind of sound (core.SoundLevels.Kind.key), on top of the TV's volume. */
-    fun soundLevel(kind: String): Int = p.getInt("sound_$kind", 100)
+    fun soundLevel(kind: String): Int = p.getInt("sound_$kind", if (kind == "alerts") 50 else 100)
+    /** Notification sounds are made loud: they start at half. Once, for a TV that still has the first default. */
+    fun softerAlerts() {
+        if (p.getBoolean("alerts_softened", false)) return
+        p.edit().apply { if (p.getInt("sound_alerts", 100) == 100) remove("sound_alerts") }.putBoolean("alerts_softened", true).apply()
+    }
     fun setSoundLevel(kind: String, v: Int) = p.edit().putInt("sound_$kind", v).apply()
     /** Picture in picture: Ghost TV's player may do it (the only one for now). */
     var pipPlayer: Boolean

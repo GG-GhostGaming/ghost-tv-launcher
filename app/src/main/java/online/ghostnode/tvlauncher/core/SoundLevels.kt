@@ -53,6 +53,7 @@ object SoundLevels {
     fun start(ctx: Context) {
         if (app != null) return
         app = ctx.applicationContext
+        Prefs(ctx).softerAlerts()
         ctx.getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(callback, worker)
         Events.shellReady.watch("SoundLevels", now = true) { if (it) apply() }
     }
