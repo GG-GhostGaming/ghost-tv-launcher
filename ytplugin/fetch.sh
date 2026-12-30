@@ -1,6 +1,6 @@
 #!/bin/sh
 # Puts SmartTube's YouTube library in upstream/ at the commits its latest stable release
-# (tag ending in "s") uses. Prints the release tag. Usage: ./fetch.sh [tag]
+# (tag like 33.07s; SmartTube also posts notices as releases) uses. Prints the release tag. Usage: ./fetch.sh [tag]
 set -e
 cd "$(dirname "$0")"
 TAG="$1"
@@ -10,7 +10,7 @@ if [ -z "$TAG" ]; then
   set -- -s
   [ -n "$GH_TOKEN" ] && set -- -s -H "Authorization: Bearer $GH_TOKEN"
   TAG=$(curl "$@" "https://api.github.com/repos/yuliskov/SmartTube/releases?per_page=20" \
-    | "$PY" -c "import json,sys; print(next(r['tag_name'] for r in json.load(sys.stdin) if not r['prerelease'] and not r['draft']))")
+    | "$PY" -c "import json,re,sys; print(next(r['tag_name'] for r in json.load(sys.stdin) if not r['prerelease'] and not r['draft'] and re.fullmatch(r'[0-9.]+s', r['tag_name'])))")
 fi
 rm -rf upstream && mkdir upstream && cd upstream
 git init -q st && cd st

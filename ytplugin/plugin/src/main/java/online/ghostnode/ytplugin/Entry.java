@@ -109,7 +109,7 @@ public final class Entry {
             JSONObject o = ok()
                 .put("videoId", f.getVideoId()).put("title", f.getTitle()).put("author", f.getAuthor())
                 .put("channelId", f.getChannelId()).put("description", f.getDescription())
-                .put("live", f.isLive()).put("liveContent", f.isLiveContent()).put("dvr", f.isLiveDvrEnabled())
+                .put("live", f.isLive()).put("liveContent", f.isLiveContent())
                 .put("durationMs", f.getMediaDurationMs()).put("startMs", f.getStartTimeMs())
                 .put("unplayable", f.isUnplayable()).put("reason", f.getPlayabilityReason())
                 .put("userAgent", f.getClientInfo() == null ? null : f.getClientInfo().getUserAgent()).put("poToken", f.getPoToken()).put("visitor", f.getVisitorCookie())

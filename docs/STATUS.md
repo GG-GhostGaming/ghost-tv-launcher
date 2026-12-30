@@ -363,3 +363,4 @@ Bluetooth and Wi-Fi tiles open their settings pages instead of toggling: switchi
 - Build 243: the volume bar names both buttons that open the levels: ☰ (Menu, 4514 on the TCL remote) and the gear.
 - Build 244: navigation ticks in a quick run get a little softer each (-0.7 dB, at most -6), instead of half as loud only while held. The user heard equal ticks getting louder; they don't overlap and leave Ghost TV at one level, so the TV's processing (night mode / Dolby) is the likely cause (not proven).
 - Build 245: the badge's chime is 13 dB softer and plays once per 15 minutes of work, not each time the badge comes up; notifications start at 50% of the TV's volume.
+- Plugin build 21: fits SmartTube 33.07s (a call Ghost TV didn't use was renamed; no longer asked for). Only real version tags count as a SmartTube release: on Dec 25 its holiday notice ("notification3") was built as one.
